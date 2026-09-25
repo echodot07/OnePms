@@ -1,0 +1,166 @@
+import {
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { cents, createdAt, id, tstz, updatedAt } from "./common.js";
+import { properties, users } from "./org.js";
+import { rooms, roomTypes } from "./rooms.js";
+import { guests } from "./guests.js";
+import { channelCode, ratePlans } from "./rates.js";
+
+export const companyAccounts = pgTable(
+  "company_accounts",
+  {
+    id: id(),
+    propertyId: uuid("property_id").notNull().references(() => properties.id),
+    name: text("name").notNull(),
+    code: text("code"),
+    billingEmail: text("billing_email"),
+    creditLimitCents: cents("credit_limit_cents"),
+    directBillStatus: text("direct_bill_status").notNull().default("none"), // none | approved | suspended
+    taxExemptId: text("tax_exempt_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("company_accounts_property_idx").on(t.propertyId, t.name)],
+);
+
+export const groupBlocks = pgTable("group_blocks", {
+  id: id(),
+  propertyId: uuid("property_id").notNull().references(() => properties.id),
+  name: text("name").notNull(),
+  code: text("code").notNull(),
+  companyAccountId: uuid("company_account_id").references(() => companyAccounts.id),
+  ratePlanId: uuid("rate_plan_id").references(() => ratePlans.id),
+  startDate: date("start_date", { mode: "string" }).notNull(),
+  endDate: date("end_date", { mode: "string" }).notNull(),
+  cutoffDate: date("cutoff_date", { mode: "string" }),
+  /** Rooms held per room type per night: { "QBSK": { "2026-10-01": 5 } } */
+  allotment: jsonb("allotment").notNull().default({}),
+  createdAt: createdAt(),
+});
+
+export const reservationStatus = pgEnum("reservation_status", [
+  "tentative",
+  "confirmed",
+  "checked_in",
+  "checked_out",
+  "cancelled",
+  "no_show",
+]);
+
+export const reservations = pgTable(
+  "reservations",
+  {
+    id: id(),
+    propertyId: uuid("property_id").notNull().references(() => properties.id),
+    confirmationNumber: text("confirmation_number").notNull(),
+    status: reservationStatus("status").notNull().default("confirmed"),
+    primaryGuestId: uuid("primary_guest_id").notNull().references(() => guests.id),
+    arrivalDate: date("arrival_date", { mode: "string" }).notNull(),
+    departureDate: date("departure_date", { mode: "string" }).notNull(),
+    adults: integer("adults").notNull().default(1),
+    children: integer("children").notNull().default(0),
+    channel: channelCode("channel").notNull().default("direct"),
+    sourceCode: text("source_code"),
+    marketCode: text("market_code"),
+    guaranteeType: text("guarantee_type"), // cc_guarantee, deposit, company, none
+    companyAccountId: uuid("company_account_id").references(() => companyAccounts.id),
+    groupBlockId: uuid("group_block_id").references(() => groupBlocks.id),
+    /** SHR / OTA references for matching modifications and cancellations. */
+    crsConfirmation: text("crs_confirmation"),
+    otaConfirmation: text("ota_confirmation"),
+    specialRequests: text("special_requests"),
+    cancelledAt: tstz("cancelled_at"),
+    cancellationReason: text("cancellation_reason"),
+    checkedInAt: tstz("checked_in_at"),
+    checkedOutAt: tstz("checked_out_at"),
+    createdBy: uuid("created_by").references(() => users.id),
+    /** Optimistic lock: incremented on every change, update fails if stale. */
+    version: integer("version").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("reservations_property_conf_uq").on(t.propertyId, t.confirmationNumber),
+    uniqueIndex("reservations_crs_conf_uq").on(t.propertyId, t.crsConfirmation),
+    index("reservations_arrival_idx").on(t.propertyId, t.arrivalDate),
+    index("reservations_departure_idx").on(t.propertyId, t.departureDate),
+    index("reservations_status_idx").on(t.propertyId, t.status),
+    check("reservations_dates_valid", sql`${t.departureDate} > ${t.arrivalDate}`),
+  ],
+);
+
+/**
+ * One row per room on a reservation (a reservation can hold several rooms).
+ * Room moves and extensions close the old row's dates and add a new row,
+ * so history is kept.
+ */
+export const reservationRooms = pgTable(
+  "reservation_rooms",
+  {
+    id: id(),
+    reservationId: uuid("reservation_id").notNull().references(() => reservations.id),
+    roomTypeId: uuid("room_type_id").notNull().references(() => roomTypes.id),
+    ratePlanId: uuid("rate_plan_id").notNull().references(() => ratePlans.id),
+    /** Null until a specific room is assigned. */
+    roomId: uuid("room_id").references(() => rooms.id),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    state: text("state").notNull().default("active"), // active | moved | cancelled
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("reservation_rooms_res_idx").on(t.reservationId),
+    index("reservation_rooms_room_idx").on(t.roomId, t.startDate),
+    check("reservation_rooms_dates_valid", sql`${t.endDate} > ${t.startDate}`),
+    // A GiST exclusion constraint (see sql/constraints.sql) stops two active
+    // stays overlapping on the same physical room.
+  ],
+);
+
+/** Nightly locked-in price per reservation room (what the guest was quoted). */
+export const reservationNightlyRates = pgTable(
+  "reservation_nightly_rates",
+  {
+    id: id(),
+    reservationRoomId: uuid("reservation_room_id").notNull().references(() => reservationRooms.id),
+    stayDate: date("stay_date", { mode: "string" }).notNull(),
+    amountCents: cents("amount_cents").notNull(),
+    overrideApprovalId: uuid("override_approval_id"),
+  },
+  (t) => [uniqueIndex("reservation_nightly_rates_uq").on(t.reservationRoomId, t.stayDate)],
+);
+
+/** Everyone staying in the room (not just the booker). */
+export const reservationOccupants = pgTable("reservation_occupants", {
+  id: id(),
+  reservationId: uuid("reservation_id").notNull().references(() => reservations.id),
+  guestId: uuid("guest_id").notNull().references(() => guests.id),
+  role: text("role").notNull().default("occupant"), // primary | occupant
+});
+
+/** Append-only log of every status change on a reservation. */
+export const reservationEvents = pgTable(
+  "reservation_events",
+  {
+    id: id(),
+    reservationId: uuid("reservation_id").notNull().references(() => reservations.id),
+    eventType: text("event_type").notNull(), // created, modified, checked_in, moved, extended, cancelled, no_show ...
+    fromStatus: reservationStatus("from_status"),
+    toStatus: reservationStatus("to_status"),
+    details: jsonb("details").notNull().default({}),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    actorSystem: text("actor_system"), // "shr", "night_audit"
+    createdAt: createdAt(),
+  },
+  (t) => [index("reservation_events_res_idx").on(t.reservationId, t.createdAt)],
+);
