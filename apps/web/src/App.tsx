@@ -5,13 +5,15 @@ import { Login, Setup } from "./pages/Auth";
 import { RoomRack } from "./pages/RoomRack";
 import { Settings } from "./pages/Settings";
 import { History } from "./pages/History";
+import { Reservations } from "./pages/Reservations";
+import { NightAudit } from "./pages/NightAudit";
 
 type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
 
 const NAV: NavItem[] = [
   { id: "dashboard", label: "Dashboard", ico: "⌂" },
   { id: "rooms", label: "Room Rack", ico: "▦", ready: true },
-  { id: "reservations", label: "Reservations", ico: "◫" },
+  { id: "reservations", label: "Reservations", ico: "◫", ready: true, perm: "reservation.view" },
   { id: "availability", label: "Availability", ico: "▥" },
   { id: "rates", label: "Rates & Quote", ico: "$" },
   { id: "channels", label: "Channel Manager", ico: "⇄" },
@@ -19,7 +21,7 @@ const NAV: NavItem[] = [
   { id: "folios", label: "Folios & Payments", ico: "▤" },
   { id: "housekeeping", label: "Housekeeping", ico: "◇", group: "Operations" },
   { id: "maintenance", label: "Maintenance", ico: "⚙" },
-  { id: "audit", label: "Night Audit", ico: "☾" },
+  { id: "audit", label: "Night Audit", ico: "☾", ready: true, perm: "night_audit.run" },
   { id: "reports", label: "Reports", ico: "↗", group: "Management" },
   { id: "settings", label: "Settings", ico: "⚒", ready: true },
   { id: "history", label: "Change History", ico: "⟲", ready: true, perm: "audit_log.view" },
@@ -121,6 +123,8 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </header>
         <div className="content">
           {section === "rooms" && <RoomRack />}
+          {section === "reservations" && can("reservation.view") && <Reservations openId={sub} />}
+          {section === "audit" && can("night_audit.run") && <NightAudit />}
           {section === "settings" && <Settings tab={sub} />}
           {section === "history" && can("audit_log.view") && <History />}
           {item && !item.ready && <ComingSoon label={item.label} />}

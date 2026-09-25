@@ -40,6 +40,9 @@ npm test             # database safety rules + API tests (in-memory Postgres)
 - ✅ Settings: hotel, times, overbooking switch, deposit, versioned taxes, room types, rooms, staff, roles
 - ✅ Room rack with cleaning and out-of-order status plus per-room history
 - ✅ Tamper-evident change history for every change
-- ⏳ Not yet: two-factor/passkeys, reservations, folios, night audit, reports, SHR, Shift4
+- ✅ Reservations: quote with tax (30-night exemption), book, walk-in, assign room, check in/out (early), extend/shorten, move (with or without type change), cancel, no-show; locked inventory so rooms can't be oversold
+- ✅ Guest search and returning guests; do-not-rent blocks booking
+- ✅ Close day (step one): arrival/departure checks, then business date moves forward
+- ⏳ Not yet: folios and payments, room/tax posting at night audit, two-factor/passkeys, reports, SHR, Shift4
 
 SHR CRS, OTA synchronization, Shift4 payments, and night-audit financial postings remain simulations until production services and certifications are completed. Keep Jonas Chorum running until verified parallel operation and cutover approval.

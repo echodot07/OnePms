@@ -11,7 +11,7 @@ interface RackRoom {
   serviceStatus: "in_service" | "out_of_order" | "out_of_service";
   roomTypeCode: string;
   roomTypeName: string;
-  stay: { status: string; guestName: string; confirmationNumber: string; departureDate: string } | null;
+  stay: { reservationId: string; status: string; guestName: string; confirmationNumber: string; departureDate: string } | null;
 }
 
 type Look = { key: string; label: string; color: string };
@@ -85,13 +85,13 @@ export function RoomRack() {
         {!rooms.length && <div className="empty-note" style={{ gridColumn: "1/-1" }}>No rooms match this filter.</div>}
       </div>
       <Sheet open={!!open} onClose={() => setOpenId(null)}>
-        {open && <RoomSheet room={open} onClose={() => setOpenId(null)} onChanged={reload} />}
+        {open && <RoomSheet room={open} onChanged={reload} />}
       </Sheet>
     </>
   );
 }
 
-function RoomSheet({ room, onClose, onChanged }: { room: RackRoom; onClose: () => void; onChanged: () => void }) {
+function RoomSheet({ room, onChanged }: { room: RackRoom; onChanged: () => void }) {
   const { can } = useMe();
   const toast = useToast();
   const [reason, setReason] = useState("");
@@ -119,16 +119,15 @@ function RoomSheet({ room, onClose, onChanged }: { room: RackRoom; onClose: () =
     <>
       <div className="sheet-top">
         <span className="pill" style={{ background: "color-mix(in srgb, " + l.color + " 15%, white)" }}>{l.label}</span>
-        <button className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
       </div>
       <h2>Room {room.number}</h2>
       <p className="muted" style={{ marginTop: 0 }}>{room.roomTypeName} ({room.roomTypeCode}){room.floor ? ` · Floor ${room.floor}` : ""}</p>
 
       {room.stay && (
-        <div className="info-box">
-          <b>{room.stay.guestName}</b><br />
-          Conf. {room.stay.confirmationNumber} · departs {room.stay.departureDate}
-        </div>
+        <a className="info-box link-box" href={`#/reservations/${room.stay.reservationId}`}>
+          <b>{room.stay.guestName}</b> {room.stay.status === "confirmed" && <span className="pill">Arriving</span>}<br />
+          Conf. {room.stay.confirmationNumber} · departs {room.stay.departureDate} →
+        </a>
       )}
 
       <h3 className="sheet-h">Cleaning status</h3>

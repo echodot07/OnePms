@@ -71,7 +71,7 @@ export function Loading({ error }: { error?: string | null }) {
   return <div className="empty-note">{error ? <><span className="big">⚠️</span>{error}</> : "Loading…"}</div>;
 }
 
-export function Sheet({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+export function Sheet({ open, onClose, children, wide }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -80,7 +80,10 @@ export function Sheet({ open, onClose, children }: { open: boolean; onClose: () 
   return (
     <>
       {open && <div className="scrim" onClick={onClose} />}
-      <aside className={`sheet ${open ? "open" : ""}`} aria-hidden={!open}>{open && children}</aside>
+      <aside className={`sheet ${open ? "open" : ""} ${wide ? "wide" : ""}`} aria-hidden={!open}>
+        {open && <button className="icon-btn sheet-close" onClick={onClose} aria-label="Close">✕</button>}
+        {open && children}
+      </aside>
     </>
   );
 }

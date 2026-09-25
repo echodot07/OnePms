@@ -15,6 +15,13 @@
       "when": 1790372303885,
       "tag": "0001_safety_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1790376319953,
+      "tag": "0002_room_type_default_rate",
+      "breakpoints": true
     }
   ]
 }

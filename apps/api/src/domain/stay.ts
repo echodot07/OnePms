@@ -1,0 +1,139 @@
+import { and, asc, eq, gte, inArray, lte, or, isNull, sql } from "drizzle-orm";
+import * as s from "@onepms/db";
+import type { Db } from "@onepms/db";
+import { HttpError } from "../auth.js";
+import { nightsBetween } from "./dates.js";
+
+// ---------------------------------------------------------------- Inventory
+
+async function sellableRooms(tx: Db, roomTypeId: string) {
+  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.rooms)
+    .where(and(eq(s.rooms.roomTypeId, roomTypeId), eq(s.rooms.isActive, true)));
+  return r?.n ?? 0;
+}
+
+async function overbookLimit(tx: Db, propertyId: string) {
+  const [p] = await tx.select({ on: s.properties.overbookingEnabled, limit: s.properties.defaultOverbookLimit })
+    .from(s.properties).where(eq(s.properties.id, propertyId));
+  return p?.on ? p.limit : 0;
+}
+
+/**
+ * Sells (delta > 0) or releases (delta < 0) one room of a type for each night
+ * from `from` to `to`. Rows are locked, so two clerks can't both sell the
+ * last room; the database CHECK constraint is the final backstop.
+ */
+export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: string, from: string, to: string, delta: 1 | -1) {
+  const nights = nightsBetween(from, to);
+  if (!nights.length) return;
+  const physical = await sellableRooms(tx, roomTypeId);
+  const limit = await overbookLimit(tx, propertyId);
+
+  // Make sure a row exists for every night, with today's room count and
+  // limit. Past oversells (if overbooking was on) stay valid.
+  for (const night of nights) {
+    await tx.execute(sql`
+      insert into room_type_inventory (property_id, room_type_id, stay_date, physical_rooms, overbook_limit, sold)
+      values (${propertyId}, ${roomTypeId}, ${night}, ${physical}, ${limit}, 0)
+      on conflict (room_type_id, stay_date) do update set
+        physical_rooms = excluded.physical_rooms,
+        overbook_limit = greatest(excluded.overbook_limit,
+          room_type_inventory.sold - excluded.physical_rooms + room_type_inventory.out_of_order),
+        updated_at = now()`);
+  }
+
+  const rows = await tx.select().from(s.roomTypeInventory)
+    .where(and(eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)))
+    .orderBy(asc(s.roomTypeInventory.stayDate)).for("update");
+
+  if (delta > 0) {
+    const full = rows.find((r) => r.sold + 1 > r.physicalRooms - r.outOfOrder + limit);
+    if (full) throw new HttpError(409, `Sold out: no rooms of this type left on ${full.stayDate}.`);
+  }
+
+  await tx.update(s.roomTypeInventory)
+    .set({ sold: sql`${s.roomTypeInventory.sold} + ${delta}`, updatedAt: new Date() })
+    .where(and(eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)));
+}
+
+/** Rooms of each type still available for every night of a stay. */
+export async function availability(db: Db, propertyId: string, arrival: string, departure: string) {
+  const nights = nightsBetween(arrival, departure);
+  const limit = await overbookLimit(db, propertyId);
+  const types = await db.select({ ...roomTypeCols, physical: sql<number>`count(${s.rooms.id}) filter (where ${s.rooms.isActive})::int` })
+    .from(s.roomTypes).leftJoin(s.rooms, eq(s.rooms.roomTypeId, s.roomTypes.id))
+    .where(and(eq(s.roomTypes.propertyId, propertyId), eq(s.roomTypes.isActive, true)))
+    .groupBy(s.roomTypes.id).orderBy(asc(s.roomTypes.sortOrder));
+  const inv = nights.length ? await db.select().from(s.roomTypeInventory)
+    .where(and(eq(s.roomTypeInventory.propertyId, propertyId), inArray(s.roomTypeInventory.stayDate, nights))) : [];
+
+  return types.map((t) => {
+    const left = nights.map((n) => {
+      const row = inv.find((r) => r.roomTypeId === t.id && r.stayDate === n);
+      return t.physical - (row?.sold ?? 0) - (row?.outOfOrder ?? 0) + limit;
+    });
+    return { ...t, available: Math.max(0, Math.min(...left, t.physical + limit)) };
+  });
+}
+
+const roomTypeCols = {
+  id: s.roomTypes.id, code: s.roomTypes.code, name: s.roomTypes.name,
+  maxOccupancy: s.roomTypes.maxOccupancy, defaultRateCents: s.roomTypes.defaultRateCents,
+};
+
+// ---------------------------------------------------------------- Pricing & tax
+
+export interface NightQuote { date: string; rateCents: number; taxCents: number; taxes: { code: string; name: string; cents: number }[] }
+
+/** BAR for each night: a daily_rates row if set, else the room type's standard rate. */
+export async function nightlyRates(db: Db, propertyId: string, roomTypeId: string, nights: string[], ratePlanId: string) {
+  const [type] = await db.select().from(s.roomTypes).where(and(eq(s.roomTypes.id, roomTypeId), eq(s.roomTypes.propertyId, propertyId)));
+  if (!type) throw new HttpError(400, "Unknown room type");
+  const daily = nights.length ? await db.select().from(s.dailyRates).where(and(
+    eq(s.dailyRates.ratePlanId, ratePlanId), eq(s.dailyRates.roomTypeId, roomTypeId), inArray(s.dailyRates.stayDate, nights),
+  )) : [];
+  return nights.map((date) => {
+    const cents = daily.find((d) => d.stayDate === date)?.amountCents ?? type.defaultRateCents;
+    if (cents == null) throw new HttpError(400, `No rate set for ${type.code}. Set one in Settings → Room types.`);
+    return { date, rateCents: cents };
+  });
+}
+
+/**
+ * Adds room tax to each night using the tax version in force that night.
+ * Long stay: nights after `exemptAfterNights` are tax-free. `nightOffset`
+ * is how many nights the guest already stayed before `nights[0]` (for
+ * extensions), so the 31st night is counted correctly.
+ */
+export async function withTax(db: Db, propertyId: string, nights: { date: string; rateCents: number }[], nightOffset = 0): Promise<NightQuote[]> {
+  if (!nights.length) return [];
+  const first = nights[0]!.date, last = nights[nights.length - 1]!.date;
+  const rules = await db.select().from(s.taxRules).where(and(
+    eq(s.taxRules.propertyId, propertyId), eq(s.taxRules.appliesTo, "room"),
+    lte(s.taxRules.effectiveFrom, last), or(isNull(s.taxRules.effectiveTo), gte(s.taxRules.effectiveTo, first)),
+  )).orderBy(asc(s.taxRules.sortOrder));
+
+  return nights.map((n, i) => {
+    const nightNumber = nightOffset + i + 1;
+    const taxes = rules
+      .filter((r) => r.effectiveFrom <= n.date && (!r.effectiveTo || r.effectiveTo >= n.date))
+      .filter((r) => !(r.exemptAfterNights && nightNumber > r.exemptAfterNights))
+      .map((r) => ({
+        code: r.code, name: r.name,
+        cents: Math.round((n.rateCents * Number(r.ratePercent ?? 0)) / 100) + (r.flatAmountCents ?? 0),
+      }));
+    return { ...n, taxes, taxCents: taxes.reduce((a, t) => a + t.cents, 0) };
+  });
+}
+
+export const totals = (q: NightQuote[]) => {
+  const roomCents = q.reduce((a, n) => a + n.rateCents, 0);
+  const taxCents = q.reduce((a, n) => a + n.taxCents, 0);
+  return { nights: q.length, roomCents, taxCents, totalCents: roomCents + taxCents };
+};
+
+export async function barPlanId(db: Db, propertyId: string) {
+  const [p] = await db.select({ id: s.ratePlans.id }).from(s.ratePlans).where(and(eq(s.ratePlans.propertyId, propertyId), eq(s.ratePlans.code, "BAR")));
+  if (!p) throw new HttpError(500, "BAR rate plan missing");
+  return p.id;
+}

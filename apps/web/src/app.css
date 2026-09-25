@@ -84,3 +84,43 @@ button:disabled { cursor: not-allowed; opacity: .55; transform: none !important;
 .brand.dark small { color: var(--muted); }
 .auth-form { display: grid; gap: 14px; }
 .auth-form .btn { margin-top: 6px; padding: 12px; }
+
+/* Sheets */
+.sheet { padding-top: 22px; }
+.sheet.wide { width: min(720px, 100%); }
+.sheet-close { position: absolute; top: 16px; right: 16px; height: 36px; min-width: 36px; z-index: 1; }
+.sheet-top { padding-right: 48px; align-items: center; }
+
+/* Reservations */
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: #f7f9fc; }
+.form-grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
+.form-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 600px) { .form-grid.cols-4, .form-grid.cols-2 { grid-template-columns: 1fr 1fr; } }
+.type-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.type-card { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 12px; padding: 12px; display: grid; gap: 3px; font: inherit; color: inherit; }
+.type-card b { font: 800 1rem Manrope; }
+.type-card small { color: var(--muted); font-size: .76rem; min-height: 2.2em; }
+.type-card .price { font-weight: 800; }
+.type-card .left { font-size: .76rem; color: var(--green); font-weight: 700; }
+.type-card .left.low { color: #a55711; }
+.type-card.active { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; background: #fffaf1; }
+.pick-list { display: grid; gap: 4px; margin-top: 8px; max-height: 220px; overflow: auto; }
+.pick-list button { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 9px; padding: 8px 10px; font: inherit; color: inherit; display: flex; gap: 8px; align-items: center; }
+.pick-list button:hover { background: var(--bg); }
+.pick-list small { color: var(--muted); }
+.row-between { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.action-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.inline-form { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fbfcfe; }
+.data-table.compact { min-width: 0; }
+.data-table.compact td, .data-table.compact th { padding: 8px 10px; }
+.total-row td { font-weight: 800; border-top: 2px solid var(--line); }
+a.link-box { display: block; color: inherit; text-decoration: none; }
+a.link-box:hover { background: #eef2f8; }
+
+/* Night audit */
+.step-ico { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #fff; }
+.step-ico.ok { background: var(--green); }
+.step-ico.bad { background: var(--red); }
+.step-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.step-items a { font-size: .82rem; background: #fee9ec; color: #a82937; border-radius: 8px; padding: 4px 8px; text-decoration: none; font-weight: 700; }

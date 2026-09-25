@@ -9,6 +9,9 @@ import { authRoutes } from "./routes/auth.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { roomRoutes } from "./routes/rooms.js";
 import { staffRoutes } from "./routes/staff.js";
+import { reservationRoutes } from "./routes/reservations.js";
+import { guestRoutes } from "./routes/guests.js";
+import { nightAuditRoutes } from "./routes/nightAudit.js";
 
 export interface AppOptions {
   db: Db;
@@ -56,6 +59,9 @@ export async function buildApp(opts: AppOptions) {
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
   await app.register(roomRoutes(ctx), { prefix: "/api" });
   await app.register(staffRoutes(ctx), { prefix: "/api" });
+  await app.register(reservationRoutes(ctx), { prefix: "/api" });
+  await app.register(guestRoutes(ctx), { prefix: "/api" });
+  await app.register(nightAuditRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
 

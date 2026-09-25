@@ -11,6 +11,7 @@ const RoomTypeBody = z.object({
   code: z.string().trim().toUpperCase().min(1).max(12),
   name: z.string().trim().min(1),
   maxOccupancy: z.number().int().min(1).max(12),
+  defaultRateCents: z.number().int().min(0).max(10_000_00).nullable(),
   isAccessible: z.boolean(),
   sortOrder: z.number().int().min(0),
   isActive: z.boolean(),
@@ -164,7 +165,7 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
 
     // Who is in each room tonight (checked in, or due in today).
     const stays = await db.select({
-      roomId: s.reservationRooms.roomId, status: s.reservations.status,
+      roomId: s.reservationRooms.roomId, reservationId: s.reservations.id, status: s.reservations.status,
       confirmationNumber: s.reservations.confirmationNumber, departureDate: s.reservations.departureDate,
       guestName: sql<string>`${s.guests.firstName} || ' ' || ${s.guests.lastName}`,
     }).from(s.reservationRooms)

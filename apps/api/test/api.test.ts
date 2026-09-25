@@ -5,6 +5,7 @@ import { buildApp } from "../src/app.js";
 import { canonicalJson } from "../src/audit.js";
 import { sha256 } from "../src/auth.js";
 
+process.env.LOG_LEVEL ??= "warn";
 const SETUP = "ABCD1234";
 const OWNER_PW = "correct horse battery";
 const db = (await connectPglite()) as unknown as Db;

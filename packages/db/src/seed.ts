@@ -90,11 +90,12 @@ export const ROLES: Record<string, string[]> = {
   ],
 };
 
+/** Starting BAR from the prototype's Channel Manager. Owner edits in Settings → Room types. */
 export const ROOM_TYPES = [
-  { code: "QBSK", name: "Queen Bed Suite with Kitchen", isAccessible: false, sortOrder: 1 },
-  { code: "QBSKA", name: "Queen Kitchen Accessible", isAccessible: true, sortOrder: 2 },
-  { code: "DQBSK", name: "Deluxe Queen Kitchen + Sofa", isAccessible: false, sortOrder: 3 },
-  { code: "PQSK", name: "Premium Queen Kitchen", isAccessible: false, sortOrder: 4 },
+  { code: "QBSK", name: "Queen Bed Suite with Kitchen", isAccessible: false, sortOrder: 1, defaultRateCents: 7500 },
+  { code: "QBSKA", name: "Queen Kitchen Accessible", isAccessible: true, sortOrder: 2, defaultRateCents: 7500 },
+  { code: "DQBSK", name: "Deluxe Queen Kitchen + Sofa", isAccessible: false, sortOrder: 3, defaultRateCents: 8000 },
+  { code: "PQSK", name: "Premium Queen Kitchen", isAccessible: false, sortOrder: 4, defaultRateCents: 9000 },
 ];
 
 /**
