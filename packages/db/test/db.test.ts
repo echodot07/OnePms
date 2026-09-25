@@ -158,10 +158,9 @@ describe("payments", () => {
 
 describe("accounting and SHR", () => {
   it("rejects unbalanced journal entries", async () => {
-    const acct = async (code: string, type: string) =>
-      (await one(`insert into gl_accounts(property_id,code,name,type) values($1,$2,$2,$3) returning id`, [propertyId, code, type])).id;
-    const ar = await acct("1200", "asset");
-    const rev = await acct("4000", "revenue");
+    const acct = async (code: string) => (await one(`select id from gl_accounts where property_id=$1 and code=$2`, [propertyId, code])).id;
+    const ar = await acct("1200");
+    const rev = await acct("4000");
     const journal = (ref: string, credit: number) =>
       pg.transaction(async (t) => {
         const je = (await t.query<any>(

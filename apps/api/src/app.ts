@@ -13,6 +13,8 @@ import { reservationRoutes } from "./routes/reservations.js";
 import { guestRoutes } from "./routes/guests.js";
 import { nightAuditRoutes } from "./routes/nightAudit.js";
 import { rateRoutes } from "./routes/rates.js";
+import { folioRoutes } from "./routes/folios.js";
+import { createProcessor, type PaymentProcessor } from "./integrations/shift4.js";
 
 export interface AppOptions {
   db: Db;
@@ -21,6 +23,8 @@ export interface AppOptions {
   /** Serve the built web app from this folder (production). */
   webDist?: string;
   secureCookies?: boolean;
+  /** Card processor; defaults to the Shift4 connector (simulation until certified). */
+  processor?: PaymentProcessor;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -55,7 +59,7 @@ export async function buildApp(opts: AppOptions) {
     return reply.status(500).send({ error: "Something went wrong. It has been logged." });
   });
 
-  const ctx = { db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies };
+  const ctx: Ctx = { db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies, processor: opts.processor ?? createProcessor() };
   await app.register(authRoutes(ctx), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
   await app.register(roomRoutes(ctx), { prefix: "/api" });
@@ -64,6 +68,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(guestRoutes(ctx), { prefix: "/api" });
   await app.register(nightAuditRoutes(ctx), { prefix: "/api" });
   await app.register(rateRoutes(ctx), { prefix: "/api" });
+  await app.register(folioRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
 
@@ -77,4 +82,4 @@ export async function buildApp(opts: AppOptions) {
   return app;
 }
 
-export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean };
+export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean; processor: PaymentProcessor };

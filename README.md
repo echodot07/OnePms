@@ -46,6 +46,10 @@ npm test             # database safety rules + API tests (in-memory Postgres)
 - ✅ Length-of-stay rates: 1–6 nights BAR, 7–29 WEEKLY, 30+ MONTHLY, picked automatically and re-picked when dates change; owner edits codes, night ranges and prices in Settings → Rates
 - ✅ Owner-editable pick-lists (sources, markets, VIP, hold/payment types, ID types…) in Settings → Lists
 - ✅ Close day (step one): arrival/departure checks, then business date moves forward
-- ⏳ Not yet: folios and payments, room/tax posting at night audit, two-factor/passkeys, reports, SHR, Shift4
+- ✅ Folios: append-only ledger, charges, reversals, room + tax posted nightly (idempotent), long-stay exemption recorded
+- ✅ Payments: card (Shift4 **simulation**: sale, authorize/capture, refund, void), cash with drawer shifts, check; two-phase so a crash never double-charges
+- ✅ Security deposit: collect, apply to balance at checkout, return the rest by the same method
+- ✅ Checkout requires a $0 balance; close day checks drawers and stuck card payments, writes a balanced journal and a card batch
+- ⏳ Not yet: automatic nightly close, two-factor/passkeys, reports, real SHR, real Shift4
 
 SHR CRS, OTA synchronization, Shift4 payments, and night-audit financial postings remain simulations until production services and certifications are completed. Keep Jonas Chorum running until verified parallel operation and cutover approval.

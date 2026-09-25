@@ -19,6 +19,22 @@ const LABELS: Record<string, string> = {
   "role.permissions_changed": "Role permissions changed",
   "user.created": "Staff added",
   "user.updated": "Staff changed",
+  "folio.charge_posted": "Charge posted",
+  "folio.entry_reversed": "Charge reversed",
+  "payment.taken": "Payment taken",
+  "payment.authorized": "Card authorized",
+  "payment.refunded": "Refund",
+  "payment.voided": "Payment voided",
+  "deposit.collected": "Deposit collected",
+  "deposit.returned": "Deposit returned",
+  "cash.shift_opened": "Cash drawer opened",
+  "cash.shift_closed": "Cash drawer closed",
+  "night_audit.day_closed": "Day closed",
+  "rate_plan.created": "Rate code added",
+  "rate_plan.updated": "Rate code changed",
+  "rate_plan.prices_changed": "Rate prices changed",
+  "lookup.created": "List option added",
+  "lookup.updated": "List option changed",
 };
 
 export function History() {

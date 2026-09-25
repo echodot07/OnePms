@@ -82,7 +82,12 @@ const roomTypeCols = {
 
 // ---------------------------------------------------------------- Pricing & tax
 
-export interface NightQuote { date: string; rateCents: number; taxCents: number; taxes: { code: string; name: string; cents: number }[] }
+export interface NightQuote {
+  date: string; rateCents: number; taxCents: number;
+  taxes: { code: string; name: string; ruleId: string; cents: number }[];
+  /** Taxes skipped this night because of the long-stay exemption. */
+  exempt: { code: string; name: string; ruleId: string; wouldBeCents: number }[];
+}
 
 /**
  * Price for each night on a rate plan: a daily_rates row for that date if
@@ -142,14 +147,12 @@ export async function withTax(db: Db, propertyId: string, nights: { date: string
 
   return nights.map((n, i) => {
     const nightNumber = nightOffset + i + 1;
-    const taxes = rules
-      .filter((r) => r.effectiveFrom <= n.date && (!r.effectiveTo || r.effectiveTo >= n.date))
-      .filter((r) => !(r.exemptAfterNights && nightNumber > r.exemptAfterNights))
-      .map((r) => ({
-        code: r.code, name: r.name,
-        cents: Math.round((n.rateCents * Number(r.ratePercent ?? 0)) / 100) + (r.flatAmountCents ?? 0),
-      }));
-    return { ...n, taxes, taxCents: taxes.reduce((a, t) => a + t.cents, 0) };
+    const inForce = rules.filter((r) => r.effectiveFrom <= n.date && (!r.effectiveTo || r.effectiveTo >= n.date));
+    const amount = (r: (typeof rules)[number]) => Math.round((n.rateCents * Number(r.ratePercent ?? 0)) / 100) + (r.flatAmountCents ?? 0);
+    const isExempt = (r: (typeof rules)[number]) => !!r.exemptAfterNights && nightNumber > r.exemptAfterNights;
+    const taxes = inForce.filter((r) => !isExempt(r)).map((r) => ({ code: r.code, name: r.name, ruleId: r.id, cents: amount(r) }));
+    const exempt = inForce.filter(isExempt).map((r) => ({ code: r.code, name: r.name, ruleId: r.id, wouldBeCents: amount(r) }));
+    return { ...n, taxes, exempt, taxCents: taxes.reduce((a, t) => a + t.cents, 0) };
   });
 }
 

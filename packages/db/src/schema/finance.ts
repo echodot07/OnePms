@@ -224,6 +224,14 @@ export const paymentTransactions = pgTable(
     businessDate: date("business_date", { mode: "string" }).notNull(),
     settlementBatchId: uuid("settlement_batch_id"),
     cashShiftId: uuid("cash_shift_id"),
+    /** How money moved: card | cash | check. */
+    method: text("method").notNull().default("card"),
+    /** Safe display only: brand + last 4 digits. */
+    cardBrand: text("card_brand"),
+    cardLast4: text("card_last4"),
+    /** What it was for: folio | deposit. */
+    purpose: text("purpose").notNull().default("folio"),
+    reason: text("reason"),
     approvalId: uuid("approval_id"),
     createdBy: uuid("created_by").references(() => users.id),
     createdAt: createdAt(),
@@ -233,6 +241,7 @@ export const paymentTransactions = pgTable(
     index("payment_transactions_folio_idx").on(t.folioId),
     index("payment_transactions_date_idx").on(t.propertyId, t.businessDate),
     check("payment_transactions_amount_nonneg", sql`${t.amountCents} >= 0`),
+    check("payment_transactions_last4_only", sql`${t.cardLast4} IS NULL OR ${t.cardLast4} ~ '^[0-9]{4}$'`),
   ],
 );
 
@@ -301,6 +310,7 @@ export const depositTransactions = pgTable(
       .references(() => securityDeposits.id),
     kind: text("kind").notNull(), // hold | apply_to_folio | return | forfeit
     amountCents: cents("amount_cents").notNull(),
+    businessDate: date("business_date", { mode: "string" }).notNull(),
     paymentTransactionId: uuid("payment_transaction_id").references(() => paymentTransactions.id),
     folioEntryId: uuid("folio_entry_id").references(() => folioEntries.id),
     reason: text("reason"),
@@ -325,6 +335,8 @@ export const cashShifts = pgTable("cash_shifts", {
   countedCashCents: cents("counted_cash_cents"),
   varianceCents: cents("variance_cents"),
   varianceApprovalId: uuid("variance_approval_id"),
+  varianceNote: text("variance_note"),
+  closedBy: uuid("closed_by").references(() => users.id),
 });
 
 // ---------------------------------------------------------------- Accounting
@@ -351,6 +363,11 @@ export const transactionCodes = pgTable(
     name: text("name").notNull(),
     debitAccountId: uuid("debit_account_id").notNull().references(() => glAccounts.id),
     creditAccountId: uuid("credit_account_id").notNull().references(() => glAccounts.id),
+    /** room | tax | fee | payment | deposit */
+    category: text("category").notNull().default("fee"),
+    /** Shown in "Post charge" for staff (fees like pet or late checkout). */
+    userPostable: boolean("user_postable").notNull().default(false),
+    defaultAmountCents: cents("default_amount_cents"),
     isActive: boolean("is_active").notNull().default(true),
   },
   (t) => [uniqueIndex("transaction_codes_uq").on(t.propertyId, t.code)],

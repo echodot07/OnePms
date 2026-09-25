@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, dollars } from "../api";
 import { Loading, useLoad, useMe, useToast } from "../ui";
+import { FolioPanel } from "./FolioPanel";
 
 // ---------------------------------------------------------------- Form model
 interface Form {
@@ -87,7 +88,8 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const [f, setF] = useState<Form | null>(null);
   const [saved, setSaved] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState<null | "rates" | "log">(null);
+  const [panel, setPanel] = useState<null | "rates" | "log" | "folio">(null);
+  const folio = useLoad<any>(id && can("folio.view") ? `/reservations/${id}/folio` : null);
   const [guestSearch, setGuestSearch] = useState(false);
   const guestRef = useRef<HTMLDivElement>(null);
 
@@ -197,8 +199,12 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
 
   const action = async (path: string, body: object, msg: string) => {
     setBusy(true);
-    try { await api("POST", `/reservations/${id}/${path}`, body); toast(msg); detail.reload(); }
-    catch (e: any) { toast(e.message, "error"); }
+    try { await api("POST", `/reservations/${id}/${path}`, body); toast(msg); detail.reload(); folio.reload(); }
+    catch (e: any) {
+      toast(e.message, "error");
+      // Balance or deposit problems at check-out: show the folio.
+      if (path === "check-out") { setPanel("folio"); folio.reload(); }
+    }
     finally { setBusy(false); }
   };
 
@@ -278,12 +284,12 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
         <div className="tb-group">
           <div className="tb-row">
             {tb("Guest Info", "ⓘ", () => guestRef.current?.scrollIntoView({ behavior: "smooth" }))}
-            {tb("Folio", "💲", () => {}, { soon: true })}
+            {tb("Folio", "💲", () => setPanel(panel === "folio" ? null : "folio"), { disabled: isNew || !can("folio.view") })}
             {tb("Rates & Taxes", "▦", () => setPanel(panel === "rates" ? null : "rates"))}
             {tb("Guest Profile", "👤", () => guestRef.current?.scrollIntoView({ behavior: "smooth" }))}
             {tb("Change Log", "🕘", () => setPanel(panel === "log" ? null : "log"), { disabled: isNew })}
             {tb("Add/Edit Task", "☰", () => {}, { soon: true })}
-            {tb("Credit Cards", "💳", () => {}, { soon: true })}
+            {tb("Credit Cards", "💳", () => setPanel("folio"), { disabled: isNew || !can("folio.view") })}
           </div>
           <div className="tb-caption">Show</div>
         </div>
@@ -301,9 +307,10 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
       {/* ---------------------------------------------------------------- Summary bar */}
       <div className="res-summary">
         <span>Confirmation #: <b>{r?.confirmationNumber ?? ""}</b></span>
-        <span>Folio: <b>—</b></span>
-        <span>Credit Card Authorization: <b>$0.00</b></span>
-        <span>Folio Balance: <b>$0.00</b></span>
+        <span>Folio: <b>{folio.data?.folio.folioNumber ?? "—"}</b></span>
+        <span>Credit Card Authorization: <b>{dollars(folio.data?.authorizedCents ?? 0)}</b></span>
+        <span>Folio Balance: <b className={folio.data?.balanceCents > 0 ? "text-due" : ""}>{dollars(folio.data?.balanceCents ?? 0)}</b></span>
+        <span>Deposit: <b>{folio.data ? (folio.data.deposit.heldCents > 0 ? `${dollars(folio.data.deposit.heldCents)} held` : folio.data.deposit.status.replace(/_/g, " ")) : "—"}</b></span>
         <span>Pay By: <b>{lookups.data.values.find((v) => v.list === "payment_type" && v.code === f.paymentType)?.label ?? ""}</b></span>
       </div>
       <div className="res-summary alt">
@@ -318,6 +325,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
 
       {panel === "rates" && <RatesPanel nights={!isNew && !dirty ? d.nights : null} quote={typeRow} onClose={() => setPanel(null)} />}
       {panel === "log" && d && <LogPanel events={d.events} onClose={() => setPanel(null)} />}
+      {panel === "folio" && <FolioPanel data={folio.data} onChanged={() => { folio.reload(); detail.reload(); }} />}
 
       <fieldset disabled={!editable || busy} className="res-form">
         {/* ---------------------------------------------------------------- Stay */}

@@ -8,7 +8,8 @@ import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
-import { addDays, maxDate, nightsBetween } from "../domain/dates.js";
+import { addDays, maxDate, minDate, nightsBetween } from "../domain/dates.js";
+import { applyDepositToFolio, folioBalance, getOrCreateFolio, openShiftFor, postNights, returnDepositNow } from "../domain/folio.js";
 import { adjustInventory, availability, nightlyRates, pickRatePlan, ratePlansWithPrices, totals, withTax } from "../domain/stay.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
@@ -310,13 +311,47 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     });
   });
 
+  /**
+   * 1) post any unposted nights and apply the deposit to the balance,
+   * 2) the folio must be exactly $0, 3) return the rest of the deposit
+   * (if the hotel's policy says after checkout), 4) close everything.
+   */
   app.post("/reservations/:id/check-out", { preHandler: can("reservation.checkout") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
     const bd = await today(auth);
+    const actor = { propertyId: auth.propertyId, userId: auth.user.id };
+
+    const prep = await db.transaction(async (tx) => {
+      const { res, room } = await lockRes(tx, auth, id);
+      if (res.status !== "checked_in") throw new HttpError(409, "Only checked-in guests can be checked out");
+      const newDeparture = minDate(res.departureDate, maxDate(bd, addDays(room.startDate, 1)));
+      await postNights(tx, actor, id, newDeparture, bd, null);
+      const folio = await getOrCreateFolio(tx, auth.propertyId, id);
+      await applyDepositToFolio(tx, actor, id, folio.id, bd);
+      const [prop] = await tx.select({ policy: s.properties.depositReturnPolicy }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
+      return { folio, policy: prop!.policy };
+    });
+
+    const balance = await folioBalance(db, prep.folio.id);
+    if (balance > 0) throw new HttpError(409, `Balance due: $${(balance / 100).toFixed(2)}. Take a payment before checking out.`);
+    if (balance < 0) throw new HttpError(409, `The guest has a credit of $${(-balance / 100).toFixed(2)}. Refund it before checking out.`);
+
+    if (prep.policy === "after_checkout") {
+      await returnDepositNow(db, ctx.processor, actor, id, `depret-checkout:${id}`, bd,
+        async () => {
+          const shift = await openShiftFor(db, auth.propertyId, auth.user.id);
+          if (!shift) throw new HttpError(409, "The deposit was paid in cash. Open your cash drawer to give it back.");
+          return shift;
+        },
+        (tx, amountCents, method) => writeAudit(tx, audit(auth, req, "deposit.returned", id, { amountCents, method, at: "checkout" })));
+    }
+
     return db.transaction(async (tx) => {
       const { res, room } = await lockRes(tx, auth, id);
       if (res.status !== "checked_in") throw new HttpError(409, "Only checked-in guests can be checked out");
+      if ((await folioBalance(tx, prep.folio.id)) !== 0) throw new HttpError(409, "The balance changed. Refresh and try again.");
+      await tx.update(s.folios).set({ status: "closed", closedAt: new Date() }).where(eq(s.folios.id, prep.folio.id));
       // Early departure: give back the nights not used.
       const newDeparture = maxDate(bd, addDays(room.startDate, 1));
       if (newDeparture < res.departureDate) {

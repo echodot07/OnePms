@@ -121,6 +121,32 @@ export const LOOKUPS: Record<string, [code: string, label: string][]> = {
   id_type: [["DL", "Driver's license"], ["STATEID", "State ID"], ["PASSPORT", "Passport"], ["MILITARY", "Military ID"]],
 };
 
+/** Starting chart of accounts. Codes can be matched to the owner's accounting system later. */
+export const GL_ACCOUNTS: [code: string, name: string, type: string][] = [
+  ["1010", "Cash on hand", "asset"], ["1020", "Card clearing (Shift4)", "asset"], ["1030", "Checks to deposit", "asset"],
+  ["1200", "Guest ledger", "asset"], ["2100", "Lodging taxes payable", "liability"], ["2200", "Security deposits held", "liability"],
+  ["4000", "Room revenue", "revenue"], ["4100", "Other revenue (fees)", "revenue"],
+];
+
+/**
+ * Folio transaction codes. For every code a positive folio amount debits
+ * the guest ledger (1200) and credits the other account; negative amounts
+ * (payments, reversals) do the opposite.
+ */
+export const TRANSACTION_CODES: { code: string; name: string; credit: string; category: string; userPostable?: boolean; defaultAmountCents?: number }[] = [
+  { code: "RM", name: "Room charge", credit: "4000", category: "room" },
+  { code: "PET", name: "Pet fee", credit: "4100", category: "fee", userPostable: true },
+  { code: "LATE", name: "Late checkout", credit: "4100", category: "fee", userPostable: true },
+  { code: "DMG", name: "Damage", credit: "4100", category: "fee", userPostable: true },
+  { code: "SMOKE", name: "Smoking fee", credit: "4100", category: "fee", userPostable: true },
+  { code: "LAUNDRY", name: "Laundry", credit: "4100", category: "fee", userPostable: true },
+  { code: "MISC", name: "Miscellaneous", credit: "4100", category: "fee", userPostable: true },
+  { code: "PMT-CASH", name: "Cash payment", credit: "1010", category: "payment" },
+  { code: "PMT-CARD", name: "Card payment", credit: "1020", category: "payment" },
+  { code: "PMT-CHECK", name: "Check payment", credit: "1030", category: "payment" },
+  { code: "DEP-APPLY", name: "Deposit applied", credit: "2200", category: "deposit" },
+];
+
 export const LOOKUP_LISTS: Record<string, string> = {
   source: "Reservation sources", market: "Markets", vip: "VIP codes", hold_type: "Hold types",
   payment_type: "Payment types", phone_type: "Phone types", opt_out_reason: "Opt-out reasons", id_type: "ID types",
@@ -191,6 +217,19 @@ export async function ensureDefaults(db: AnyDb, propertyId: string) {
     const rows = Object.entries(LOOKUPS).filter(([list]) => !have.has(list))
       .flatMap(([list, values]) => values.map(([code, label], i) => ({ propertyId, list, code, label, sortOrder: i + 1 })));
     if (rows.length) await tx.insert(s.lookupValues).values(rows);
+
+    // Accounts and transaction codes (one tax code per tax rule).
+    await tx.insert(s.glAccounts).values(GL_ACCOUNTS.map(([code, name, type]) => ({ propertyId, code, name, type }))).onConflictDoNothing();
+    const accounts = new Map((await tx.select().from(s.glAccounts).where(eq(s.glAccounts.propertyId, propertyId))).map((a) => [a.code, a.id]));
+    const taxCodes = [...new Map((await tx.select().from(s.taxRules).where(eq(s.taxRules.propertyId, propertyId))).map((t) => [t.code, t.name])).entries()];
+    const codes: (typeof TRANSACTION_CODES)[number][] = [
+      ...TRANSACTION_CODES,
+      ...taxCodes.map(([code, name]) => ({ code: `TAX-${code}`, name, credit: "2100", category: "tax" })),
+    ];
+    await tx.insert(s.transactionCodes).values(codes.map((c) => ({
+      propertyId, code: c.code, name: c.name, category: c.category, userPostable: !!c.userPostable,
+      defaultAmountCents: c.defaultAmountCents ?? null, debitAccountId: accounts.get("1200")!, creditAccountId: accounts.get(c.credit)!,
+    }))).onConflictDoNothing();
   });
 }
 

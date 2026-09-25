@@ -74,7 +74,9 @@ BEGIN
      OR NEW.payment_method_id IS DISTINCT FROM OLD.payment_method_id
      OR NEW.parent_transaction_id IS DISTINCT FROM OLD.parent_transaction_id
      OR NEW.business_date <> OLD.business_date
-     OR NEW.mode <> OLD.mode THEN
+     OR NEW.mode <> OLD.mode
+     -- method/purpose/card_brand/card_last4/cash_shift_id added in migration 0005
+     THEN
     RAISE EXCEPTION 'payment_transactions core fields are immutable';
   END IF;
 

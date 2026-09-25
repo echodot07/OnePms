@@ -179,3 +179,16 @@ a.link-box:hover { background: #eef2f8; }
 .chk-row { display: flex; gap: 20px; flex-wrap: wrap; }
 .guest-pop { position: absolute; z-index: 5; left: 140px; right: 0; top: 40px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 10px; }
 .other-names { display: grid; gap: 6px; max-width: 520px; }
+
+/* Folio */
+.folio-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; padding: 14px 16px; }
+.folio-totals > div { background: var(--bg); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; align-content: start; }
+.folio-totals span { color: var(--muted); font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.folio-totals b { font: 800 1.05rem Manrope; }
+.folio-totals .due { background: #fee9ec; } .folio-totals .due b { color: #a82937; }
+.folio-totals .credit { background: #fff0df; }
+.folio-totals .zero { background: #e5f6ef; } .folio-totals .zero b { color: #08704d; }
+.folio-totals .warn-box { background: #fff4c4; }
+.folio-totals .btn { justify-self: start; margin-top: 4px; }
+.text-due { color: #a82937; }
+.row-rev td { color: #a55711; }

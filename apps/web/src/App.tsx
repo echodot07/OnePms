@@ -7,6 +7,7 @@ import { Settings } from "./pages/Settings";
 import { History } from "./pages/History";
 import { Reservations } from "./pages/Reservations";
 import { NightAudit } from "./pages/NightAudit";
+import { Payments } from "./pages/Payments";
 
 type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
 
@@ -18,7 +19,7 @@ const NAV: NavItem[] = [
   { id: "rates", label: "Rates & Quote", ico: "$" },
   { id: "channels", label: "Channel Manager", ico: "⇄" },
   { id: "guests", label: "Guests", ico: "◎" },
-  { id: "folios", label: "Folios & Payments", ico: "▤" },
+  { id: "folios", label: "Folios & Payments", ico: "▤", ready: true, perm: "folio.view" },
   { id: "housekeeping", label: "Housekeeping", ico: "◇", group: "Operations" },
   { id: "maintenance", label: "Maintenance", ico: "⚙" },
   { id: "audit", label: "Night Audit", ico: "☾", ready: true, perm: "night_audit.run" },
@@ -125,6 +126,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "rooms" && <RoomRack />}
           {section === "reservations" && can("reservation.view") && <Reservations sub={sub} />}
           {section === "audit" && can("night_audit.run") && <NightAudit />}
+          {section === "folios" && can("folio.view") && <Payments />}
           {section === "settings" && <Settings tab={sub} />}
           {section === "history" && can("audit_log.view") && <History />}
           {item && !item.ready && <ComingSoon label={item.label} />}

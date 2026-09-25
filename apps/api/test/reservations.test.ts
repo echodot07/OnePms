@@ -248,6 +248,12 @@ describe("room assignment and check-in", () => {
 
   it("early check-out releases the unused nights", async () => {
     const before = await sold("DQBSK", "2026-10-03");
+    const blocked = await call("POST", `/api/reservations/${id}/check-out`, {}, owner);
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.body.error, /Balance due/);
+    const folio = (await call("GET", `/api/reservations/${id}/folio`, undefined, owner)).body;
+    const pay = await call("POST", `/api/folios/${folio.folio.id}/payments`, { method: "card", cardBrand: "VISA", cardLast4: "4242", amountCents: folio.balanceCents, idempotencyKey: `pay-${id}` }, owner);
+    assert.equal(pay.status, 200, JSON.stringify(pay.body));
     assert.equal((await call("POST", `/api/reservations/${id}/check-out`, {}, owner)).status, 200);
     const d = await get(id);
     assert.equal(d.reservation.status, "checked_out");

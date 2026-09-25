@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, longDate } from "../api";
+import { api, dollars, longDate } from "../api";
 import { Loading, PageHead, useLoad, useMe, useToast } from "../ui";
 
 export function NightAudit() {
@@ -30,8 +30,9 @@ export function NightAudit() {
       <PageHead eyebrow="Operations" title="Night Audit" sub={`Business date ${longDate(data.businessDate)}`}
         actions={<button className="btn primary" disabled={!ready || busy} onClick={close}>☾ Close day</button>} />
       <div className="info-box" style={{ marginBottom: 18 }}>
-        ⚠️ <b>Step one only.</b> This checks arrivals and departures and moves the business date forward.
-        Posting room and tax charges, shift and card checks, and the automatic nightly run come with Folios.
+        Close day posts room and tax for the <b>{data.inHouse}</b> in-house guest{data.inHouse === 1 ? "" : "s"}, writes the accounting journal,
+        batches today's card payments (simulated), then moves to the next business date. Running it twice can't double-charge anyone.
+        <br /><small className="muted">It still runs when you press the button. The automatic nightly run comes later.</small>
       </div>
       <div className="panel" style={{ marginBottom: 18 }}>
         <div className="panel-head"><h2>Before closing</h2><span>{ready ? "All clear" : "Fix these first"}</span></div>
@@ -43,7 +44,9 @@ export function NightAudit() {
                 <b>{c.label}</b>
                 {!c.ok && (
                   <div className="step-items">
-                    {c.items.map((i: any) => <a key={i.id} href={`#/reservations/${i.id}`}>{i.guestName} · {i.confirmationNumber}</a>)}
+                    {c.items.map((i: any) => c.link === "reservation"
+                      ? <a key={i.id} href={`#/reservations/${i.id}`}>{i.label}</a>
+                      : <a key={i.id} href="#/folios">{i.label}</a>)}
                   </div>
                 )}
               </div>
@@ -56,10 +59,18 @@ export function NightAudit() {
         <div className="panel-head"><h2>Closed days</h2></div>
         {!data.history.length ? <div className="empty-note">No days closed yet.</div> : (
           <div className="table-wrap"><table className="data-table">
-            <thead><tr><th>Business date</th><th>Closed at</th><th>In house</th></tr></thead>
-            <tbody>{data.history.map((h: any) => (
-              <tr key={h.id}><td><b>{h.businessDate}</b></td><td>{new Date(h.completedAt).toLocaleString()}</td><td>{h.summary?.inHouse ?? "—"}</td></tr>
-            ))}</tbody>
+            <thead><tr><th>Business date</th><th>Closed at</th><th>Occupied</th><th>Occupancy</th><th style={{ textAlign: "right" }}>Room revenue</th><th style={{ textAlign: "right" }}>ADR</th><th style={{ textAlign: "right" }}>Tax</th><th style={{ textAlign: "right" }}>Payments</th></tr></thead>
+            <tbody>{data.history.map((h: any) => {
+              const x = h.summary ?? {};
+              return (
+                <tr key={h.id}><td><b>{h.businessDate}</b></td><td>{new Date(h.completedAt).toLocaleString()}</td>
+                  <td>{x.occupiedRooms ?? x.inHouse ?? "—"}{x.totalRooms ? ` / ${x.totalRooms}` : ""}</td><td>{x.occupancyPercent != null ? `${x.occupancyPercent}%` : "—"}</td>
+                  <td style={{ textAlign: "right" }}>{x.roomRevenueCents != null ? dollars(x.roomRevenueCents) : "—"}</td>
+                  <td style={{ textAlign: "right" }}>{x.adrCents != null ? dollars(x.adrCents) : "—"}</td>
+                  <td style={{ textAlign: "right" }}>{x.taxCents != null ? dollars(x.taxCents) : "—"}</td>
+                  <td style={{ textAlign: "right" }}>{x.paymentsCents != null ? dollars(x.paymentsCents) : "—"}</td></tr>
+              );
+            })}</tbody>
           </table></div>
         )}
       </div>
