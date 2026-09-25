@@ -67,10 +67,19 @@ describe("seed data", () => {
     assert.equal(total.toFixed(3), "22.238");
   });
 
-  it("loads 72 rooms, 4 room types and 6 roles", async () => {
-    assert.equal(Number((await one(`select count(*) c from rooms`)).c), 72);
-    assert.equal(Number((await one(`select count(*) c from room_types`)).c), 4);
+  it("loads the Jonas room list: 71 rooms by type, no 216", async () => {
+    const rows = (await pg.query<any>(
+      `select rt.code, count(*)::int n from rooms r join room_types rt on rt.id = r.room_type_id group by rt.code`,
+    )).rows;
+    assert.deepEqual(Object.fromEntries(rows.map((r) => [r.code, r.n])), { DQBSK: 20, QBSK: 46, QBSKA: 4, PQSK: 1 });
+    assert.equal((await one(`select count(*)::int n from rooms where number='216'`)).n, 0);
+    assert.equal((await one(`select rt.code from rooms r join room_types rt on rt.id=r.room_type_id where number='314'`)).code, "PQSK");
     assert.equal(Number((await one(`select count(*) c from roles`)).c), 6);
+  });
+
+  it("exempts all 4 taxes after 30 nights", async () => {
+    const rows = (await pg.query<any>(`select exempt_after_nights from tax_rules`)).rows;
+    assert.ok(rows.every((r) => r.exempt_after_nights === 30));
   });
 
   it("is safe to run twice", async () => {

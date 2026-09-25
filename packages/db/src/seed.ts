@@ -97,24 +97,27 @@ export const ROOM_TYPES = [
   { code: "PQSK", name: "Premium Queen Kitchen", isAccessible: false, sortOrder: 4 },
 ];
 
-/** From Jonas Chorum tax setup (screenshot 2026-09-25). Total 22.238%. */
+/**
+ * From Jonas Chorum tax setup (screenshot 2026-09-25). Total 22.238%.
+ * Long stay: exempt after 30 nights (owner, 2026-09-25).
+ */
 export const TAX_RULES = [
   { code: "24000", name: "State Lodging Tax", ratePercent: "9.9880", effectiveFrom: "2021-06-01", effectiveTo: "2100-12-31" },
   { code: "24500", name: "City Accommodations Tax", ratePercent: "5.0000", effectiveFrom: "2021-06-01", effectiveTo: "2100-12-31" },
   { code: "24600", name: "3.75% Convention & Tourism Tax", ratePercent: "3.7500", effectiveFrom: "2021-06-24", effectiveTo: "2100-12-31" },
   { code: "24510", name: "3.5% Convention & Sports Tax", ratePercent: "3.5000", effectiveFrom: "2024-02-20", effectiveTo: "2100-02-20" },
-];
+].map((t) => ({ ...t, exemptAfterNights: 30 }));
 
-// Room numbers from the prototype. Room types are placeholders (all QBSK)
-// until the real room list is confirmed or imported from Jonas.
-const ROOM_NUMBERS = [
-  ...range(101, 123),
-  ...range(201, 224),
-  ...range(301, 325),
-];
+/** Room list from Jonas (owner, 2026-09-25). No room 216. */
+export const ROOMS: Record<string, string[]> = {
+  DQBSK: [...range(101, 104), ...range(201, 204), ...range(221, 224), ...range(301, 304), ...range(322, 325)],
+  QBSK: [...range(105, 119), ...range(205, 215), ...range(217, 220), ...range(305, 313), ...range(315, 321)],
+  QBSKA: range(120, 123),
+  PQSK: ["314"],
+};
 
 function range(a: number, b: number) {
-  return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  return Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
 }
 
 export async function seed(db: AnyDb) {
@@ -154,16 +157,17 @@ export async function seed(db: AnyDb) {
       .insert(s.roomTypes)
       .values(ROOM_TYPES.map((t) => ({ ...t, propertyId })))
       .returning();
-    const qbsk = types.find((t) => t.code === "QBSK")!;
+    const typeId = new Map(types.map((t) => [t.code, t.id]));
 
     await tx.insert(s.rooms).values(
-      ROOM_NUMBERS.map((n) => ({
-        propertyId,
-        roomTypeId: qbsk.id,
-        number: String(n),
-        floor: Math.floor(n / 100),
-        notes: "Room type not confirmed — set in Settings",
-      })),
+      Object.entries(ROOMS).flatMap(([code, numbers]) =>
+        numbers.map((number) => ({
+          propertyId,
+          roomTypeId: typeId.get(code)!,
+          number,
+          floor: Math.floor(Number(number) / 100),
+        })),
+      ),
     );
 
     await tx.insert(s.taxRules).values(

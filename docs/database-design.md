@@ -88,11 +88,13 @@ business_dates · night_audits · night_audit_steps · audit_log · idempotency_
 | Overbooking | Off. The owner can switch it on or off | Off, limit 0 |
 | Roles | Owner, Manager, Front Desk, Housekeeping, Maintenance, Night Auditor | 41 permissions, owner can change per role |
 | Company billing | Not used now. The tables stay, ready for later | — |
+| Long-stay tax | All 4 taxes stop after 30 nights | Night 31 onward is tax-free |
+| Rooms | Jonas room list | 71 rooms: QBSK 46 · DQBSK 20 · QBSKA 4 (120–123) · PQSK 1 (314). No room 216 |
+| Location | Hazelwood, Missouri | Central time (America/Chicago) |
 
 **Everything is editable by the owner after launch.** Taxes, rooms, room types, rates, deposit, overbooking, roles, permissions and times all live in the database, and each will have a Settings screen. Every change is recorded in the change history. Tax changes add a new version with a start date, so past stays keep the rate they were charged.
 
 ## ❓ Still open
 
-1. **Long-stay tax exemption:** do any of these taxes stop after a number of nights (often 30)? If so, which taxes, and is it refunded back to night one?
-2. **Room list:** which room numbers are which type? All 72 are set to QBSK for now. The Jonas import can fix this.
-3. **Location:** is the property in Hazelwood, Missouri (Central time)? That's what's set now.
+1. **Room 216:** Jonas says 72 rooms, but the list has 71 and skips 216. Does 216 exist?
+2. **Long-stay refund:** once a guest passes 30 nights, are nights 1–30 refunded, or are only nights 31+ tax-free?
