@@ -1,0 +1,489 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { api } from "../api";
+import { Field, Loading, PageHead, Sheet, Switch, useLoad, useMe, useToast } from "../ui";
+
+const TABS = [
+  { id: "hotel", label: "Hotel", perm: "settings.property" },
+  { id: "taxes", label: "Taxes", perm: "settings.tax" },
+  { id: "room-types", label: "Room types", perm: "settings.rooms" },
+  { id: "rooms", label: "Rooms", perm: "settings.rooms" },
+  { id: "staff", label: "Staff", perm: "settings.users" },
+  { id: "roles", label: "Roles & permissions", perm: "settings.users" },
+  { id: "account", label: "My password" },
+];
+
+export function Settings({ tab }: { tab: string | undefined }) {
+  const { can } = useMe();
+  const tabs = TABS.filter((t) => !t.perm || can(t.perm));
+  const active = tabs.find((t) => t.id === tab) ?? tabs[0]!;
+  return (
+    <>
+      <PageHead eyebrow="Settings" title={active.label} sub="Every change is saved to the database and recorded in Change History." />
+      <div className="subnav">
+        {tabs.map((t) => <a key={t.id} href={`#/settings/${t.id}`} className={`subnav-link ${t.id === active.id ? "active" : ""}`}>{t.label}</a>)}
+      </div>
+      {active.id === "hotel" && <HotelTab />}
+      {active.id === "taxes" && <TaxesTab />}
+      {active.id === "room-types" && <RoomTypesTab />}
+      {active.id === "rooms" && <RoomsTab />}
+      {active.id === "staff" && <StaffTab />}
+      {active.id === "roles" && <RolesTab />}
+      {active.id === "account" && <AccountTab />}
+    </>
+  );
+}
+
+/** Shared save helper: shows a toast and returns true on success. */
+function useSave() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const save = async (method: string, path: string, body: unknown, ok: string) => {
+    setBusy(true);
+    try {
+      await api(method, path, body);
+      toast(ok);
+      return true;
+    } catch (e: any) {
+      toast(e.message, "error");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { save, busy };
+}
+
+function Panel({ title, sub, children, actions }: { title: string; sub?: string; children: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="panel" style={{ marginBottom: 18 }}>
+      <div className="panel-head"><div><h2>{title}</h2>{sub && <span>{sub}</span>}</div>{actions}</div>
+      {children}
+    </div>
+  );
+}
+
+// ================================================================ Hotel
+function HotelTab() {
+  const { data, error, reload } = useLoad<any>("/property");
+  const [f, setF] = useState<any>(null);
+  const { save, busy } = useSave();
+  const { reload: reloadMe } = useMe();
+  useEffect(() => { if (data) setF({ ...data, depositDollars: (data.securityDepositCents / 100).toFixed(2) }); }, [data]);
+  if (!f) return <Loading error={error} />;
+
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cents = Math.round(Number(f.depositDollars) * 100);
+    if (!Number.isFinite(cents) || cents < 0) return;
+    const ok = await save("PATCH", "/property", {
+      name: f.name, timezone: f.timezone, addressLine1: f.addressLine1 || null, city: f.city || null, region: f.region || null,
+      postalCode: f.postalCode || null, checkInTime: f.checkInTime, checkOutTime: f.checkOutTime, nightAuditTime: f.nightAuditTime,
+      overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
+      securityDepositCents: cents, depositReturnPolicy: f.depositReturnPolicy, shrHotelCode: f.shrHotelCode || null,
+    }, "Hotel settings saved");
+    if (ok) { reload(); reloadMe(); }
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <Panel title="Property" sub={`Code ${f.code} · SHR chain ${f.shrChainCode ?? "—"}`}>
+        <div className="form-section"><div className="form-grid">
+          <Field label="Hotel name" wide><input value={f.name} onChange={set("name")} required /></Field>
+          <Field label="Time zone"><input value={f.timezone} onChange={set("timezone")} required /></Field>
+          <Field label="SHR hotel code"><input value={f.shrHotelCode ?? ""} onChange={set("shrHotelCode")} placeholder="From SHR" /></Field>
+          <Field label="Address" wide><input value={f.addressLine1 ?? ""} onChange={set("addressLine1")} /></Field>
+          <Field label="City"><input value={f.city ?? ""} onChange={set("city")} /></Field>
+          <Field label="State"><input value={f.region ?? ""} onChange={set("region")} /></Field>
+          <Field label="ZIP"><input value={f.postalCode ?? ""} onChange={set("postalCode")} /></Field>
+        </div></div>
+      </Panel>
+
+      <Panel title="Times">
+        <div className="form-section"><div className="form-grid">
+          <Field label="Check-in"><input type="time" value={f.checkInTime} onChange={set("checkInTime")} required /></Field>
+          <Field label="Check-out"><input type="time" value={f.checkOutTime} onChange={set("checkOutTime")} required /></Field>
+          <Field label="Night audit runs at"><input type="time" value={f.nightAuditTime} onChange={set("nightAuditTime")} required /></Field>
+        </div></div>
+      </Panel>
+
+      <Panel title="Overbooking" sub="Off = the system never sells more rooms than you have.">
+        <div className="form-section">
+          <div className="switch-row">
+            <Switch label="Overbooking" on={f.overbookingEnabled} onChange={(v) => setF({ ...f, overbookingEnabled: v, defaultOverbookLimit: v ? Math.max(1, Number(f.defaultOverbookLimit)) : 0 })} />
+            <div><b>{f.overbookingEnabled ? "On" : "Off"}</b><small>{f.overbookingEnabled ? "Staff may sell extra rooms up to the limit below." : "Recommended."}</small></div>
+          </div>
+          {f.overbookingEnabled && (
+            <div className="form-grid" style={{ marginTop: 14 }}>
+              <Field label="Extra rooms allowed per night"><input type="number" min={1} max={20} value={f.defaultOverbookLimit} onChange={set("defaultOverbookLimit")} /></Field>
+            </div>
+          )}
+        </div>
+      </Panel>
+
+      <Panel title="Security deposit">
+        <div className="form-section"><div className="form-grid">
+          <Field label="Amount (USD)"><input type="number" min={0} step="0.01" value={f.depositDollars} onChange={set("depositDollars")} required /></Field>
+          <Field label="Returned">
+            <select value={f.depositReturnPolicy} onChange={set("depositReturnPolicy")}>
+              <option value="after_checkout">After checkout</option>
+              <option value="after_inspection">After room inspection</option>
+              <option value="manual">Manually by a manager</option>
+            </select>
+          </Field>
+        </div></div>
+      </Panel>
+
+      <div className="save-bar"><button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save hotel settings"}</button></div>
+    </form>
+  );
+}
+
+// ================================================================ Taxes
+interface TaxRule {
+  id: string; code: string; name: string; ratePercent: string; effectiveFrom: string; effectiveTo: string | null;
+  exemptAfterNights: number | null; exemptionRetroactive: boolean;
+}
+
+function TaxesTab() {
+  const { data, error, reload } = useLoad<TaxRule[]>("/tax-rules");
+  const [editing, setEditing] = useState<{ mode: "version" | "new"; base?: TaxRule } | null>(null);
+  if (!data) return <Loading error={error} />;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const codes = [...new Set(data.map((t) => t.code))];
+  const currentOf = (code: string) => data.filter((t) => t.code === code).find((t) => t.effectiveFrom <= today && (!t.effectiveTo || t.effectiveTo >= today));
+  const total = codes.reduce((sum, c) => sum + Number(currentOf(c)?.ratePercent ?? 0), 0);
+
+  return (
+    <>
+      <Panel title={`Room taxes · ${total.toFixed(3)}% total today`} sub="To change a rate, add a new version with a start date. Stays before that date keep the old rate."
+        actions={<button className="btn" onClick={() => setEditing({ mode: "new" })}>＋ New tax</button>}>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Code</th><th>Name</th><th>Rate</th><th>Long stay</th><th>From</th><th>To</th><th></th></tr></thead>
+          <tbody>
+            {codes.map((code) => data.filter((t) => t.code === code).map((t, i) => {
+              const cur = currentOf(code)?.id === t.id;
+              return (
+                <tr key={t.id} className={cur ? "" : "row-muted"}>
+                  <td>{i === 0 ? <b>{t.code}</b> : ""}</td>
+                  <td>{t.name} {cur && <span className="pill green">Current</span>}{t.effectiveFrom > today && <span className="pill orange">Upcoming</span>}</td>
+                  <td>{Number(t.ratePercent).toFixed(3).replace(/\.?0+$/, "")}%</td>
+                  <td>{t.exemptAfterNights ? `Tax-free from night ${t.exemptAfterNights + 1}${t.exemptionRetroactive ? ", refund 1–" + t.exemptAfterNights : ""}` : "—"}</td>
+                  <td>{t.effectiveFrom}</td>
+                  <td>{!t.effectiveTo || t.effectiveTo >= "2100-01-01" ? "No end" : t.effectiveTo}</td>
+                  <td>{i === 0 && <button className="btn sm" onClick={() => setEditing({ mode: "version", base: t })}>Change</button>}</td>
+                </tr>
+              );
+            }))}
+          </tbody>
+        </table></div>
+      </Panel>
+      <Sheet open={!!editing} onClose={() => setEditing(null)}>
+        {editing && <TaxForm {...editing} onDone={() => { setEditing(null); reload(); }} />}
+      </Sheet>
+    </>
+  );
+}
+
+function TaxForm({ mode, base, onDone }: { mode: "version" | "new"; base?: TaxRule; onDone: () => void }) {
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const [f, setF] = useState({
+    code: "", name: base?.name ?? "", ratePercent: base ? String(Number(base.ratePercent)) : "",
+    effectiveFrom: tomorrow, longStay: base ? base.exemptAfterNights != null : true,
+    exemptAfterNights: String(base?.exemptAfterNights ?? 30), exemptionRetroactive: base?.exemptionRetroactive ?? false, endTax: false,
+  });
+  const { save, busy } = useSave();
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const body = {
+      name: f.name, ratePercent: Number(f.ratePercent), effectiveFrom: f.effectiveFrom,
+      exemptAfterNights: f.longStay ? Number(f.exemptAfterNights) : null, exemptionRetroactive: f.longStay && f.exemptionRetroactive,
+    };
+    const ok = mode === "new"
+      ? await save("POST", "/tax-rules", { ...body, code: f.code }, `Tax ${f.code} added`)
+      : await save("POST", `/tax-rules/${encodeURIComponent(base!.code)}/versions`, { ...body, endTax: f.endTax }, f.endTax ? `Tax ${base!.code} ends ${f.effectiveFrom}` : `Tax ${base!.code} changes on ${f.effectiveFrom}`);
+    if (ok) onDone();
+  };
+
+  return (
+    <form onSubmit={submit} className="sheet-form">
+      <h2>{mode === "new" ? "New tax" : `Change tax ${base!.code}`}</h2>
+      <p className="muted">{mode === "new" ? "Adds a tax on room charges from the start date." : "The current rate stays for stays before the start date."}</p>
+      {mode === "new" && <Field label="Tax code"><input value={f.code} onChange={set("code")} required placeholder="e.g. 24700" /></Field>}
+      {mode === "version" && (
+        <label className="check"><input type="checkbox" checked={f.endTax} onChange={(e) => setF({ ...f, endTax: e.target.checked })} /> Stop charging this tax from the start date</label>
+      )}
+      {!f.endTax && <>
+        <Field label="Name"><input value={f.name} onChange={set("name")} required /></Field>
+        <Field label="Rate (%)"><input type="number" step="0.001" min={0} max={100} value={f.ratePercent} onChange={set("ratePercent")} required /></Field>
+      </>}
+      <Field label={f.endTax ? "Last day charged is the day before" : "Starts on"}><input type="date" value={f.effectiveFrom} onChange={set("effectiveFrom")} required /></Field>
+      {!f.endTax && <>
+        <label className="check"><input type="checkbox" checked={f.longStay} onChange={(e) => setF({ ...f, longStay: e.target.checked })} /> Long-stay exemption</label>
+        {f.longStay && <>
+          <Field label="Taxed for the first … nights" hint={`Tax-free from night ${Number(f.exemptAfterNights) + 1}.`}>
+            <input type="number" min={1} max={365} value={f.exemptAfterNights} onChange={set("exemptAfterNights")} required />
+          </Field>
+          <label className="check"><input type="checkbox" checked={f.exemptionRetroactive} onChange={(e) => setF({ ...f, exemptionRetroactive: e.target.checked })} /> Also refund tax on the first nights</label>
+        </>}
+      </>}
+      <button className="btn primary block" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </form>
+  );
+}
+
+// ================================================================ Room types
+function RoomTypesTab() {
+  const { data, error, reload } = useLoad<any[]>("/room-types");
+  const [edit, setEdit] = useState<any | null>(null);
+  if (!data) return <Loading error={error} />;
+  return (
+    <>
+      <Panel title="Room types" sub="Codes must match the SHR room mapping."
+        actions={<button className="btn" onClick={() => setEdit({ code: "", name: "", maxOccupancy: 2, isAccessible: false, sortOrder: data.length + 1, isActive: true })}>＋ New room type</button>}>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Code</th><th>Name</th><th>Rooms</th><th>Max guests</th><th>Accessible</th><th>Status</th><th></th></tr></thead>
+          <tbody>{data.map((t) => (
+            <tr key={t.id} className={t.isActive ? "" : "row-muted"}>
+              <td><b>{t.code}</b></td><td>{t.name}</td><td>{t.roomCount}</td><td>{t.maxOccupancy}</td>
+              <td>{t.isAccessible ? "Yes" : "—"}</td><td>{t.isActive ? <span className="pill green">Active</span> : <span className="pill">Inactive</span>}</td>
+              <td><button className="btn sm" onClick={() => setEdit(t)}>Edit</button></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </Panel>
+      <Sheet open={!!edit} onClose={() => setEdit(null)}>{edit && <RoomTypeForm t={edit} onDone={() => { setEdit(null); reload(); }} />}</Sheet>
+    </>
+  );
+}
+
+function RoomTypeForm({ t, onDone }: { t: any; onDone: () => void }) {
+  const [f, setF] = useState({ ...t });
+  const { save, busy } = useSave();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const body = { code: f.code, name: f.name, maxOccupancy: Number(f.maxOccupancy), isAccessible: f.isAccessible, sortOrder: Number(f.sortOrder), isActive: f.isActive };
+    if (await save(t.id ? "PATCH" : "POST", t.id ? `/room-types/${t.id}` : "/room-types", body, `Room type ${f.code} saved`)) onDone();
+  };
+  return (
+    <form onSubmit={submit} className="sheet-form">
+      <h2>{t.id ? `Edit ${t.code}` : "New room type"}</h2>
+      <Field label="Code" hint={t.id ? "Changing a code breaks the SHR mapping until SHR is updated too." : undefined}><input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} required /></Field>
+      <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required /></Field>
+      <Field label="Max guests"><input type="number" min={1} max={12} value={f.maxOccupancy} onChange={(e) => setF({ ...f, maxOccupancy: e.target.value })} /></Field>
+      <Field label="Display order"><input type="number" min={0} value={f.sortOrder} onChange={(e) => setF({ ...f, sortOrder: e.target.value })} /></Field>
+      <label className="check"><input type="checkbox" checked={f.isAccessible} onChange={(e) => setF({ ...f, isAccessible: e.target.checked })} /> Accessible (ADA)</label>
+      <label className="check"><input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active</label>
+      <button className="btn primary block" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </form>
+  );
+}
+
+// ================================================================ Rooms
+function RoomsTab() {
+  const rooms = useLoad<any[]>("/rooms");
+  const types = useLoad<any[]>("/room-types");
+  const [edit, setEdit] = useState<any | null>(null);
+  const [q, setQ] = useState("");
+  if (!rooms.data || !types.data) return <Loading error={rooms.error ?? types.error} />;
+  const list = rooms.data.filter((r) => !q || r.number.includes(q) || r.roomTypeCode.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <>
+      <Panel title={`${rooms.data.filter((r) => r.isActive).length} active rooms`}
+        actions={<div style={{ display: "flex", gap: 8 }}>
+          <input className="search-sm" placeholder="Find room or type" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="btn" onClick={() => setEdit({ number: "", roomTypeId: types.data![0]?.id, floor: null, notes: "", isActive: true })}>＋ New room</button>
+        </div>}>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th></th></tr></thead>
+          <tbody>{list.map((r) => (
+            <tr key={r.id} className={r.isActive ? "" : "row-muted"}>
+              <td><b>{r.number}</b></td><td>{r.roomTypeCode} <small className="muted">{r.roomTypeName}</small></td>
+              <td>{r.floor ?? "—"}</td><td>{r.notes ?? ""}</td>
+              <td>{r.isActive ? <span className="pill green">Active</span> : <span className="pill">Removed</span>}</td>
+              <td><button className="btn sm" onClick={() => setEdit(r)}>Edit</button></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </Panel>
+      <Sheet open={!!edit} onClose={() => setEdit(null)}>
+        {edit && <RoomForm r={edit} types={types.data} onDone={() => { setEdit(null); rooms.reload(); types.reload(); }} />}
+      </Sheet>
+    </>
+  );
+}
+
+function RoomForm({ r, types, onDone }: { r: any; types: any[]; onDone: () => void }) {
+  const [f, setF] = useState({ ...r, floor: r.floor ?? "" });
+  const { save, busy } = useSave();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const body = { number: f.number, roomTypeId: f.roomTypeId, floor: f.floor === "" ? null : Number(f.floor), notes: f.notes || null, isActive: f.isActive };
+    if (await save(r.id ? "PATCH" : "POST", r.id ? `/rooms/${r.id}` : "/rooms", body, `Room ${f.number} saved`)) onDone();
+  };
+  return (
+    <form onSubmit={submit} className="sheet-form">
+      <h2>{r.id ? `Edit room ${r.number}` : "New room"}</h2>
+      <Field label="Room number"><input value={f.number} onChange={(e) => setF({ ...f, number: e.target.value })} required /></Field>
+      <Field label="Room type">
+        <select value={f.roomTypeId} onChange={(e) => setF({ ...f, roomTypeId: e.target.value })}>
+          {types.map((t) => <option key={t.id} value={t.id}>{t.code} · {t.name}</option>)}
+        </select>
+      </Field>
+      <Field label="Floor"><input type="number" value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value })} /></Field>
+      <Field label="Notes"><input value={f.notes ?? ""} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+      <label className="check"><input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active (uncheck to remove from the rack and inventory)</label>
+      <button className="btn primary block" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </form>
+  );
+}
+
+// ================================================================ Staff
+function StaffTab() {
+  const users = useLoad<any[]>("/users");
+  const roles = useLoad<any[]>("/roles");
+  const { me } = useMe();
+  const [edit, setEdit] = useState<any | null>(null);
+  if (!users.data || !roles.data) return <Loading error={users.error ?? roles.error} />;
+  return (
+    <>
+      <Panel title="Staff accounts" actions={<button className="btn" onClick={() => setEdit({ email: "", displayName: "", roleId: roles.data!.find((r) => r.name === "Front Desk")?.id ?? roles.data![0]?.id, password: "" })}>＋ Add staff</button>}>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
+          <tbody>{users.data.map((u) => (
+            <tr key={u.id} className={u.isActive ? "" : "row-muted"}>
+              <td><b>{u.displayName}</b>{u.id === me.user.id && <span className="pill" style={{ marginLeft: 6 }}>You</span>}</td>
+              <td>{u.email}</td><td>{u.roleName}</td>
+              <td>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : "Never"}</td>
+              <td>{u.isActive ? <span className="pill green">Active</span> : <span className="pill red">Deactivated</span>}</td>
+              <td><button className="btn sm" onClick={() => setEdit({ ...u, password: "" })}>Edit</button></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </Panel>
+      <Sheet open={!!edit} onClose={() => setEdit(null)}>
+        {edit && <StaffForm u={edit} roles={roles.data} self={edit.id === me.user.id} onDone={() => { setEdit(null); users.reload(); }} />}
+      </Sheet>
+    </>
+  );
+}
+
+function StaffForm({ u, roles, self, onDone }: { u: any; roles: any[]; self: boolean; onDone: () => void }) {
+  const [f, setF] = useState({ ...u });
+  const { save, busy } = useSave();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    let ok;
+    if (u.id) {
+      const body: any = { displayName: f.displayName };
+      if (!self) { body.roleId = f.roleId; body.isActive = f.isActive; }
+      if (f.password) body.password = f.password;
+      ok = await save("PATCH", `/users/${u.id}`, body, `${f.displayName} saved`);
+    } else {
+      ok = await save("POST", "/users", { email: f.email, displayName: f.displayName, roleId: f.roleId, password: f.password }, `${f.displayName} added`);
+    }
+    if (ok) onDone();
+  };
+  return (
+    <form onSubmit={submit} className="sheet-form">
+      <h2>{u.id ? `Edit ${u.displayName}` : "Add staff member"}</h2>
+      <Field label="Name"><input value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} required /></Field>
+      <Field label="Email"><input type="email" value={f.email} disabled={!!u.id} onChange={(e) => setF({ ...f, email: e.target.value })} required /></Field>
+      <Field label="Role">
+        <select value={f.roleId} disabled={self} onChange={(e) => setF({ ...f, roleId: e.target.value })}>
+          {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+      </Field>
+      <Field label={u.id ? "New password (leave blank to keep)" : "Temporary password"} hint="At least 12 characters. Give it to them privately.">
+        <input type="password" autoComplete="new-password" value={f.password} minLength={12} required={!u.id} onChange={(e) => setF({ ...f, password: e.target.value })} />
+      </Field>
+      {u.id && !self && <label className="check"><input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active (uncheck to block sign-in immediately)</label>}
+      <button className="btn primary block" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+    </form>
+  );
+}
+
+// ================================================================ Roles
+function RolesTab() {
+  const roles = useLoad<any[]>("/roles");
+  const perms = useLoad<any[]>("/permissions");
+  const [roleId, setRoleId] = useState<string | null>(null);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [newName, setNewName] = useState("");
+  const { save, busy } = useSave();
+
+  const role = roles.data?.find((r) => r.id === roleId) ?? roles.data?.find((r) => r.name === "Front Desk") ?? roles.data?.[0];
+  useEffect(() => { if (role) setSel(new Set(role.permissions)); }, [role?.id, roles.data]);
+  if (!roles.data || !perms.data || !role) return <Loading error={roles.error ?? perms.error} />;
+
+  const groups = perms.data.reduce<Record<string, any[]>>((g, p) => { (g[p.code.split(".")[0]] ??= []).push(p); return g; }, {});
+  const dirty = [...sel].sort().join() !== [...role.permissions].sort().join();
+
+  return (
+    <div className="roles-layout">
+      <Panel title="Roles">
+        <div className="role-list">
+          {roles.data.map((r) => (
+            <button key={r.id} className={r.id === role.id ? "active" : ""} onClick={() => setRoleId(r.id)}>
+              {r.name}<small>{r.locked ? "All permissions" : `${r.permissions.length} permissions`}</small>
+            </button>
+          ))}
+        </div>
+        <form className="panel-body" style={{ display: "flex", gap: 8 }} onSubmit={async (e) => {
+          e.preventDefault();
+          if (await save("POST", "/roles", { name: newName }, `Role ${newName} added`)) { setNewName(""); roles.reload(); }
+        }}>
+          <input className="search-sm" placeholder="New role name" value={newName} onChange={(e) => setNewName(e.target.value)} required />
+          <button className="btn sm" disabled={busy}>Add</button>
+        </form>
+      </Panel>
+      <Panel title={role.name} sub={role.locked ? "The Owner role always has every permission, so you can never be locked out." : "⚠ = needs manager sign-off when used."}
+        actions={!role.locked && <button className="btn primary" disabled={!dirty || busy} onClick={async () => {
+          if (await save("PUT", `/roles/${role.id}/permissions`, { codes: [...sel] }, `${role.name} permissions saved`)) roles.reload();
+        }}>Save</button>}>
+        <div className="perm-grid">
+          {Object.entries(groups).map(([g, list]) => (
+            <div key={g} className="perm-group">
+              <h4>{g.replace("_", " ")}</h4>
+              {list.map((p) => (
+                <label key={p.code} className="check">
+                  <input type="checkbox" disabled={role.locked} checked={role.locked || sel.has(p.code)}
+                    onChange={(e) => { const n = new Set(sel); e.target.checked ? n.add(p.code) : n.delete(p.code); setSel(n); }} />
+                  {p.description}{p.requiresApproval && <span title="Needs manager approval"> ⚠</span>}
+                </label>
+              ))}
+            </div>
+          ))}
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+// ================================================================ Account
+function AccountTab() {
+  const [f, setF] = useState({ current: "", next: "", confirm: "" });
+  const [err, setErr] = useState<string | null>(null);
+  const { save, busy } = useSave();
+  return (
+    <Panel title="Change my password">
+      <form className="form-section" onSubmit={async (e) => {
+        e.preventDefault();
+        if (f.next !== f.confirm) return setErr("New passwords don't match.");
+        setErr(null);
+        if (await save("POST", "/auth/password", { current: f.current, next: f.next }, "Password changed")) setF({ current: "", next: "", confirm: "" });
+      }}>
+        <div className="form-grid">
+          <Field label="Current password"><input type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} required /></Field>
+          <Field label="New password" hint="At least 12 characters."><input type="password" autoComplete="new-password" minLength={12} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} required /></Field>
+          <Field label="Confirm new password"><input type="password" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} required /></Field>
+        </div>
+        {err && <div className="form-error" style={{ marginTop: 12 }}>{err}</div>}
+        <div style={{ marginTop: 14 }}><button className="btn primary" disabled={busy}>Change password</button></div>
+      </form>
+    </Panel>
+  );
+}

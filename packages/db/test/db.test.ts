@@ -4,17 +4,12 @@
  */
 import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
-import { btree_gist } from "@electric-sql/pglite/contrib/btree_gist";
-import { drizzle } from "drizzle-orm/pglite";
-import * as schema from "../src/schema/index.js";
+import { connectPglite } from "../src/index.js";
 import { seed, TAX_RULES } from "../src/seed.js";
 
-const migrationsDir = fileURLToPath(new URL("../migrations/", import.meta.url));
-const pg = new PGlite({ extensions: { btree_gist } });
-const db = drizzle(pg, { schema });
+// Same migration path the app uses at startup.
+const db = await connectPglite();
+const pg = db.$client;
 
 const one = async (q: string, p: unknown[] = []) => (await pg.query<any>(q, p)).rows[0];
 const rejects = (fn: () => Promise<unknown>, pattern: RegExp) => assert.rejects(fn, pattern);
@@ -26,10 +21,6 @@ let ratePlanId: string;
 let guestId: string;
 
 before(async () => {
-  for (const f of readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()) {
-    const sql = readFileSync(migrationsDir + f, "utf8");
-    for (const stmt of sql.split("--> statement-breakpoint")) await pg.exec(stmt);
-  }
   const res = await seed(db);
   assert.equal(res.skipped, false);
   propertyId = res.skipped ? "" : res.propertyId;

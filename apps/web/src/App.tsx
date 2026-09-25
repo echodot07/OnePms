@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, longDate, type Me } from "./api";
+import { MeCtx, useMe, useToast } from "./ui";
+import { Login, Setup } from "./pages/Auth";
+import { RoomRack } from "./pages/RoomRack";
+import { Settings } from "./pages/Settings";
+import { History } from "./pages/History";
+
+type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
+
+const NAV: NavItem[] = [
+  { id: "dashboard", label: "Dashboard", ico: "⌂" },
+  { id: "rooms", label: "Room Rack", ico: "▦", ready: true },
+  { id: "reservations", label: "Reservations", ico: "◫" },
+  { id: "availability", label: "Availability", ico: "▥" },
+  { id: "rates", label: "Rates & Quote", ico: "$" },
+  { id: "channels", label: "Channel Manager", ico: "⇄" },
+  { id: "guests", label: "Guests", ico: "◎" },
+  { id: "folios", label: "Folios & Payments", ico: "▤" },
+  { id: "housekeeping", label: "Housekeeping", ico: "◇", group: "Operations" },
+  { id: "maintenance", label: "Maintenance", ico: "⚙" },
+  { id: "audit", label: "Night Audit", ico: "☾" },
+  { id: "reports", label: "Reports", ico: "↗", group: "Management" },
+  { id: "settings", label: "Settings", ico: "⚒", ready: true },
+  { id: "history", label: "Change History", ico: "⟲", ready: true, perm: "audit_log.view" },
+];
+
+function useHashRoute() {
+  const read = () => window.location.hash.replace(/^#\/?/, "") || "rooms";
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const h = () => setRoute(read());
+    window.addEventListener("hashchange", h);
+    return () => window.removeEventListener("hashchange", h);
+  }, []);
+  return route;
+}
+
+export function App() {
+  const [state, setState] = useState<"loading" | "setup" | "login" | "in">("loading");
+  const [me, setMe] = useState<Me | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setMe(await api<Me>("GET", "/me"));
+      setState("in");
+    } catch {
+      const { needsSetup } = await api<{ needsSetup: boolean }>("GET", "/setup/status");
+      setState(needsSetup ? "setup" : "login");
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  if (state === "loading") return null;
+  if (state === "setup") return <Setup onDone={load} />;
+  if (state === "login" || !me) return <Login onDone={load} />;
+
+  const can = (p: string) => me.permissions.includes(p);
+  return (
+    <MeCtx.Provider value={{ me, can, reload: load }}>
+      <Shell onSignOut={() => { setMe(null); setState("login"); }} />
+    </MeCtx.Provider>
+  );
+}
+
+function Shell({ onSignOut }: { onSignOut: () => void }) {
+  const route = useHashRoute();
+  const [section, sub] = route.split("/") as [string, string | undefined];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const toast = useToast();
+  const { me, can } = useMe();
+
+  useEffect(() => setMenuOpen(false), [route]);
+
+  const signOut = async () => {
+    await api("POST", "/auth/logout", {});
+    toast("Signed out");
+    onSignOut();
+  };
+
+  const initials = me.user.displayName.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  const item = NAV.find((n) => n.id === section);
+
+  return (
+    <div className="app">
+      <aside className={`sidebar ${menuOpen ? "mobile-open" : ""}`}>
+        <div className="brand"><div className="brandmark">1P</div><div><b>OnePMS</b><small>Hotel Operations</small></div></div>
+        <nav>
+          {NAV.filter((n) => !n.perm || can(n.perm)).map((n) => (
+            <div key={n.id} style={{ display: "contents" }}>
+              {n.group && <div className="nav-group">{n.group}</div>}
+              <a className={`nav-item ${section === n.id ? "active" : ""} ${n.ready ? "" : "soon"}`} href={`#/${n.id}`}>
+                <span className="ico">{n.ico}</span>{n.label}{!n.ready && <em className="soon-tag">Soon</em>}
+              </a>
+            </div>
+          ))}
+        </nav>
+      </aside>
+      {menuOpen && <div className="scrim mobile-only" onClick={() => setMenuOpen(false)} />}
+      <main className="main">
+        <header className="topbar">
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <button className="icon-btn menu" style={{ display: "none" }} onClick={() => setMenuOpen(true)} aria-label="Menu">☰</button>
+            <div className="property"><b>{me.property.name}</b><span>Business date · {longDate(me.businessDate)}</span></div>
+          </div>
+          <div className="toptools">
+            <span className="live-badge" title="Real database. SHR and Shift4 are not connected yet.">Live data · integrations off</span>
+            <div style={{ position: "relative" }}>
+              <button className="avatar" onClick={() => setProfileOpen((v) => !v)} aria-label="Account">{initials}</button>
+              {profileOpen && (
+                <div className="menu-pop" onMouseLeave={() => setProfileOpen(false)}>
+                  <b>{me.user.displayName}</b>
+                  <small>{me.user.email} · {me.role}</small>
+                  <a href="#/settings/account" onClick={() => setProfileOpen(false)}>My password</a>
+                  <button onClick={signOut}>Sign out</button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+        <div className="content">
+          {section === "rooms" && <RoomRack />}
+          {section === "settings" && <Settings tab={sub} />}
+          {section === "history" && can("audit_log.view") && <History />}
+          {item && !item.ready && <ComingSoon label={item.label} />}
+          {!item && <ComingSoon label="Page not found" />}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function ComingSoon({ label }: { label: string }) {
+  return (
+    <div className="panel">
+      <div className="empty-note">
+        <span className="big">🛠️</span>
+        <b>{label}</b> isn't connected to the real database yet.<br />
+        It's still available in the demo (test prototype) while we build it.
+      </div>
+    </div>
+  );
+}

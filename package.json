@@ -3,14 +3,19 @@
   "private": true,
   "description": "OnePMS hotel property-management system for Welcome Suites Hazelwood",
   "workspaces": [
-    "packages/db"
+    "packages/db",
+    "apps/api",
+    "apps/web"
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "db:seed": "npm run seed -w @onepms/db",
     "db:generate": "npm run generate -w @onepms/db",
-    "db:migrate": "npm run migrate -w @onepms/db"
+    "db:migrate": "npm run migrate -w @onepms/db",
+    "start": "npm run build -w @onepms/web && npm start -w @onepms/api",
+    "dev:api": "npm run dev -w @onepms/api",
+    "dev:web": "npm run dev -w @onepms/web"
   },
   "engines": {
     "node": ">=22"

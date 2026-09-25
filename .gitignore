@@ -9,3 +9,4 @@ out/
 # Never commit Jonas Chorum exports or any guest/payment data
 data/
 exports/
+apps/web/dist/

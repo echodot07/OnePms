@@ -1,0 +1,72 @@
+import Fastify from "fastify";
+import cookie from "@fastify/cookie";
+import fastifyStatic from "@fastify/static";
+import { existsSync } from "node:fs";
+import { ZodError } from "zod";
+import type { Db } from "@onepms/db";
+import { HttpError, loadAuth } from "./auth.js";
+import { authRoutes } from "./routes/auth.js";
+import { settingsRoutes } from "./routes/settings.js";
+import { roomRoutes } from "./routes/rooms.js";
+import { staffRoutes } from "./routes/staff.js";
+
+export interface AppOptions {
+  db: Db;
+  /** One-time code required to create the first owner account. */
+  setupCode: string | null;
+  /** Serve the built web app from this folder (production). */
+  webDist?: string;
+  secureCookies?: boolean;
+}
+
+export async function buildApp(opts: AppOptions) {
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: true });
+  await app.register(cookie);
+
+  app.addHook("onRequest", async (req) => {
+    if (req.url.startsWith("/api/")) req.auth = await loadAuth(opts.db, req);
+  });
+
+  // Block cross-site form posts: all API writes must be JSON.
+  app.addHook("preHandler", async (req) => {
+    if (req.method !== "GET" && req.url.startsWith("/api/") && req.body !== undefined) {
+      if (!String(req.headers["content-type"] ?? "").includes("application/json")) {
+        throw new HttpError(415, "Expected JSON");
+      }
+    }
+  });
+
+  app.setErrorHandler((err: any, req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof ZodError) {
+      const i = err.issues[0];
+      return reply.status(400).send({ error: `${i?.path.join(".") || "input"}: ${i?.message}` });
+    }
+    const pg = err?.cause?.code ?? err?.code;
+    if (pg === "23505") return reply.status(409).send({ error: "That already exists (duplicate)." });
+    if (pg === "23503") return reply.status(409).send({ error: "It's still in use by other records." });
+    if (pg === "23514" || pg === "23P01") return reply.status(409).send({ error: "Not allowed by a safety rule." });
+    if (err?.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.message });
+    req.log.error(err);
+    return reply.status(500).send({ error: "Something went wrong. It has been logged." });
+  });
+
+  const ctx = { db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies };
+  await app.register(authRoutes(ctx), { prefix: "/api" });
+  await app.register(settingsRoutes(ctx), { prefix: "/api" });
+  await app.register(roomRoutes(ctx), { prefix: "/api" });
+  await app.register(staffRoutes(ctx), { prefix: "/api" });
+
+  app.get("/api/health", async () => ({ ok: true }));
+
+  if (opts.webDist && existsSync(opts.webDist)) {
+    await app.register(fastifyStatic, { root: opts.webDist });
+    app.setNotFoundHandler((req, reply) =>
+      req.url.startsWith("/api/") ? reply.status(404).send({ error: "Not found" }) : reply.sendFile("index.html"),
+    );
+  }
+
+  return app;
+}
+
+export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean };

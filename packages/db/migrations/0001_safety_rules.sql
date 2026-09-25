@@ -1,8 +1,10 @@
 -- OnePMS safety rules enforced by Postgres itself (not just app code).
 -- Applied as a custom migration after the generated table migrations:
 --   npx drizzle-kit generate --custom --name=constraints   then paste this file in.
+-- Each statement must be followed by a "statement-breakpoint" marker line.
 
 CREATE EXTENSION IF NOT EXISTS btree_gist;
+--> statement-breakpoint
 
 ------------------------------------------------------------------------------
 -- 1. No double-booked rooms: two active stays can't overlap on one room.
@@ -13,6 +15,7 @@ ALTER TABLE reservation_rooms
     room_id WITH =,
     daterange(start_date, end_date, '[)') WITH &&
   ) WHERE (room_id IS NOT NULL AND state = 'active');
+--> statement-breakpoint
 
 ------------------------------------------------------------------------------
 -- 2. Append-only tables: UPDATE and DELETE are rejected.
@@ -24,6 +27,7 @@ BEGIN
     USING ERRCODE = 'insufficient_privilege';
 END;
 $$ LANGUAGE plpgsql;
+--> statement-breakpoint
 
 DO $$
 DECLARE t text;
@@ -50,6 +54,7 @@ BEGIN
       t || '_no_truncate', t);
   END LOOP;
 END $$;
+--> statement-breakpoint
 
 ------------------------------------------------------------------------------
 -- 3. Payment transactions: never deleted. While pending/unknown, only the
@@ -90,10 +95,12 @@ BEGIN
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+--> statement-breakpoint
 
 CREATE TRIGGER payment_transactions_guard
   BEFORE UPDATE OR DELETE ON payment_transactions
   FOR EACH ROW EXECUTE FUNCTION onepms_payment_txn_guard();
+--> statement-breakpoint
 
 ------------------------------------------------------------------------------
 -- 4. Folio entries must point at an open folio.
@@ -106,10 +113,12 @@ BEGIN
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+--> statement-breakpoint
 
 CREATE TRIGGER folio_entries_open_folio
   BEFORE INSERT ON folio_entries
   FOR EACH ROW EXECUTE FUNCTION onepms_folio_open_check();
+--> statement-breakpoint
 
 ------------------------------------------------------------------------------
 -- 5. Every journal entry balances (debits = credits), checked at COMMIT.
@@ -125,6 +134,7 @@ BEGIN
   RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
+--> statement-breakpoint
 
 CREATE CONSTRAINT TRIGGER journal_lines_balanced
   AFTER INSERT ON journal_lines

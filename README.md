@@ -8,19 +8,38 @@ Start with [`CLAUDE_HANDOFF.md`](CLAUDE_HANDOFF.md) for completed work, integrat
 
 | Path | What it is |
 | --- | --- |
-| `dist/index.html` | Current prototype (static, browser localStorage). Still the live demo site. |
-| `packages/db` | Production database schema (Drizzle + PostgreSQL) and migrations |
-| `packages/db/sql/constraints.sql` | Database-enforced safety rules (also applied as migration `0001`) |
-| `docs/database-design.md` | Plain-English database design for review |
-| `apps/web`, `apps/api`, `packages/domain`, `packages/integrations` | Planned — not created yet |
+| `apps/api` | Server (Fastify): sign-in, permissions, settings, rooms, change history. Also serves the built web app. |
+| `apps/web` | Screens (React + Vite), using the prototype's design (`src/prototype.css`) |
+| `packages/db` | Database schema (Drizzle + PostgreSQL), migrations, starting data (`src/seed.ts`) |
+| `packages/db/sql/constraints.sql` | Database-enforced safety rules (also migration `0001`) |
+| `docs/database-design.md` | Plain-English database design and owner decisions |
+| `dist/index.html` | Original prototype (static, browser localStorage). Still the demo site. |
 
-## Commands
+## Run it
 
 ```sh
 npm install
-npm run typecheck
-npm run db:generate   # after changing the schema
-npm run db:migrate    # needs DATABASE_URL (see .env.example)
+npm start            # builds the screens, then runs everything on http://localhost:3001
 ```
+
+- With no `DATABASE_URL`, data is kept in a local test database at `data/dev-db` (git-ignored). Delete that folder to start fresh.
+- On first run the server prints a **setup code**. Enter it on the setup screen to create the Owner account.
+- For development with live reload: `npm run dev:api` and `npm run dev:web` (http://localhost:5173).
+
+## Check it
+
+```sh
+npm run typecheck
+npm test             # database safety rules + API tests (in-memory Postgres)
+```
+
+## Built so far
+
+- ✅ Sign-in, 12-hour sessions, lockout after 5 failed attempts, first-run owner setup
+- ✅ Roles and permissions (Owner always has everything)
+- ✅ Settings: hotel, times, overbooking switch, deposit, versioned taxes, room types, rooms, staff, roles
+- ✅ Room rack with cleaning and out-of-order status plus per-room history
+- ✅ Tamper-evident change history for every change
+- ⏳ Not yet: two-factor/passkeys, reservations, folios, night audit, reports, SHR, Shift4
 
 SHR CRS, OTA synchronization, Shift4 payments, and night-audit financial postings remain simulations until production services and certifications are completed. Keep Jonas Chorum running until verified parallel operation and cutover approval.

@@ -1,0 +1,64 @@
+import { useState } from "react";
+import { Loading, PageHead, useLoad } from "../ui";
+
+const LABELS: Record<string, string> = {
+  "setup.owner_created": "Owner account created",
+  "auth.login": "Signed in",
+  "auth.login_failed": "Failed sign-in",
+  "auth.password_changed": "Changed password",
+  "settings.property_updated": "Hotel settings changed",
+  "tax.created": "Tax added",
+  "tax.new_version": "Tax rate changed",
+  "tax.ended": "Tax ended",
+  "room_type.created": "Room type added",
+  "room_type.updated": "Room type changed",
+  "room.created": "Room added",
+  "room.updated": "Room changed",
+  "room.status_changed": "Room status changed",
+  "role.created": "Role added",
+  "role.permissions_changed": "Role permissions changed",
+  "user.created": "Staff added",
+  "user.updated": "Staff changed",
+};
+
+export function History() {
+  const [showLogins, setShowLogins] = useState(false);
+  const { data, error } = useLoad<any[]>("/audit-log?limit=300");
+  if (!data) return <Loading error={error} />;
+  const rows = data.filter((e) => showLogins || !e.action.startsWith("auth.login"));
+  return (
+    <>
+      <PageHead eyebrow="Management" title="Change History" sub="Every change, who made it and when. This list can't be edited or deleted." />
+      <div className="panel">
+        <div className="panel-head">
+          <h2>Latest {rows.length}</h2>
+          <label className="check" style={{ margin: 0 }}><input type="checkbox" checked={showLogins} onChange={(e) => setShowLogins(e.target.checked)} /> Show sign-ins</label>
+        </div>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
+          <tbody>{rows.map((e) => (
+            <tr key={e.seq} className={e.action === "auth.login_failed" ? "row-warn" : ""}>
+              <td style={{ whiteSpace: "nowrap" }}>{new Date(e.createdAt).toLocaleString()}</td>
+              <td>{e.actor ?? (e.action === "auth.login_failed" ? e.subjectId : "System")}</td>
+              <td><b>{LABELS[e.action] ?? e.action}</b></td>
+              <td className="details">{summarize(e)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </div>
+    </>
+  );
+}
+
+function summarize(e: any): string {
+  const a = e.after, b = e.before;
+  if (!a) return e.ipAddress ? `from ${e.ipAddress}` : "";
+  if (Array.isArray(a)) return `${a.length} permissions`;
+  if (b && typeof b === "object" && !Array.isArray(b)) {
+    const keys = Object.keys(a).filter((k) => !["id", "updatedAt", "createdAt", "propertyId"].includes(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+    if (keys.length) return keys.slice(0, 5).map((k) => `${k}: ${fmt(b[k])} → ${fmt(a[k])}`).join(" · ");
+  }
+  return Object.entries(a).filter(([k]) => !["id", "propertyId", "createdBy", "createdAt"].includes(k)).slice(0, 5).map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+}
+
+const fmt = (v: unknown) => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
