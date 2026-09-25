@@ -99,7 +99,8 @@ export const ROOM_TYPES = [
 
 /**
  * From Jonas Chorum tax setup (screenshot 2026-09-25). Total 22.238%.
- * Long stay: exempt after 30 nights (owner, 2026-09-25).
+ * Long stay: nights 1–30 taxed, night 31+ tax-free, no refund of nights
+ * 1–30 (owner, 2026-09-25).
  */
 export const TAX_RULES = [
   { code: "24000", name: "State Lodging Tax", ratePercent: "9.9880", effectiveFrom: "2021-06-01", effectiveTo: "2100-12-31" },
@@ -108,10 +109,13 @@ export const TAX_RULES = [
   { code: "24510", name: "3.5% Convention & Sports Tax", ratePercent: "3.5000", effectiveFrom: "2024-02-20", effectiveTo: "2100-02-20" },
 ].map((t) => ({ ...t, exemptAfterNights: 30 }));
 
-/** Room list from Jonas (owner, 2026-09-25). No room 216. */
+/**
+ * Room list from Jonas (owner, 2026-09-25): 72 rooms. 216 was missing from
+ * the list but exists; typed QBSK like 205–220 until the owner says otherwise.
+ */
 export const ROOMS: Record<string, string[]> = {
   DQBSK: [...range(101, 104), ...range(201, 204), ...range(221, 224), ...range(301, 304), ...range(322, 325)],
-  QBSK: [...range(105, 119), ...range(205, 215), ...range(217, 220), ...range(305, 313), ...range(315, 321)],
+  QBSK: [...range(105, 119), ...range(205, 220), ...range(305, 313), ...range(315, 321)],
   QBSKA: range(120, 123),
   PQSK: ["314"],
 };
