@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "@onepms/db";
 import type { Ctx } from "../app.js";
@@ -25,8 +25,7 @@ export const guestRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const { q } = z.object({ q: z.string().trim().default("") }).parse(req.query);
     const like = `%${q}%`;
     return db.select({
-      id: s.guests.id, firstName: s.guests.firstName, lastName: s.guests.lastName, email: s.guests.email, phone: s.guests.phone,
-      isDoNotRent: s.guests.isDoNotRent,
+      ...getTableColumns(s.guests),
       stays: sql<number>`(select count(*)::int from reservations r where r.primary_guest_id = ${s.guests.id} and r.status in ('checked_in','checked_out'))`,
     }).from(s.guests).where(and(
       eq(s.guests.propertyId, auth.propertyId),

@@ -11,12 +11,28 @@ export const guests = pgTable(
     lastName: text("last_name").notNull(),
     email: text("email"),
     phone: text("phone"),
+    phoneType: text("phone_type"), // lookup list "phone_type"
+    address: text("address"),
+    city: text("city"),
+    region: text("region"),
+    postalCode: text("postal_code"),
+    country: text("country").default("US"),
+    /** ID type + last 4 digits only (full ID numbers are never stored). */
+    idType: text("id_type"),
+    idLast4: text("id_last4"),
     dateOfBirth: date("date_of_birth", { mode: "string" }),
     companyName: text("company_name"),
+    vipCode: text("vip_code"), // lookup list "vip"
     isDoNotRent: boolean("is_do_not_rent").notNull().default(false),
     doNotRentReason: text("do_not_rent_reason"),
     notes: text("notes"),
     marketingOptIn: boolean("marketing_opt_in").notNull().default(false),
+    emailOptOut: boolean("email_opt_out").notNull().default(false),
+    optOutReason: text("opt_out_reason"), // lookup list "opt_out_reason"
+    communicationOptIn: boolean("communication_opt_in").notNull().default(false),
+    doNotShare: boolean("do_not_share").notNull().default(false),
+    isPrivate: boolean("is_private").notNull().default(false),
+    defaultPaymentType: text("default_payment_type"),
     /** Where the record came from: "onepms", "shr", "jonas_import". */
     source: text("source").notNull().default("onepms"),
     externalRef: text("external_ref"),

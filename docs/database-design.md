@@ -91,6 +91,8 @@ business_dates · night_audits · night_audit_steps · audit_log · idempotency_
 | Long-stay tax | All 4 taxes stop after 30 nights | Nights 1–30 taxed, night 31 onward tax-free, no refund |
 | Rooms | Jonas room list | 72 rooms: QBSK 47 · DQBSK 20 · QBSKA 4 (120–123) · PQSK 1 (314). Room 216 set to QBSK (not in the list, please confirm) |
 | Location | Hazelwood, Missouri | Central time (America/Chicago) |
+| Rates by stay length | Picked automatically; re-picked when dates change unless staff chose the rate by hand | BAR 1–6 nights (QBSK/QBSKA $75, DQBSK $80, PQSK $90) · WEEKLY 7–29 · MONTHLY 30+ (weekly/monthly prices to be entered by the owner) |
+| ID numbers | Only the last 4 characters are stored | — |
 
 **Everything is editable by the owner after launch.** Taxes, rooms, room types, rates, deposit, overbooking, roles, permissions and times all live in the database, and each will have a Settings screen. Every change is recorded in the change history. Tax changes add a new version with a start date, so past stays keep the rate they were charged.
 

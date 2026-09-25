@@ -11,7 +11,7 @@ import postgres from "postgres";
 import * as schema from "./schema/index.js";
 
 export * from "./schema/index.js";
-export { seed } from "./seed.js";
+export { seed, LOOKUP_LISTS } from "./seed.js";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations", import.meta.url));
 

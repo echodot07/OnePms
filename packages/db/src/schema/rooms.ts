@@ -1,5 +1,4 @@
 import {
-  bigint,
   boolean,
   index,
   integer,
@@ -20,8 +19,6 @@ export const roomTypes = pgTable(
     code: text("code").notNull(), // QBSK, QBSKA, DQBSK, PQSK
     name: text("name").notNull(),
     maxOccupancy: integer("max_occupancy").notNull().default(2),
-    /** Standard BAR per night. A daily_rates row for a date overrides it. */
-    defaultRateCents: bigint("default_rate_cents", { mode: "number" }),
     isAccessible: boolean("is_accessible").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     isActive: boolean("is_active").notNull().default(true),

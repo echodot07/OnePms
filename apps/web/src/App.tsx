@@ -123,7 +123,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </header>
         <div className="content">
           {section === "rooms" && <RoomRack />}
-          {section === "reservations" && can("reservation.view") && <Reservations openId={sub} />}
+          {section === "reservations" && can("reservation.view") && <Reservations sub={sub} />}
           {section === "audit" && can("night_audit.run") && <NightAudit />}
           {section === "settings" && <Settings tab={sub} />}
           {section === "history" && can("audit_log.view") && <History />}

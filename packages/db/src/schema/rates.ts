@@ -31,9 +31,56 @@ export const ratePlans = pgTable(
     guaranteePolicy: text("guarantee_policy"),
     isPublic: boolean("is_public").notNull().default(true),
     isActive: boolean("is_active").notNull().default(true),
+    /**
+     * Length-of-stay tier: picked automatically when the stay length is
+     * within [minNights, maxNights] (null max = no upper limit).
+     */
+    autoSelect: boolean("auto_select").notNull().default(false),
+    minNights: integer("min_nights").notNull().default(1),
+    maxNights: integer("max_nights"),
+    /** How the owner prefers to enter the price: per night, per week (÷7) or per month (÷30). */
+    priceUnit: text("price_unit").notNull().default("night"),
+    sortOrder: integer("sort_order").notNull().default(0),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("rate_plans_property_code_uq").on(t.propertyId, t.code)],
+  (t) => [
+    uniqueIndex("rate_plans_property_code_uq").on(t.propertyId, t.code),
+    check("rate_plans_nights_valid", sql`${t.minNights} >= 1 AND (${t.maxNights} IS NULL OR ${t.maxNights} >= ${t.minNights})`),
+  ],
+);
+
+/** Standard nightly price of a rate plan for a room type. daily_rates overrides per date. */
+export const ratePlanPrices = pgTable(
+  "rate_plan_prices",
+  {
+    ratePlanId: uuid("rate_plan_id").notNull().references(() => ratePlans.id),
+    roomTypeId: uuid("room_type_id").notNull().references(() => roomTypes.id),
+    nightlyCents: cents("nightly_cents").notNull(),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("rate_plan_prices_pk").on(t.ratePlanId, t.roomTypeId),
+    check("rate_plan_prices_nonneg", sql`${t.nightlyCents} >= 0`),
+  ],
+);
+
+/**
+ * Owner-editable pick-lists: res sources, markets, VIP codes, hold types,
+ * payment types, phone types, opt-out reasons.
+ */
+export const lookupValues = pgTable(
+  "lookup_values",
+  {
+    id: id(),
+    propertyId: uuid("property_id").notNull().references(() => properties.id),
+    list: text("list").notNull(),
+    code: text("code").notNull(),
+    label: text("label").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    isActive: boolean("is_active").notNull().default(true),
+  },
+  (t) => [uniqueIndex("lookup_values_uq").on(t.propertyId, t.list, t.code)],
 );
 
 /** Price for one room type, one rate plan, one night. */

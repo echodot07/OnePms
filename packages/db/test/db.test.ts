@@ -73,6 +73,13 @@ describe("seed data", () => {
     assert.ok(rows.every((r) => r.exempt_after_nights === 30 && r.exemption_retroactive === false));
   });
 
+  it("sets up nightly (1–6), weekly (7–29) and monthly (30+) rate codes and pick-lists", async () => {
+    const plans = (await pg.query<any>(`select code, min_nights, max_nights, auto_select from rate_plans order by sort_order`)).rows;
+    assert.deepEqual(plans.map((p) => [p.code, p.min_nights, p.max_nights, p.auto_select]), [["BAR", 1, 6, true], ["WEEKLY", 7, 29, true], ["MONTHLY", 30, null, true]]);
+    assert.equal((await one(`select count(*)::int n from rate_plan_prices`)).n, 4);
+    assert.ok((await one(`select count(*)::int n from lookup_values where list='market' and code='CorpBus'`)).n === 1);
+  });
+
   it("is safe to run twice", async () => {
     assert.equal((await seed(db)).skipped, true);
   });

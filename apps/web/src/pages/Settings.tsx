@@ -1,14 +1,17 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, dollars } from "../api";
+import { api } from "../api";
 import { Field, Loading, PageHead, Sheet, Switch, useLoad, useMe, useToast } from "../ui";
+import { ListsTab, RatesTab } from "./SettingsRates";
 
 const TABS = [
   { id: "hotel", label: "Hotel", perm: "settings.property" },
+  { id: "rates", label: "Rates", perm: "rate.edit" },
   { id: "taxes", label: "Taxes", perm: "settings.tax" },
   { id: "room-types", label: "Room types", perm: "settings.rooms" },
   { id: "rooms", label: "Rooms", perm: "settings.rooms" },
   { id: "staff", label: "Staff", perm: "settings.users" },
   { id: "roles", label: "Roles & permissions", perm: "settings.users" },
+  { id: "lists", label: "Lists", perm: "settings.property" },
   { id: "account", label: "My password" },
 ];
 
@@ -23,6 +26,8 @@ export function Settings({ tab }: { tab: string | undefined }) {
         {tabs.map((t) => <a key={t.id} href={`#/settings/${t.id}`} className={`subnav-link ${t.id === active.id ? "active" : ""}`}>{t.label}</a>)}
       </div>
       {active.id === "hotel" && <HotelTab />}
+      {active.id === "rates" && <RatesTab />}
+      {active.id === "lists" && <ListsTab />}
       {active.id === "taxes" && <TaxesTab />}
       {active.id === "room-types" && <RoomTypesTab />}
       {active.id === "rooms" && <RoomsTab />}
@@ -243,13 +248,12 @@ function RoomTypesTab() {
   return (
     <>
       <Panel title="Room types" sub="Codes must match the SHR room mapping."
-        actions={<button className="btn" onClick={() => setEdit({ code: "", name: "", maxOccupancy: 2, defaultRateCents: null, isAccessible: false, sortOrder: data.length + 1, isActive: true })}>＋ New room type</button>}>
+        actions={<button className="btn" onClick={() => setEdit({ code: "", name: "", maxOccupancy: 2, isAccessible: false, sortOrder: data.length + 1, isActive: true })}>＋ New room type</button>}>
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Code</th><th>Name</th><th>Rooms</th><th>Standard rate</th><th>Max guests</th><th>Accessible</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Code</th><th>Name</th><th>Rooms</th><th>Max guests</th><th>Accessible</th><th>Status</th><th></th></tr></thead>
           <tbody>{data.map((t) => (
             <tr key={t.id} className={t.isActive ? "" : "row-muted"}>
-              <td><b>{t.code}</b></td><td>{t.name}</td><td>{t.roomCount}</td>
-              <td>{t.defaultRateCents != null ? dollars(t.defaultRateCents) : <span className="pill orange">Not set</span>}</td><td>{t.maxOccupancy}</td>
+              <td><b>{t.code}</b></td><td>{t.name}</td><td>{t.roomCount}</td><td>{t.maxOccupancy}</td>
               <td>{t.isAccessible ? "Yes" : "—"}</td><td>{t.isActive ? <span className="pill green">Active</span> : <span className="pill">Inactive</span>}</td>
               <td><button className="btn sm" onClick={() => setEdit(t)}>Edit</button></td>
             </tr>
@@ -262,14 +266,11 @@ function RoomTypesTab() {
 }
 
 function RoomTypeForm({ t, onDone }: { t: any; onDone: () => void }) {
-  const [f, setF] = useState({ ...t, rate: t.defaultRateCents != null ? (t.defaultRateCents / 100).toFixed(2) : "" });
+  const [f, setF] = useState({ ...t });
   const { save, busy } = useSave();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = {
-      code: f.code, name: f.name, maxOccupancy: Number(f.maxOccupancy), isAccessible: f.isAccessible, sortOrder: Number(f.sortOrder), isActive: f.isActive,
-      defaultRateCents: f.rate === "" ? null : Math.round(Number(f.rate) * 100),
-    };
+    const body = { code: f.code, name: f.name, maxOccupancy: Number(f.maxOccupancy), isAccessible: f.isAccessible, sortOrder: Number(f.sortOrder), isActive: f.isActive };
     if (await save(t.id ? "PATCH" : "POST", t.id ? `/room-types/${t.id}` : "/room-types", body, `Room type ${f.code} saved`)) onDone();
   };
   return (
@@ -277,9 +278,6 @@ function RoomTypeForm({ t, onDone }: { t: any; onDone: () => void }) {
       <h2>{t.id ? `Edit ${t.code}` : "New room type"}</h2>
       <Field label="Code" hint={t.id ? "Changing a code breaks the SHR mapping until SHR is updated too." : undefined}><input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} required /></Field>
       <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required /></Field>
-      <Field label="Standard nightly rate (USD)" hint="Used when no special rate is set for a date. New bookings only; existing bookings keep their rate.">
-        <input type="number" min={0} step="0.01" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} />
-      </Field>
       <Field label="Max guests"><input type="number" min={1} max={12} value={f.maxOccupancy} onChange={(e) => setF({ ...f, maxOccupancy: e.target.value })} /></Field>
       <Field label="Display order"><input type="number" min={0} value={f.sortOrder} onChange={(e) => setF({ ...f, sortOrder: e.target.value })} /></Field>
       <label className="check"><input type="checkbox" checked={f.isAccessible} onChange={(e) => setF({ ...f, isAccessible: e.target.checked })} /> Accessible (ADA)</label>

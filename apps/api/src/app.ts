@@ -12,6 +12,7 @@ import { staffRoutes } from "./routes/staff.js";
 import { reservationRoutes } from "./routes/reservations.js";
 import { guestRoutes } from "./routes/guests.js";
 import { nightAuditRoutes } from "./routes/nightAudit.js";
+import { rateRoutes } from "./routes/rates.js";
 
 export interface AppOptions {
   db: Db;
@@ -62,6 +63,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(reservationRoutes(ctx), { prefix: "/api" });
   await app.register(guestRoutes(ctx), { prefix: "/api" });
   await app.register(nightAuditRoutes(ctx), { prefix: "/api" });
+  await app.register(rateRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
 

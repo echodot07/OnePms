@@ -42,6 +42,9 @@ npm test             # database safety rules + API tests (in-memory Postgres)
 - ✅ Tamper-evident change history for every change
 - ✅ Reservations: quote with tax (30-night exemption), book, walk-in, assign room, check in/out (early), extend/shorten, move (with or without type change), cancel, no-show; locked inventory so rooms can't be oversold
 - ✅ Guest search and returning guests; do-not-rent blocks booking
+- ✅ Jonas-style reservation screen (toolbar, summary bar, stay, guest info, billing, profiles, other names, change log, registration card print)
+- ✅ Length-of-stay rates: 1–6 nights BAR, 7–29 WEEKLY, 30+ MONTHLY, picked automatically and re-picked when dates change; owner edits codes, night ranges and prices in Settings → Rates
+- ✅ Owner-editable pick-lists (sources, markets, VIP, hold/payment types, ID types…) in Settings → Lists
 - ✅ Close day (step one): arrival/departure checks, then business date moves forward
 - ⏳ Not yet: folios and payments, room/tax posting at night audit, two-factor/passkeys, reports, SHR, Shift4
 

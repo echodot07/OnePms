@@ -22,6 +22,20 @@
       "when": 1790376319953,
       "tag": "0002_room_type_default_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1790377811569,
+      "tag": "0003_rate_tiers_lookups_res_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1790377867825,
+      "tag": "0004_reservation_rate_choice",
+      "breakpoints": true
     }
   ]
 }

@@ -90,13 +90,41 @@ export const ROLES: Record<string, string[]> = {
   ],
 };
 
-/** Starting BAR from the prototype's Channel Manager. Owner edits in Settings → Room types. */
 export const ROOM_TYPES = [
-  { code: "QBSK", name: "Queen Bed Suite with Kitchen", isAccessible: false, sortOrder: 1, defaultRateCents: 7500 },
-  { code: "QBSKA", name: "Queen Kitchen Accessible", isAccessible: true, sortOrder: 2, defaultRateCents: 7500 },
-  { code: "DQBSK", name: "Deluxe Queen Kitchen + Sofa", isAccessible: false, sortOrder: 3, defaultRateCents: 8000 },
-  { code: "PQSK", name: "Premium Queen Kitchen", isAccessible: false, sortOrder: 4, defaultRateCents: 9000 },
+  { code: "QBSK", name: "Queen Bed Suite with Kitchen", isAccessible: false, sortOrder: 1 },
+  { code: "QBSKA", name: "Queen Kitchen Accessible", isAccessible: true, sortOrder: 2 },
+  { code: "DQBSK", name: "Deluxe Queen Kitchen + Sofa", isAccessible: false, sortOrder: 3 },
+  { code: "PQSK", name: "Premium Queen Kitchen", isAccessible: false, sortOrder: 4 },
 ];
+
+/**
+ * Length-of-stay rate codes (owner, 2026-09-25): 1–6 nights nightly,
+ * 7–29 weekly, 30+ monthly. BAR prices from the prototype's Channel
+ * Manager; weekly/monthly prices are left for the owner to enter.
+ */
+export const RATE_PLANS = [
+  { code: "BAR", name: "Nightly Rack Rate", minNights: 1, maxNights: 6, priceUnit: "night", sortOrder: 1,
+    prices: { QBSK: 7500, QBSKA: 7500, DQBSK: 8000, PQSK: 9000 } as Record<string, number> },
+  { code: "WEEKLY", name: "Weekly Rate", minNights: 7, maxNights: 29, priceUnit: "week", sortOrder: 2, prices: {} as Record<string, number> },
+  { code: "MONTHLY", name: "Monthly Rate", minNights: 30, maxNights: null, priceUnit: "month", sortOrder: 3, prices: {} as Record<string, number> },
+];
+
+/** Starting pick-lists. The owner can rename, add or hide entries in Settings → Lists. */
+export const LOOKUPS: Record<string, [code: string, label: string][]> = {
+  source: [["PHONE", "Phone"], ["WALKIN", "Walk-in"], ["EMAIL", "Email"], ["WEB", "Hotel website"], ["SHR", "SHR / brand site"], ["EXPEDIA", "Expedia"], ["BOOKING", "Booking.com"], ["REPEAT", "Repeat guest"], ["OTHER", "Other"]],
+  market: [["CorpBus", "Corporate business"], ["Leisure", "Leisure"], ["ExtStay", "Extended stay"], ["Govt", "Government"], ["Insur", "Insurance / relocation"], ["Group", "Group"], ["Other", "Other"]],
+  vip: [["VIP", "VIP"], ["FREQ", "Frequent guest"], ["STAFF", "Staff / friends & family"]],
+  hold_type: [["CC", "Credit card"], ["DEP", "Cash deposit"], ["DB", "Direct bill"], ["NONE", "No guarantee"]],
+  payment_type: [["VISA", "Visa"], ["MC", "Mastercard"], ["AMEX", "American Express"], ["DISC", "Discover"], ["CASH", "Cash"], ["CHECK", "Check"], ["DB", "Direct bill"]],
+  phone_type: [["MOBILE", "Mobile"], ["HOME", "Home"], ["WORK", "Work"]],
+  opt_out_reason: [["REQUEST", "Guest request"], ["BOUNCED", "Email bounced"], ["OTHER", "Other"]],
+  id_type: [["DL", "Driver's license"], ["STATEID", "State ID"], ["PASSPORT", "Passport"], ["MILITARY", "Military ID"]],
+};
+
+export const LOOKUP_LISTS: Record<string, string> = {
+  source: "Reservation sources", market: "Markets", vip: "VIP codes", hold_type: "Hold types",
+  payment_type: "Payment types", phone_type: "Phone types", opt_out_reason: "Opt-out reasons", id_type: "ID types",
+};
 
 /**
  * From Jonas Chorum tax setup (screenshot 2026-09-25). Total 22.238%.
@@ -127,7 +155,46 @@ function range(a: number, b: number) {
 
 export async function seed(db: AnyDb) {
   const existing = await db.select().from(s.properties).where(eq(s.properties.code, "WELHAZ"));
-  if (existing.length) return { skipped: true as const };
+  if (existing.length) {
+    await ensureDefaults(db, existing[0]!.id);
+    return { skipped: true as const };
+  }
+  const result = await createHotel(db);
+  await ensureDefaults(db, result.propertyId);
+  return result;
+}
+
+/**
+ * Adds starting rate codes and pick-lists that don't exist yet. Never
+ * changes anything the owner already set up.
+ */
+export async function ensureDefaults(db: AnyDb, propertyId: string) {
+  await db.transaction(async (tx) => {
+    const plans = await tx.select().from(s.ratePlans).where(eq(s.ratePlans.propertyId, propertyId));
+    const types = await tx.select().from(s.roomTypes).where(eq(s.roomTypes.propertyId, propertyId));
+    const hasTiers = plans.some((p) => p.autoSelect);
+    for (const def of RATE_PLANS) {
+      let plan = plans.find((p) => p.code === def.code);
+      const tier = { name: def.name, minNights: def.minNights, maxNights: def.maxNights, priceUnit: def.priceUnit, sortOrder: def.sortOrder, autoSelect: true };
+      if (!plan) {
+        [plan] = await tx.insert(s.ratePlans).values({ propertyId, code: def.code, ...tier }).returning();
+        const prices = types.filter((t) => def.prices[t.code] != null).map((t) => ({ ratePlanId: plan!.id, roomTypeId: t.id, nightlyCents: def.prices[t.code]! }));
+        if (prices.length) await tx.insert(s.ratePlanPrices).values(prices).onConflictDoNothing();
+      } else if (!hasTiers) {
+        // First time length-of-stay tiers are introduced: turn the existing BAR into the nightly tier.
+        await tx.update(s.ratePlans).set(tier).where(eq(s.ratePlans.id, plan.id));
+      }
+    }
+
+    const lookups = await tx.select({ list: s.lookupValues.list }).from(s.lookupValues).where(eq(s.lookupValues.propertyId, propertyId));
+    const have = new Set(lookups.map((l) => l.list));
+    const rows = Object.entries(LOOKUPS).filter(([list]) => !have.has(list))
+      .flatMap(([list, values]) => values.map(([code, label], i) => ({ propertyId, list, code, label, sortOrder: i + 1 })));
+    if (rows.length) await tx.insert(s.lookupValues).values(rows);
+  });
+}
+
+async function createHotel(db: AnyDb) {
 
   return db.transaction(async (tx) => {
     const [org] = await tx.insert(s.organizations).values({ name: "Welcome Suites" }).returning();
@@ -178,8 +245,6 @@ export async function seed(db: AnyDb) {
     await tx.insert(s.taxRules).values(
       TAX_RULES.map((t, i) => ({ ...t, propertyId, appliesTo: "room", postingMode: "per_posting", sortOrder: i + 1 })),
     );
-
-    await tx.insert(s.ratePlans).values({ propertyId, code: "BAR", name: "Best Available Rate" });
 
     return { skipped: false as const, propertyId };
   });

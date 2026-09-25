@@ -6,8 +6,8 @@ const BD = "2026-10-01";
 const h = await testHotel(BD);
 const { call, owner, pg } = h;
 
-let types: Record<string, string>;
-let rooms: Record<string, string>;
+let types: Record<string, string> = {};
+let rooms: Record<string, string> = {};
 
 before(async () => {
   types = Object.fromEntries((await call("GET", "/api/room-types", undefined, owner)).body.map((t: any) => [t.code, t.id]));
@@ -27,7 +27,8 @@ const sold = async (code: string, date: string) =>
 describe("quote", () => {
   it("prices QBSK at $75 plus 22.238% tax", async () => {
     const r = await call("GET", `/api/availability?arrival=${BD}&departure=2026-10-03`, undefined, owner);
-    const q = r.body.find((t: any) => t.code === "QBSK");
+    const q = r.body.types.find((t: any) => t.code === "QBSK");
+    assert.equal(q.ratePlan.code, "BAR");
     assert.equal(q.available, 47);
     assert.equal(q.quote.roomCents, 15000);
     // Per night per tax: 749 + 375 + 281 + 263 = 1668 → 2 nights = 3336
@@ -37,18 +38,126 @@ describe("quote", () => {
 
   it("stops taxing from night 31", async () => {
     const r = await call("GET", `/api/availability?arrival=${BD}&departure=2026-11-02`, undefined, owner); // 32 nights
-    const q = r.body.find((t: any) => t.code === "QBSK");
+    const q = r.body.types.find((t: any) => t.code === "QBSK");
     assert.equal(q.quote.nights, 32);
+    // Monthly price not set yet → falls back to BAR with a warning.
+    assert.equal(q.ratePlan.code, "BAR");
+    assert.match(q.warning, /Monthly Rate has no price/);
     assert.equal(q.quote.taxCents, 1668 * 30);
+  });
+});
+
+describe("length-of-stay rates", () => {
+  const plan = async (code: string) => (await call("GET", "/api/rate-plans", undefined, owner)).body.find((p: any) => p.code === code);
+  const quote = async (dep: string) => (await call("GET", `/api/availability?arrival=${BD}&departure=${dep}`, undefined, owner)).body.types.find((t: any) => t.code === "QBSK");
+
+  it("owner sets weekly $60 and monthly $50 per night for QBSK", async () => {
+    for (const [code, cents] of [["WEEKLY", 6000], ["MONTHLY", 5000]] as const) {
+      const p = await plan(code);
+      assert.equal((await call("PUT", `/api/rate-plans/${p.id}/prices`, { prices: { [types.QBSK!]: cents } }, owner)).status, 200);
+    }
+  });
+
+  it("1–6 nights nightly, 7–29 weekly, 30+ monthly", async () => {
+    assert.equal((await quote("2026-10-07")).ratePlan.code, "BAR"); // 6
+    assert.equal((await quote("2026-10-08")).ratePlan.code, "WEEKLY"); // 7
+    assert.equal((await quote("2026-10-30")).ratePlan.code, "WEEKLY"); // 29
+    const m = await quote("2026-10-31"); // 30
+    assert.equal(m.ratePlan.code, "MONTHLY");
+    assert.equal(m.quote.roomCents, 5000 * 30);
+  });
+
+  it("refuses overlapping night ranges", async () => {
+    const w = await plan("WEEKLY");
+    const r = await call("PATCH", `/api/rate-plans/${w.id}`, { minNights: 5 }, owner);
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /overlaps/);
+  });
+
+  it("extending 6 → 7 nights switches to the weekly rate", async () => {
+    const r = await book({ departureDate: "2026-10-07" });
+    let d = await get(r.body.id);
+    assert.equal(d.rooms[0].ratePlanCode, "BAR");
+    const ext = await call("POST", `/api/reservations/${r.body.id}/change-dates`, { arrivalDate: BD, departureDate: "2026-10-08" }, owner);
+    assert.equal(ext.body.rateCode, "WEEKLY");
+    d = await get(r.body.id);
+    assert.ok(d.nights.every((n: any) => n.rateCents === 6000));
+    await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "test" }, owner);
+  });
+
+  it("a rate code chosen by hand stays when dates change", async () => {
+    const bar = await plan("BAR");
+    const r = await book({ departureDate: "2026-10-07", ratePlanId: bar.id });
+    const ext = await call("POST", `/api/reservations/${r.body.id}/change-dates`, { arrivalDate: BD, departureDate: "2026-10-08" }, owner);
+    assert.equal(ext.body.rateCode, null);
+    assert.ok((await get(r.body.id)).nights.every((n: any) => n.rateCents === 7500));
+    await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "test" }, owner);
+  });
+});
+
+describe("reservation details (Jonas fields)", () => {
+  it("saves guest, billing, vehicle and other names; keeps only ID last 4", async () => {
+    const r = await book({
+      guest: { firstName: "Jo", lastName: "Doe", phone: "314-555-0100", phoneType: "MOBILE", address: "1 Main St", city: "Hazelwood", region: "MO", postalCode: "63042", idType: "DL", idNumber: "D123-456-789", vipCode: "VIP", emailOptOut: true, optOutReason: "REQUEST" },
+      sourceCode: "PHONE", marketCode: "CorpBus", guaranteeType: "CC", paymentType: "VISA", billingReference: "PO-7", saveDefaultPayment: true,
+      eta: "18:30", licensePlate: "ABC123", plateRegion: "MO", vehicleDescription: "Blue Civic", comments: "Quiet room", childrenUnder: 1,
+      otherNames: [{ firstName: "Sam", lastName: "Doe" }],
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = await get(r.body.id);
+    assert.equal(d.guest.idLast4, "6789");
+    assert.equal(d.guest.defaultPaymentType, "VISA");
+    assert.equal(d.reservation.licensePlate, "ABC123");
+    assert.equal(d.reservation.childrenUnder, 1);
+    assert.deepEqual(d.otherNames, [{ firstName: "Sam", lastName: "Doe" }]);
+    const raw = JSON.stringify((await pg.query(`select * from guests where id=$1`, [d.guest.id])).rows[0]);
+    assert.ok(!raw.includes("456789"), "full ID number must not be stored");
+  });
+
+  it("rejects codes that aren't in the pick-lists", async () => {
+    const r = await book({ sourceCode: "NOPE" });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /source list/);
+  });
+
+  it("edits details later and records who changed what", async () => {
+    const r = await book();
+    const p = await call("PATCH", `/api/reservations/${r.body.id}`, { marketCode: "Leisure", guest: { email: "jo@example.com" }, hasNoVehicle: true, otherNames: [] }, owner);
+    assert.equal(p.status, 200, JSON.stringify(p.body));
+    const d = await get(r.body.id);
+    assert.equal(d.reservation.marketCode, "Leisure");
+    assert.equal(d.guest.email, "jo@example.com");
+    assert.ok(d.events.some((e: any) => e.eventType === "modified"));
+  });
+
+  it("staff notes and undo check-in (same day only)", async () => {
+    const r = await book({ roomId: rooms["108"], checkInNow: true, channel: "walk_in" });
+    assert.equal((await call("POST", `/api/reservations/${r.body.id}/notes`, { text: "Guest asked for extra towels" }, owner)).status, 200);
+    assert.equal((await call("POST", `/api/reservations/${r.body.id}/undo-check-in`, {}, owner)).status, 200);
+    const d = await get(r.body.id);
+    assert.equal(d.reservation.status, "confirmed");
+    assert.ok(d.events.some((e: any) => e.eventType === "staff_note"));
+    await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "test" }, owner);
+  });
+
+  it("changes room type before arrival without picking a room", async () => {
+    const r = await book();
+    const m = await call("POST", `/api/reservations/${r.body.id}/move`, { roomTypeId: types.DQBSK, keepRate: false }, owner);
+    assert.equal(m.status, 200, JSON.stringify(m.body));
+    const d = await get(r.body.id);
+    assert.equal(d.rooms.find((x: any) => x.state === "active").roomTypeCode, "DQBSK");
+    assert.ok(d.nights.every((n: any) => n.rateCents === 8000));
+    await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "test" }, owner);
   });
 });
 
 describe("booking", () => {
   it("books, counts inventory, and rejects past arrivals", async () => {
+    const before = await sold("QBSK", BD);
     const r = await book();
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.match(r.body.confirmationNumber, /^H[A-Z0-9]{7}$/);
-    assert.equal(await sold("QBSK", BD), 1);
+    assert.equal(await sold("QBSK", BD), before + 1);
     assert.equal((await book({ arrivalDate: "2026-09-30" })).status, 400);
   });
 

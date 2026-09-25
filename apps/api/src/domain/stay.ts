@@ -77,26 +77,53 @@ export async function availability(db: Db, propertyId: string, arrival: string, 
 }
 
 const roomTypeCols = {
-  id: s.roomTypes.id, code: s.roomTypes.code, name: s.roomTypes.name,
-  maxOccupancy: s.roomTypes.maxOccupancy, defaultRateCents: s.roomTypes.defaultRateCents,
+  id: s.roomTypes.id, code: s.roomTypes.code, name: s.roomTypes.name, maxOccupancy: s.roomTypes.maxOccupancy,
 };
 
 // ---------------------------------------------------------------- Pricing & tax
 
 export interface NightQuote { date: string; rateCents: number; taxCents: number; taxes: { code: string; name: string; cents: number }[] }
 
-/** BAR for each night: a daily_rates row if set, else the room type's standard rate. */
+/**
+ * Price for each night on a rate plan: a daily_rates row for that date if
+ * set, else the plan's standard price for the room type.
+ */
 export async function nightlyRates(db: Db, propertyId: string, roomTypeId: string, nights: string[], ratePlanId: string) {
   const [type] = await db.select().from(s.roomTypes).where(and(eq(s.roomTypes.id, roomTypeId), eq(s.roomTypes.propertyId, propertyId)));
   if (!type) throw new HttpError(400, "Unknown room type");
+  const [plan] = await db.select().from(s.ratePlans).where(and(eq(s.ratePlans.id, ratePlanId), eq(s.ratePlans.propertyId, propertyId)));
+  if (!plan) throw new HttpError(400, "Unknown rate code");
+  const [std] = await db.select().from(s.ratePlanPrices).where(and(eq(s.ratePlanPrices.ratePlanId, ratePlanId), eq(s.ratePlanPrices.roomTypeId, roomTypeId)));
   const daily = nights.length ? await db.select().from(s.dailyRates).where(and(
     eq(s.dailyRates.ratePlanId, ratePlanId), eq(s.dailyRates.roomTypeId, roomTypeId), inArray(s.dailyRates.stayDate, nights),
   )) : [];
   return nights.map((date) => {
-    const cents = daily.find((d) => d.stayDate === date)?.amountCents ?? type.defaultRateCents;
-    if (cents == null) throw new HttpError(400, `No rate set for ${type.code}. Set one in Settings → Room types.`);
+    const cents = daily.find((d) => d.stayDate === date)?.amountCents ?? std?.nightlyCents;
+    if (cents == null) throw new HttpError(400, `No ${plan.code} price set for ${type.code}. Set it in Settings → Rates.`);
     return { date, rateCents: cents };
   });
+}
+
+export type RatePlan = typeof s.ratePlans.$inferSelect;
+
+/** Active rate plans, with which room types have a price. */
+export async function ratePlansWithPrices(db: Db, propertyId: string) {
+  const plans = await db.select().from(s.ratePlans).where(eq(s.ratePlans.propertyId, propertyId)).orderBy(asc(s.ratePlans.sortOrder), asc(s.ratePlans.code));
+  const prices = plans.length ? await db.select().from(s.ratePlanPrices).where(inArray(s.ratePlanPrices.ratePlanId, plans.map((p) => p.id))) : [];
+  return plans.map((p) => ({ ...p, prices: Object.fromEntries(prices.filter((x) => x.ratePlanId === p.id).map((x) => [x.roomTypeId, x.nightlyCents])) }));
+}
+
+/**
+ * Length-of-stay rule: the active auto-select plan whose night range fits.
+ * Falls back to BAR, with a warning, when that plan has no price for the
+ * room type yet.
+ */
+export function pickRatePlan(plans: Awaited<ReturnType<typeof ratePlansWithPrices>>, nights: number, roomTypeId: string) {
+  const tier = plans.find((p) => p.isActive && p.autoSelect && nights >= p.minNights && (p.maxNights == null || nights <= p.maxNights));
+  const bar = plans.find((p) => p.code === "BAR");
+  if (tier && tier.prices[roomTypeId] != null) return { plan: tier, warning: null };
+  if (tier && bar && tier.id !== bar.id) return { plan: bar, warning: `${tier.name} has no price for this room type yet, so the nightly rate is used.` };
+  return { plan: tier ?? bar ?? null, warning: null };
 }
 
 /**
@@ -132,8 +159,3 @@ export const totals = (q: NightQuote[]) => {
   return { nights: q.length, roomCents, taxCents, totalCents: roomCents + taxCents };
 };
 
-export async function barPlanId(db: Db, propertyId: string) {
-  const [p] = await db.select({ id: s.ratePlans.id }).from(s.ratePlans).where(and(eq(s.ratePlans.propertyId, propertyId), eq(s.ratePlans.code, "BAR")));
-  if (!p) throw new HttpError(500, "BAR rate plan missing");
-  return p.id;
-}

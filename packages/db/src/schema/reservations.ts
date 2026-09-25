@@ -1,4 +1,5 @@
 import {
+  boolean,
   check,
   date,
   index,
@@ -68,11 +69,33 @@ export const reservations = pgTable(
     arrivalDate: date("arrival_date", { mode: "string" }).notNull(),
     departureDate: date("departure_date", { mode: "string" }).notNull(),
     adults: integer("adults").notNull().default(1),
+    /** "Child over" in Jonas terms (counts toward occupancy). */
     children: integer("children").notNull().default(0),
+    childrenUnder: integer("children_under").notNull().default(0),
     channel: channelCode("channel").notNull().default("direct"),
-    sourceCode: text("source_code"),
-    marketCode: text("market_code"),
-    guaranteeType: text("guarantee_type"), // cc_guarantee, deposit, company, none
+    sourceCode: text("source_code"), // lookup list "source"
+    marketCode: text("market_code"), // lookup list "market"
+    /** Hold type (lookup list "hold_type"), e.g. CC. */
+    guaranteeType: text("guarantee_type"),
+    paymentType: text("payment_type"), // lookup list "payment_type"
+    billingReference: text("billing_reference"),
+    nextPaymentDue: date("next_payment_due", { mode: "string" }),
+    eta: text("eta"), // expected arrival time, "HH:MM"
+    travelAgent: text("travel_agent"),
+    booker: text("booker"),
+    corporateName: text("corporate_name"),
+    /** Internal comments (not shown to the guest). */
+    comments: text("comments"),
+    /**
+     * Rate choice. Not locked + no override = length-of-stay rule applies,
+     * so changing the dates re-picks nightly/weekly/monthly.
+     */
+    ratePlanLocked: boolean("rate_plan_locked").notNull().default(false),
+    rateOverrideCents: cents("rate_override_cents"),
+    hasNoVehicle: boolean("has_no_vehicle").notNull().default(false),
+    licensePlate: text("license_plate"),
+    plateRegion: text("plate_region"),
+    vehicleDescription: text("vehicle_description"),
     companyAccountId: uuid("company_account_id").references(() => companyAccounts.id),
     groupBlockId: uuid("group_block_id").references(() => groupBlocks.id),
     /** SHR / OTA references for matching modifications and cancellations. */

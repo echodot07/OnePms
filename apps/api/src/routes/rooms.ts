@@ -11,7 +11,6 @@ const RoomTypeBody = z.object({
   code: z.string().trim().toUpperCase().min(1).max(12),
   name: z.string().trim().min(1),
   maxOccupancy: z.number().int().min(1).max(12),
-  defaultRateCents: z.number().int().min(0).max(10_000_00).nullable(),
   isAccessible: z.boolean(),
   sortOrder: z.number().int().min(0),
   isActive: z.boolean(),

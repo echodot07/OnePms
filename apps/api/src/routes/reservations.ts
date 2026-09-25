@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, ilike, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "@onepms/db";
 import type { Db } from "@onepms/db";
@@ -9,36 +9,61 @@ import { HttpError, can, requireAuth, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import { addDays, maxDate, nightsBetween } from "../domain/dates.js";
-import { adjustInventory, availability, barPlanId, nightlyRates, totals, withTax } from "../domain/stay.js";
+import { adjustInventory, availability, nightlyRates, pickRatePlan, ratePlansWithPrices, totals, withTax } from "../domain/stay.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
 const Id = z.object({ id: z.uuid() });
 const MAX_NIGHTS = 365;
+const opt = <T extends z.ZodType>(t: T) => t.nullable().optional();
+const str = (max = 200) => opt(z.string().trim().max(max).transform((v) => v || null));
 
-const NewGuest = z.object({
-  firstName: z.string().trim().min(1), lastName: z.string().trim().min(1),
-  email: z.string().trim().toLowerCase().pipe(z.email()).nullable().optional(),
-  phone: z.string().trim().max(30).nullable().optional(),
+/** Guest profile fields editable from the reservation screen. */
+const GuestFields = z.object({
+  firstName: z.string().trim().min(1, "first name is required"),
+  lastName: z.string().trim().min(1, "last name is required"),
+  email: opt(z.string().trim().toLowerCase().transform((v) => v || null).pipe(z.email().nullable())),
+  phone: str(30), phoneType: str(20),
+  address: str(300), city: str(100), region: str(50), postalCode: str(20), country: str(2),
+  idType: str(20),
+  /** Only the last 4 characters are kept. */
+  idNumber: str(40),
+  vipCode: str(20),
+  emailOptOut: z.boolean().optional(), optOutReason: str(20),
+  communicationOptIn: z.boolean().optional(), doNotShare: z.boolean().optional(), isPrivate: z.boolean().optional(),
 });
 
-const CreateBody = z.object({
-  guest: z.union([z.object({ id: z.uuid() }), NewGuest]),
+/** Reservation fields that don't change dates, room or rate. */
+const DetailFields = z.object({
+  adults: z.number().int().min(1).max(12),
+  children: z.number().int().min(0).max(12),
+  childrenUnder: z.number().int().min(0).max(12).default(0),
+  sourceCode: str(20), marketCode: str(20), guaranteeType: str(20), paymentType: str(20),
+  billingReference: str(100), nextPaymentDue: opt(IsoDate),
+  eta: opt(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM")),
+  travelAgent: str(), booker: str(), corporateName: str(),
+  specialRequests: str(2000), comments: str(4000),
+  hasNoVehicle: z.boolean().optional(), licensePlate: str(15), plateRegion: str(10), vehicleDescription: str(200),
+  saveDefaultPayment: z.boolean().optional(),
+  otherNames: z.array(z.object({ firstName: z.string().trim().min(1), lastName: z.string().trim().min(1) })).max(11).optional(),
+});
+
+const CreateBody = DetailFields.extend({
+  guest: GuestFields.partial().extend({ id: z.uuid().optional() }),
   arrivalDate: IsoDate,
   departureDate: IsoDate,
   roomTypeId: z.uuid(),
-  roomId: z.uuid().nullable().optional(),
-  adults: z.number().int().min(1).max(12),
-  children: z.number().int().min(0).max(12),
+  roomId: opt(z.uuid()),
   channel: z.enum(["direct", "phone", "walk_in"]),
-  rateOverrideCents: z.number().int().min(0).max(10_000_00).nullable().optional(),
-  specialRequests: z.string().trim().max(2000).nullable().optional(),
+  /** Omit to pick automatically by length of stay. */
+  ratePlanId: opt(z.uuid()),
+  rateOverrideCents: opt(z.number().int().min(0).max(10_000_00)),
   checkInNow: z.boolean().optional(),
 });
 
 const CONF_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const newConfirmation = () => "H" + [...randomBytes(7)].map((b) => CONF_ALPHABET[b % CONF_ALPHABET.length]).join("");
-
 const pgCode = (e: any) => e?.cause?.code ?? e?.code;
+const last4 = (v: string | null | undefined) => (v ? v.replace(/[^0-9A-Za-z]/g, "").slice(-4) || null : v);
 
 export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   const { db } = ctx;
@@ -51,20 +76,32 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
   // ---------------------------------------------------------------- Quote
   app.get("/availability", async (req) => {
     const auth = requireAuth(req);
-    const q = z.object({ arrival: IsoDate, departure: IsoDate }).parse(req.query);
+    const q = z.object({
+      arrival: IsoDate, departure: IsoDate, ratePlanId: z.uuid().optional(),
+      rateOverrideCents: z.coerce.number().int().min(0).max(10_000_00).optional(),
+    }).parse(req.query);
     const nights = nightsBetween(q.arrival, q.departure);
     if (!nights.length) throw new HttpError(400, "Departure must be after arrival");
     if (nights.length > MAX_NIGHTS) throw new HttpError(400, `Stays are limited to ${MAX_NIGHTS} nights`);
-    const plan = await barPlanId(db, auth.propertyId);
+    const plans = await ratePlansWithPrices(db, auth.propertyId);
     const types = await availability(db, auth.propertyId, q.arrival, q.departure);
-    return Promise.all(types.map(async (t) => {
-      if (t.defaultRateCents == null) return { ...t, quote: null };
-      const quote = await withTax(db, auth.propertyId, await nightlyRates(db, auth.propertyId, t.id, nights, plan));
-      return { ...t, quote: { ...totals(quote), avgRateCents: Math.round(totals(quote).roomCents / nights.length) } };
+    const rows = await Promise.all(types.map(async (t) => {
+      const chosen = q.ratePlanId ? { plan: plans.find((p) => p.id === q.ratePlanId) ?? null, warning: null } : pickRatePlan(plans, nights.length, t.id);
+      const plan = chosen.plan;
+      if (!plan || (plan.prices[t.id] == null && q.rateOverrideCents == null)) {
+        return { ...t, ratePlan: plan && { id: plan.id, code: plan.code, name: plan.name }, warning: chosen.warning, quote: null };
+      }
+      const priced = q.rateOverrideCents != null
+        ? nights.map((date) => ({ date, rateCents: q.rateOverrideCents! }))
+        : await nightlyRates(db, auth.propertyId, t.id, nights, plan.id);
+      const quote = await withTax(db, auth.propertyId, priced);
+      const tot = totals(quote);
+      return { ...t, ratePlan: { id: plan.id, code: plan.code, name: plan.name }, warning: chosen.warning, quote: { ...tot, avgRateCents: Math.round(tot.roomCents / nights.length) } };
     }));
+    return { nights: nights.length, plans: plans.filter((p) => p.isActive).map((p) => ({ id: p.id, code: p.code, name: p.name, minNights: p.minNights, maxNights: p.maxNights })), types: rows };
   });
 
-  /** Rooms of a type free for these dates (for assigning a room). */
+  /** Rooms free for these dates (for assigning or moving). */
   app.get("/available-rooms", async (req) => {
     const auth = requireAuth(req);
     const q = z.object({ roomTypeId: z.uuid().optional(), from: IsoDate, to: IsoDate, excludeReservationId: z.uuid().optional() }).parse(req.query);
@@ -128,9 +165,11 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const rooms = await db.select({
       id: s.reservationRooms.id, state: s.reservationRooms.state, startDate: s.reservationRooms.startDate, endDate: s.reservationRooms.endDate,
       roomTypeId: s.reservationRooms.roomTypeId, roomTypeCode: s.roomTypes.code, roomTypeName: s.roomTypes.name,
+      ratePlanId: s.reservationRooms.ratePlanId, ratePlanCode: s.ratePlans.code, ratePlanName: s.ratePlans.name,
       roomId: s.reservationRooms.roomId, roomNumber: s.rooms.number, housekeepingStatus: s.rooms.housekeepingStatus, serviceStatus: s.rooms.serviceStatus,
     }).from(s.reservationRooms)
       .innerJoin(s.roomTypes, eq(s.roomTypes.id, s.reservationRooms.roomTypeId))
+      .innerJoin(s.ratePlans, eq(s.ratePlans.id, s.reservationRooms.ratePlanId))
       .leftJoin(s.rooms, eq(s.rooms.id, s.reservationRooms.roomId))
       .where(eq(s.reservationRooms.reservationId, id)).orderBy(asc(s.reservationRooms.createdAt));
     const rates = rooms.length ? await db.select().from(s.reservationNightlyRates)
@@ -138,10 +177,13 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const events = await db.select({ ...eventCols, by: s.users.displayName }).from(s.reservationEvents)
       .leftJoin(s.users, eq(s.users.id, s.reservationEvents.actorUserId))
       .where(eq(s.reservationEvents.reservationId, id)).orderBy(desc(s.reservationEvents.createdAt));
+    const otherNames = await db.select({ firstName: s.guests.firstName, lastName: s.guests.lastName }).from(s.reservationOccupants)
+      .innerJoin(s.guests, eq(s.guests.id, s.reservationOccupants.guestId))
+      .where(and(eq(s.reservationOccupants.reservationId, id), ne(s.reservationOccupants.role, "primary")));
     const liveRates = rates.filter((r) => rooms.find((x) => x.id === r.reservationRoomId && x.state !== "cancelled"))
       .filter((r) => r.stayDate >= res.arrivalDate && r.stayDate < res.departureDate);
     const nights = await withTax(db, auth.propertyId, liveRates.map((r) => ({ date: r.stayDate, rateCents: r.amountCents })));
-    return { reservation: res, guest, rooms, nights, totals: totals(nights), events, businessDate: await today(auth) };
+    return { reservation: res, guest, rooms, nights, totals: totals(nights), events, otherNames, businessDate: await today(auth) };
   });
 
   // ---------------------------------------------------------------- Create
@@ -156,51 +198,78 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     if (b.checkInNow && b.arrivalDate !== bd) throw new HttpError(400, "Only today's arrivals can be checked in now");
     if (b.checkInNow && !auth.permissions.has("reservation.checkin")) throw new HttpError(403, "You can't check guests in");
     if (b.rateOverrideCents != null && !auth.permissions.has("rate.override")) throw new HttpError(403, "You don't have permission to change the rate");
+    if (!b.guest.id && (!b.guest.firstName || !b.guest.lastName)) throw new HttpError(400, "Enter the guest's first and last name");
 
     const [type] = await db.select().from(s.roomTypes).where(and(eq(s.roomTypes.id, b.roomTypeId), eq(s.roomTypes.propertyId, auth.propertyId)));
     if (!type || !type.isActive) throw new HttpError(400, "Unknown room type");
     if (b.adults + b.children > type.maxOccupancy) throw new HttpError(400, `${type.code} holds at most ${type.maxOccupancy} guests`);
+    await checkLookups(db, auth.propertyId, b, b.guest);
 
-    const plan = await barPlanId(db, auth.propertyId);
+    const plans = await ratePlansWithPrices(db, auth.propertyId);
+    const plan = b.ratePlanId ? plans.find((p) => p.id === b.ratePlanId && p.isActive) : pickRatePlan(plans, nights.length, b.roomTypeId).plan;
+    if (!plan) throw new HttpError(400, "Unknown rate code");
     const rates = b.rateOverrideCents != null
       ? nights.map((date) => ({ date, rateCents: b.rateOverrideCents! }))
-      : await nightlyRates(db, auth.propertyId, b.roomTypeId, nights, plan);
+      : await nightlyRates(db, auth.propertyId, b.roomTypeId, nights, plan.id);
 
     return db.transaction(async (tx) => {
-      // Guest: existing (not do-not-rent) or new.
-      let guestId: string;
-      if ("id" in b.guest) {
-        const [g] = await tx.select().from(s.guests).where(and(eq(s.guests.id, b.guest.id), eq(s.guests.propertyId, auth.propertyId)));
-        if (!g) throw new HttpError(400, "Guest not found");
-        if (g.isDoNotRent) throw new HttpError(409, `${g.firstName} ${g.lastName} is on the do-not-rent list${g.doNotRentReason ? `: ${g.doNotRentReason}` : ""}`);
-        guestId = g.id;
-      } else {
-        const [g] = await tx.insert(s.guests).values({ propertyId: auth.propertyId, ...b.guest, email: b.guest.email ?? null, phone: b.guest.phone ?? null }).returning();
-        guestId = g!.id;
-      }
-
+      const guestId = await upsertGuest(tx, auth, b.guest, b.saveDefaultPayment ? b.paymentType ?? null : undefined);
       await adjustInventory(tx, auth.propertyId, b.roomTypeId, b.arrivalDate, b.departureDate, 1);
 
       const [res] = await tx.insert(s.reservations).values({
         propertyId: auth.propertyId, confirmationNumber: newConfirmation(), status: "confirmed", primaryGuestId: guestId,
-        arrivalDate: b.arrivalDate, departureDate: b.departureDate, adults: b.adults, children: b.children,
-        channel: b.channel, specialRequests: b.specialRequests ?? null, createdBy: auth.user.id,
+        arrivalDate: b.arrivalDate, departureDate: b.departureDate, channel: b.channel, createdBy: auth.user.id,
+        ratePlanLocked: !!b.ratePlanId, rateOverrideCents: b.rateOverrideCents ?? null,
+        ...detailValues(b),
       }).returning();
 
       const [rr] = await tx.insert(s.reservationRooms).values({
-        reservationId: res!.id, roomTypeId: b.roomTypeId, ratePlanId: plan, roomId: null,
+        reservationId: res!.id, roomTypeId: b.roomTypeId, ratePlanId: plan.id, roomId: null,
         startDate: b.arrivalDate, endDate: b.departureDate,
       }).returning();
       await tx.insert(s.reservationNightlyRates).values(rates.map((r) => ({ reservationRoomId: rr!.id, stayDate: r.date, amountCents: r.rateCents })));
       await tx.insert(s.reservationOccupants).values({ reservationId: res!.id, guestId, role: "primary" });
+      if (b.otherNames?.length) await setOtherNames(tx, auth, res!.id, b.otherNames);
       await event(tx, res!.id, auth, "created", null, "confirmed", {
-        channel: b.channel, nights: nights.length, roomType: type.code, rateOverrideCents: b.rateOverrideCents ?? null,
+        channel: b.channel, nights: nights.length, roomType: type.code, rateCode: plan.code, rateOverrideCents: b.rateOverrideCents ?? null,
       });
-      await writeAudit(tx, audit(auth, req, "reservation.created", res!.id, { confirmationNumber: res!.confirmationNumber, arrivalDate: b.arrivalDate, departureDate: b.departureDate, roomType: type.code, rateOverrideCents: b.rateOverrideCents ?? null }));
+      await writeAudit(tx, audit(auth, req, "reservation.created", res!.id, { confirmationNumber: res!.confirmationNumber, arrivalDate: b.arrivalDate, departureDate: b.departureDate, roomType: type.code, rateCode: plan.code, rateOverrideCents: b.rateOverrideCents ?? null }));
 
       if (b.roomId) await assignRoom(tx, auth, res!.id, b.roomId, req);
       if (b.checkInNow) await checkIn(tx, auth, res!.id, bd, false, req);
       return { id: res!.id, confirmationNumber: res!.confirmationNumber };
+    });
+  });
+
+  // ---------------------------------------------------------------- Edit details (guest + reservation fields)
+  app.patch("/reservations/:id", { preHandler: can("reservation.modify") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const b = DetailFields.partial().extend({ guest: GuestFields.partial().optional() }).strict().parse(req.body);
+    if (b.guest && !auth.permissions.has("guest.edit")) throw new HttpError(403, "You can't edit guest profiles");
+    return db.transaction(async (tx) => {
+      const { res, room } = await lockRes(tx, auth, id, { allowNoRoom: true });
+      if (res.status !== "confirmed" && res.status !== "checked_in") {
+        const onlyNotes = Object.keys(b).every((k) => k === "comments" || k === "specialRequests");
+        if (!onlyNotes) throw new HttpError(409, `This reservation is ${res.status.replace("_", " ")}; only comments can change.`);
+      }
+      const adults = b.adults ?? res.adults, children = b.children ?? res.children;
+      if (room) {
+        const [type] = await tx.select().from(s.roomTypes).where(eq(s.roomTypes.id, room.roomTypeId));
+        if (adults + children > type!.maxOccupancy) throw new HttpError(400, `${type!.code} holds at most ${type!.maxOccupancy} guests`);
+      }
+      await checkLookups(tx, auth.propertyId, b, b.guest ?? {});
+      if (b.guest) await upsertGuest(tx, auth, { ...b.guest, id: res.primaryGuestId }, b.saveDefaultPayment ? (b.paymentType ?? res.paymentType) : undefined);
+      else if (b.saveDefaultPayment) await tx.update(s.guests).set({ defaultPaymentType: b.paymentType ?? res.paymentType }).where(eq(s.guests.id, res.primaryGuestId));
+      const values = detailValues(b);
+      if (Object.keys(values).length) await tx.update(s.reservations).set({ ...values, version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
+      if (b.otherNames) await setOtherNames(tx, auth, id, b.otherNames);
+      const changed = Object.keys(values).concat(b.guest ? ["guest"] : [], b.otherNames ? ["otherNames"] : []);
+      if (changed.length) {
+        await event(tx, id, auth, "modified", null, null, { fields: changed });
+        await writeAudit(tx, audit(auth, req, "reservation.modified", id, { fields: changed, ...values }));
+      }
+      return { ok: true };
     });
   });
 
@@ -223,6 +292,22 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const { allowDirty } = z.object({ allowDirty: z.boolean().optional() }).parse(req.body ?? {});
     const bd = await today(auth);
     return db.transaction(async (tx) => { await checkIn(tx, auth, id, bd, !!allowDirty, req); return { ok: true }; });
+  });
+
+  /** Mistake fix: only on the same business day as the check-in. */
+  app.post("/reservations/:id/undo-check-in", { preHandler: can("reservation.checkin") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const bd = await today(auth);
+    return db.transaction(async (tx) => {
+      const { res } = await lockRes(tx, auth, id);
+      if (res.status !== "checked_in") throw new HttpError(409, "The guest isn't checked in");
+      if (res.arrivalDate !== bd) throw new HttpError(409, "Check-in can only be undone on the day it happened");
+      await tx.update(s.reservations).set({ status: "confirmed", checkedInAt: null, version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
+      await event(tx, id, auth, "check_in_undone", "checked_in", "confirmed", {});
+      await writeAudit(tx, audit(auth, req, "reservation.check_in_undone", id, { confirmationNumber: res.confirmationNumber }));
+      return { ok: true };
+    });
   });
 
   app.post("/reservations/:id/check-out", { preHandler: can("reservation.checkout") }, async (req) => {
@@ -280,7 +365,22 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     });
   });
 
-  /** Extend, shorten, or (before arrival) move the dates. */
+  app.post("/reservations/:id/notes", { preHandler: can("reservation.view") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const { text } = z.object({ text: z.string().trim().min(1).max(2000) }).parse(req.body);
+    return db.transaction(async (tx) => {
+      await lockRes(tx, auth, id, { allowNoRoom: true });
+      await event(tx, id, auth, "staff_note", null, null, { text });
+      return { ok: true };
+    });
+  });
+
+  /**
+   * Extend, shorten, or (before arrival) move the dates. When the rate was
+   * picked automatically, the length-of-stay rule re-picks the rate code and
+   * re-prices the nights that haven't happened yet.
+   */
   app.post("/reservations/:id/change-dates", { preHandler: can("reservation.modify") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
@@ -312,66 +412,135 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
         throw e;
       }
       if (removed.length) await tx.delete(s.reservationNightlyRates).where(and(eq(s.reservationNightlyRates.reservationRoomId, room.id), inArray(s.reservationNightlyRates.stayDate, removed)));
-      if (added.length) {
-        const priced = await nightlyRates(tx, auth.propertyId, room.roomTypeId, added, room.ratePlanId);
+
+      // Which rate code applies now?
+      let ratePlanId = room.ratePlanId;
+      let rerated: string | null = null;
+      if (!res.ratePlanLocked && res.rateOverrideCents == null) {
+        const plans = await ratePlansWithPrices(tx, auth.propertyId);
+        const picked = pickRatePlan(plans, nights.length, room.roomTypeId).plan;
+        if (picked && picked.id !== room.ratePlanId) {
+          ratePlanId = picked.id;
+          rerated = picked.code;
+          await tx.update(s.reservationRooms).set({ ratePlanId }).where(eq(s.reservationRooms.id, room.id));
+        }
+      }
+      // Re-price: every future night if the rate code changed, otherwise only added nights.
+      const firstRepriceable = res.status === "checked_in" ? bd : newStart;
+      const toPrice = rerated ? newNights.filter((n) => n >= firstRepriceable) : added;
+      if (toPrice.length) {
+        await tx.delete(s.reservationNightlyRates).where(and(eq(s.reservationNightlyRates.reservationRoomId, room.id), inArray(s.reservationNightlyRates.stayDate, toPrice)));
+        const priced = res.rateOverrideCents != null
+          ? toPrice.map((d) => ({ date: d, rateCents: res.rateOverrideCents! }))
+          : await nightlyRates(tx, auth.propertyId, room.roomTypeId, toPrice, ratePlanId);
         await tx.insert(s.reservationNightlyRates).values(priced.map((p) => ({ reservationRoomId: room.id, stayDate: p.date, amountCents: p.rateCents })));
       }
+
       await tx.update(s.reservations).set({ arrivalDate: b.arrivalDate, departureDate: b.departureDate, version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
       const kind = b.departureDate > res.departureDate && b.arrivalDate === res.arrivalDate ? "extended" : b.departureDate < res.departureDate && b.arrivalDate === res.arrivalDate ? "shortened" : "dates_changed";
-      await event(tx, id, auth, kind, res.status, res.status, { from: [res.arrivalDate, res.departureDate], to: [b.arrivalDate, b.departureDate] });
-      await writeAudit(tx, audit(auth, req, `reservation.${kind}`, id, { confirmationNumber: res.confirmationNumber, from: [res.arrivalDate, res.departureDate], to: [b.arrivalDate, b.departureDate] }));
-      return { ok: true };
+      await event(tx, id, auth, kind, res.status, res.status, { from: [res.arrivalDate, res.departureDate], to: [b.arrivalDate, b.departureDate], rateCode: rerated });
+      await writeAudit(tx, audit(auth, req, `reservation.${kind}`, id, { confirmationNumber: res.confirmationNumber, from: [res.arrivalDate, res.departureDate], to: [b.arrivalDate, b.departureDate], rateCode: rerated }));
+      return { ok: true, rateCode: rerated };
     });
   });
 
-  /** Move to another room (any type). In-house guests keep their history in the old room. */
+  /**
+   * Change the rate code and/or override. ratePlanId null = back to the
+   * automatic length-of-stay rule. Re-prices nights from today on.
+   */
+  app.post("/reservations/:id/rate", { preHandler: can("reservation.modify") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const b = z.object({ ratePlanId: z.uuid().nullable(), rateOverrideCents: z.number().int().min(0).max(10_000_00).nullable() }).parse(req.body);
+    if (b.rateOverrideCents != null && !auth.permissions.has("rate.override")) throw new HttpError(403, "You don't have permission to change the rate");
+    const bd = await today(auth);
+    return db.transaction(async (tx) => {
+      const { res, room } = await lockRes(tx, auth, id);
+      if (res.status !== "confirmed" && res.status !== "checked_in") throw new HttpError(409, `Can't re-rate a reservation that is ${res.status.replace("_", " ")}`);
+      const nights = nightsBetween(res.arrivalDate, res.departureDate);
+      const plans = await ratePlansWithPrices(tx, auth.propertyId);
+      const plan = b.ratePlanId ? plans.find((p) => p.id === b.ratePlanId && p.isActive) : pickRatePlan(plans, nights.length, room.roomTypeId).plan;
+      if (!plan) throw new HttpError(400, "Unknown rate code");
+      const toPrice = nightsBetween(res.status === "checked_in" ? maxDate(bd, room.startDate) : room.startDate, room.endDate);
+      const priced = b.rateOverrideCents != null
+        ? toPrice.map((d) => ({ date: d, rateCents: b.rateOverrideCents! }))
+        : await nightlyRates(tx, auth.propertyId, room.roomTypeId, toPrice, plan.id);
+      await tx.update(s.reservationRooms).set({ ratePlanId: plan.id }).where(eq(s.reservationRooms.id, room.id));
+      if (toPrice.length) {
+        await tx.delete(s.reservationNightlyRates).where(and(eq(s.reservationNightlyRates.reservationRoomId, room.id), inArray(s.reservationNightlyRates.stayDate, toPrice)));
+        await tx.insert(s.reservationNightlyRates).values(priced.map((p) => ({ reservationRoomId: room.id, stayDate: p.date, amountCents: p.rateCents })));
+      }
+      await tx.update(s.reservations).set({ ratePlanLocked: !!b.ratePlanId, rateOverrideCents: b.rateOverrideCents, version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
+      await event(tx, id, auth, "rate_changed", null, null, { rateCode: plan.code, rateOverrideCents: b.rateOverrideCents, automatic: !b.ratePlanId });
+      await writeAudit(tx, audit(auth, req, "reservation.rate_changed", id, { rateCode: plan.code, rateOverrideCents: b.rateOverrideCents }));
+      return { ok: true, rateCode: plan.code };
+    });
+  });
+
+  /**
+   * Move to another room, or (before check-in) just change the room type.
+   * In-house guests keep their history in the old room.
+   */
   app.post("/reservations/:id/move", { preHandler: can("reservation.move") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
-    const b = z.object({ roomId: z.uuid(), reason: z.string().trim().max(500).optional(), keepRate: z.boolean().default(true) }).parse(req.body);
+    const b = z.object({
+      roomId: z.uuid().optional(), roomTypeId: z.uuid().optional(),
+      reason: z.string().trim().max(500).optional(), keepRate: z.boolean().default(true),
+    }).refine((x) => x.roomId || x.roomTypeId, "pick a room or room type").parse(req.body);
     const bd = await today(auth);
     return db.transaction(async (tx) => {
       const { res, room } = await lockRes(tx, auth, id);
       if (res.status !== "confirmed" && res.status !== "checked_in") throw new HttpError(409, "Only upcoming or in-house guests can be moved");
-      const [target] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, b.roomId), eq(s.rooms.propertyId, auth.propertyId), eq(s.rooms.isActive, true)));
-      if (!target) throw new HttpError(400, "Room not found");
-      if (target.id === room.roomId) throw new HttpError(400, "That's the current room");
-      if (res.status === "checked_in" && target.serviceStatus !== "in_service") throw new HttpError(409, `Room ${target.number} is out of order`);
+
+      let target: typeof s.rooms.$inferSelect | null = null;
+      if (b.roomId) {
+        target = (await tx.select().from(s.rooms).where(and(eq(s.rooms.id, b.roomId), eq(s.rooms.propertyId, auth.propertyId), eq(s.rooms.isActive, true))))[0] ?? null;
+        if (!target) throw new HttpError(400, "Room not found");
+        if (target.id === room.roomId) throw new HttpError(400, "That's the current room");
+        if (res.status === "checked_in" && target.serviceStatus !== "in_service") throw new HttpError(409, `Room ${target.number} is out of order`);
+      } else if (res.status === "checked_in") {
+        throw new HttpError(400, "Pick a room to move an in-house guest");
+      }
+      const newTypeId = target?.roomTypeId ?? b.roomTypeId!;
+      const [newType] = await tx.select().from(s.roomTypes).where(and(eq(s.roomTypes.id, newTypeId), eq(s.roomTypes.propertyId, auth.propertyId)));
+      if (!newType) throw new HttpError(400, "Unknown room type");
+      if (res.adults + res.children > newType.maxOccupancy) throw new HttpError(400, `${newType.code} holds at most ${newType.maxOccupancy} guests`);
 
       const moveFrom = res.status === "checked_in" ? maxDate(bd, room.startDate) : room.startDate;
-      const typeChanges = target.roomTypeId !== room.roomTypeId;
+      const typeChanges = newTypeId !== room.roomTypeId;
       if (typeChanges) {
         await adjustInventory(tx, auth.propertyId, room.roomTypeId, moveFrom, room.endDate, -1);
-        await adjustInventory(tx, auth.propertyId, target.roomTypeId, moveFrom, room.endDate, 1);
+        await adjustInventory(tx, auth.propertyId, newTypeId, moveFrom, room.endDate, 1);
       }
 
       const oldRates = await tx.select().from(s.reservationNightlyRates).where(eq(s.reservationNightlyRates.reservationRoomId, room.id));
       const movingNights = nightsBetween(moveFrom, room.endDate);
       const newRates = b.keepRate || !typeChanges
         ? movingNights.map((d) => ({ date: d, rateCents: oldRates.find((r) => r.stayDate === d)!.amountCents }))
-        : await nightlyRates(tx, auth.propertyId, target.roomTypeId, movingNights, room.ratePlanId);
+        : res.rateOverrideCents != null
+          ? movingNights.map((d) => ({ date: d, rateCents: res.rateOverrideCents! }))
+          : await nightlyRates(tx, auth.propertyId, newTypeId, movingNights, room.ratePlanId);
 
       // Close the old row (or retire it if nothing was used), then open the new one.
-      if (moveFrom > room.startDate) {
-        await tx.update(s.reservationRooms).set({ endDate: moveFrom, state: "moved" }).where(eq(s.reservationRooms.id, room.id));
-        await tx.delete(s.reservationNightlyRates).where(and(eq(s.reservationNightlyRates.reservationRoomId, room.id), inArray(s.reservationNightlyRates.stayDate, movingNights)));
-      } else {
-        await tx.update(s.reservationRooms).set({ state: "moved" }).where(eq(s.reservationRooms.id, room.id));
-      }
+      // The moved nights' prices now belong to the new row only.
+      await tx.update(s.reservationRooms).set(moveFrom > room.startDate ? { endDate: moveFrom, state: "moved" } : { state: "moved" }).where(eq(s.reservationRooms.id, room.id));
+      await tx.delete(s.reservationNightlyRates).where(and(eq(s.reservationNightlyRates.reservationRoomId, room.id), inArray(s.reservationNightlyRates.stayDate, movingNights)));
       let nr;
       try {
         [nr] = await tx.insert(s.reservationRooms).values({
-          reservationId: id, roomTypeId: target.roomTypeId, ratePlanId: room.ratePlanId, roomId: target.id, startDate: moveFrom, endDate: room.endDate,
+          reservationId: id, roomTypeId: newTypeId, ratePlanId: room.ratePlanId, roomId: target?.id ?? null, startDate: moveFrom, endDate: room.endDate,
         }).returning();
       } catch (e) {
-        if (pgCode(e) === "23P01") throw new HttpError(409, `Room ${target.number} is booked on some of those nights`);
+        if (pgCode(e) === "23P01") throw new HttpError(409, `Room ${target?.number} is booked on some of those nights`);
         throw e;
       }
       await tx.insert(s.reservationNightlyRates).values(newRates.map((r) => ({ reservationRoomId: nr!.id, stayDate: r.date, amountCents: r.rateCents })));
-      if (res.status === "checked_in" && room.roomId) await setRoomDirty(tx, auth, room.roomId, `Guest moved to ${target.number}`);
+      if (res.status === "checked_in" && room.roomId) await setRoomDirty(tx, auth, room.roomId, `Guest moved to ${target!.number}`);
       await tx.update(s.reservations).set({ version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
-      await event(tx, id, auth, "moved", res.status, res.status, { from: room.roomNumber, to: target.number, reason: b.reason ?? null, keepRate: b.keepRate });
-      await writeAudit(tx, audit(auth, req, "reservation.moved", id, { confirmationNumber: res.confirmationNumber, from: room.roomNumber, to: target.number }));
+      const details = { from: room.roomNumber ?? "unassigned", to: target?.number ?? newType.code, reason: b.reason ?? null, keepRate: b.keepRate };
+      await event(tx, id, auth, target ? "moved" : "room_type_changed", res.status, res.status, details);
+      await writeAudit(tx, audit(auth, req, "reservation.moved", id, { confirmationNumber: res.confirmationNumber, ...details }));
       return { ok: true };
     });
   });
@@ -387,7 +556,9 @@ const eventCols = {
 type ActiveRoom = typeof s.reservationRooms.$inferSelect & { roomNumber: string | null };
 
 /** Locks the reservation and its active room row for the rest of the transaction. */
-async function lockRes(tx: Db, auth: AuthContext, id: string) {
+async function lockRes(tx: Db, auth: AuthContext, id: string): Promise<{ res: typeof s.reservations.$inferSelect; room: ActiveRoom }>;
+async function lockRes(tx: Db, auth: AuthContext, id: string, o: { allowNoRoom: true }): Promise<{ res: typeof s.reservations.$inferSelect; room: ActiveRoom | null }>;
+async function lockRes(tx: Db, auth: AuthContext, id: string, o?: { allowNoRoom: true }) {
   const [res] = await tx.select().from(s.reservations)
     .where(and(eq(s.reservations.id, id), eq(s.reservations.propertyId, auth.propertyId))).for("update");
   if (!res) throw new HttpError(404, "Reservation not found");
@@ -395,9 +566,71 @@ async function lockRes(tx: Db, auth: AuthContext, id: string) {
     .leftJoin(s.rooms, eq(s.rooms.id, s.reservationRooms.roomId))
     .where(and(eq(s.reservationRooms.reservationId, id), eq(s.reservationRooms.state, "active")))
     .for("update", { of: s.reservationRooms });
-  if (!row) throw new HttpError(409, "This reservation has no active room");
-  const room: ActiveRoom = { ...row.rr, roomNumber: row.roomNumber };
+  if (!row && !o?.allowNoRoom) throw new HttpError(409, "This reservation has no active room");
+  const room: ActiveRoom | null = row ? { ...row.rr, roomNumber: row.roomNumber } : null;
   return { res, room };
+}
+
+/** Maps request fields to reservation columns (only those present). */
+function detailValues(b: { [K in keyof z.infer<typeof DetailFields>]?: z.infer<typeof DetailFields>[K] | undefined }) {
+  const keys = ["adults", "children", "childrenUnder", "sourceCode", "marketCode", "guaranteeType", "paymentType", "billingReference",
+    "nextPaymentDue", "eta", "travelAgent", "booker", "corporateName", "specialRequests", "comments",
+    "hasNoVehicle", "licensePlate", "plateRegion", "vehicleDescription"] as const;
+  const out: Partial<typeof s.reservations.$inferInsert> = {};
+  for (const k of keys) if (b[k] !== undefined) (out as any)[k] = b[k];
+  if (b.hasNoVehicle) Object.assign(out, { licensePlate: null, plateRegion: null, vehicleDescription: null });
+  return out;
+}
+
+/** Creates the guest, or updates the given fields on an existing one. Returns the guest id. */
+type GuestInput = { [K in keyof z.infer<typeof GuestFields>]?: z.infer<typeof GuestFields>[K] | undefined } & { id?: string | undefined };
+
+async function upsertGuest(tx: Db, auth: AuthContext, g: GuestInput, defaultPaymentType: string | null | undefined) {
+  const { id, idNumber, ...fields } = g;
+  const values: Partial<typeof s.guests.$inferInsert> = {};
+  for (const [k, v] of Object.entries(fields)) if (v !== undefined) (values as any)[k] = v;
+  if (idNumber !== undefined) values.idLast4 = last4(idNumber) ?? null;
+  if (defaultPaymentType !== undefined) values.defaultPaymentType = defaultPaymentType;
+  if (id) {
+    const [existing] = await tx.select().from(s.guests).where(and(eq(s.guests.id, id), eq(s.guests.propertyId, auth.propertyId)));
+    if (!existing) throw new HttpError(400, "Guest not found");
+    if (existing.isDoNotRent) throw new HttpError(409, `${existing.firstName} ${existing.lastName} is on the do-not-rent list${existing.doNotRentReason ? `: ${existing.doNotRentReason}` : ""}`);
+    if (Object.keys(values).length) await tx.update(s.guests).set({ ...values, updatedAt: new Date() }).where(eq(s.guests.id, id));
+    return id;
+  }
+  const [created] = await tx.insert(s.guests).values({ propertyId: auth.propertyId, firstName: fields.firstName!, lastName: fields.lastName!, ...values }).returning();
+  return created!.id;
+}
+
+/** Other people staying: keeps matching names, removes the rest, adds new ones. */
+async function setOtherNames(tx: Db, auth: AuthContext, reservationId: string, names: { firstName: string; lastName: string }[]) {
+  const current = await tx.select({ occId: s.reservationOccupants.id, firstName: s.guests.firstName, lastName: s.guests.lastName })
+    .from(s.reservationOccupants).innerJoin(s.guests, eq(s.guests.id, s.reservationOccupants.guestId))
+    .where(and(eq(s.reservationOccupants.reservationId, reservationId), ne(s.reservationOccupants.role, "primary")));
+  const key = (n: { firstName: string; lastName: string }) => `${n.firstName.toLowerCase()}|${n.lastName.toLowerCase()}`;
+  const wanted = new Set(names.map(key));
+  const have = new Set(current.map(key));
+  const drop = current.filter((c) => !wanted.has(key(c))).map((c) => c.occId);
+  if (drop.length) await tx.delete(s.reservationOccupants).where(inArray(s.reservationOccupants.id, drop));
+  for (const n of names.filter((n) => !have.has(key(n)))) {
+    const [g] = await tx.insert(s.guests).values({ propertyId: auth.propertyId, firstName: n.firstName, lastName: n.lastName }).returning();
+    await tx.insert(s.reservationOccupants).values({ reservationId, guestId: g!.id, role: "occupant" });
+  }
+}
+
+/** Pick-list values must exist in Settings → Lists. */
+async function checkLookups(tx: Db, propertyId: string, r: Record<string, any>, g: Record<string, any>) {
+  const checks: [string, unknown][] = [
+    ["source", r.sourceCode], ["market", r.marketCode], ["hold_type", r.guaranteeType], ["payment_type", r.paymentType],
+    ["vip", g.vipCode], ["phone_type", g.phoneType], ["opt_out_reason", g.optOutReason], ["id_type", g.idType],
+  ];
+  const needed = checks.filter(([, v]) => typeof v === "string" && v);
+  if (!needed.length) return;
+  const rows = await tx.select({ list: s.lookupValues.list, code: s.lookupValues.code }).from(s.lookupValues)
+    .where(and(eq(s.lookupValues.propertyId, propertyId), inArray(s.lookupValues.list, needed.map(([l]) => l))));
+  for (const [list, v] of needed) {
+    if (!rows.some((r) => r.list === list && r.code === v)) throw new HttpError(400, `"${v}" isn't in the ${list.replace("_", " ")} list`);
+  }
 }
 
 async function release(tx: Db, auth: AuthContext, room: ActiveRoom) {
@@ -410,7 +643,7 @@ async function assignRoom(tx: Db, auth: AuthContext, reservationId: string, room
   if (roomId) {
     const [target] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, roomId), eq(s.rooms.propertyId, auth.propertyId), eq(s.rooms.isActive, true)));
     if (!target) throw new HttpError(400, "Room not found");
-    if (target.roomTypeId !== room.roomTypeId) throw new HttpError(400, `Room ${target.number} is a different room type. Use Move to change room type.`);
+    if (target.roomTypeId !== room.roomTypeId) throw new HttpError(400, `Room ${target.number} is a different room type. Change the room type first.`);
     try {
       await tx.update(s.reservationRooms).set({ roomId }).where(eq(s.reservationRooms.id, room.id));
     } catch (e) {
