@@ -72,15 +72,7 @@ export async function postNights(tx: Db, actor: Actor, reservationId: string, up
   const folio = await getOrCreateFolio(tx, actor.propertyId, reservationId);
   if (folio.status !== "open") return { nights: 0, roomCents: 0, taxCents: 0 };
 
-  const rows = await tx.select({ rate: s.reservationNightlyRates, rr: s.reservationRooms, roomNumber: s.rooms.number })
-    .from(s.reservationNightlyRates)
-    .innerJoin(s.reservationRooms, eq(s.reservationRooms.id, s.reservationNightlyRates.reservationRoomId))
-    .leftJoin(s.rooms, eq(s.rooms.id, s.reservationRooms.roomId))
-    .where(and(eq(s.reservationRooms.reservationId, reservationId), sql`${s.reservationRooms.state} <> 'cancelled'`,
-      sql`${s.reservationNightlyRates.stayDate} < ${upTo}`, sql`${s.reservationNightlyRates.stayDate} >= ${res.arrivalDate}`,
-      sql`${s.reservationNightlyRates.stayDate} < ${res.departureDate}`))
-    .orderBy(asc(s.reservationNightlyRates.stayDate));
-
+  const rows = await stayNights(tx, res, upTo);
   let nights = 0, roomCents = 0, taxCents = 0;
   for (const { rate, roomNumber } of rows) {
     const nightNumber = nightsBetween(res.arrivalDate, rate.stayDate).length + 1;
@@ -112,6 +104,63 @@ export async function postNights(tx: Db, actor: Actor, reservationId: string, up
     }
   }
   return { nights, roomCents, taxCents };
+}
+
+/** Nights of the stay before `upTo`, with their price and room. */
+function stayNights(tx: Db, res: typeof s.reservations.$inferSelect, upTo: string) {
+  return tx.select({ rate: s.reservationNightlyRates, rr: s.reservationRooms, roomNumber: s.rooms.number })
+    .from(s.reservationNightlyRates)
+    .innerJoin(s.reservationRooms, eq(s.reservationRooms.id, s.reservationNightlyRates.reservationRoomId))
+    .leftJoin(s.rooms, eq(s.rooms.id, s.reservationRooms.roomId))
+    .where(and(eq(s.reservationRooms.reservationId, res.id), sql`${s.reservationRooms.state} <> 'cancelled'`,
+      sql`${s.reservationNightlyRates.stayDate} < ${upTo}`, sql`${s.reservationNightlyRates.stayDate} >= ${res.arrivalDate}`,
+      sql`${s.reservationNightlyRates.stayDate} < ${res.departureDate}`))
+    .orderBy(asc(s.reservationNightlyRates.stayDate));
+}
+
+/** Last night check-out charges for: through departure, or today for an early check-out (at least one night). */
+export function checkoutUpTo(departureDate: string, roomStartDate: string, businessDate: string) {
+  const oneNight = addDays(roomStartDate, 1);
+  const upTo = businessDate > oneNight ? businessDate : oneNight;
+  return departureDate < upTo ? departureDate : upTo;
+}
+const addDays = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * What check-out will ask for, without posting anything: the balance, plus
+ * room and tax for nights not posted yet, minus what the deposit covers.
+ */
+export async function checkoutPreview(db: Db, propertyId: string, reservationId: string, businessDate: string) {
+  const [res] = await db.select().from(s.reservations).where(and(eq(s.reservations.id, reservationId), eq(s.reservations.propertyId, propertyId)));
+  if (!res) throw new HttpError(404, "Reservation not found");
+  const [rr] = await db.select().from(s.reservationRooms).where(and(eq(s.reservationRooms.reservationId, reservationId), eq(s.reservationRooms.state, "active")));
+  const [folio] = await db.select().from(s.folios).where(and(eq(s.folios.reservationId, reservationId), eq(s.folios.propertyId, propertyId))).orderBy(asc(s.folios.createdAt)).limit(1);
+  const balanceCents = folio ? await folioBalance(db, folio.id) : 0;
+
+  let unpostedCents = 0, unpostedNights = 0;
+  if (rr && (!folio || folio.status === "open")) {
+    const rows = await stayNights(db, res, checkoutUpTo(res.departureDate, rr.startDate, businessDate));
+    const keys = rows.map((r) => `room:${reservationId}:${r.rate.stayDate}`);
+    const posted = folio && keys.length
+      ? new Set((await db.select({ k: s.folioEntries.postingKey }).from(s.folioEntries).where(and(eq(s.folioEntries.folioId, folio.id), inArray(s.folioEntries.postingKey, keys)))).map((x) => x.k))
+      : new Set<string | null>();
+    for (const { rate } of rows) {
+      if (posted.has(`room:${reservationId}:${rate.stayDate}`)) continue;
+      const nightNumber = nightsBetween(res.arrivalDate, rate.stayDate).length + 1;
+      const [q] = await withTax(db, propertyId, [{ date: rate.stayDate, rateCents: rate.amountCents }], nightNumber - 1);
+      unpostedCents += rate.amountCents + q!.taxCents;
+      unpostedNights++;
+    }
+  }
+  const dueCents = balanceCents + unpostedCents;
+  const dep = await depositFor(db, reservationId);
+  const depositCents = Math.max(0, dep?.heldCents ?? 0);
+  const depositCoversCents = dueCents > 0 ? Math.min(depositCents, dueCents) : 0;
+  return {
+    folioId: folio?.id ?? null, balanceCents, unpostedCents, unpostedNights, dueCents,
+    depositCents, depositAuthorizeOnly: dep?.holdPayment?.type === "authorization", depositCoversCents,
+    payNowCents: dueCents - depositCoversCents,
+  };
 }
 
 // ---------------------------------------------------------------- Payments (two-phase)

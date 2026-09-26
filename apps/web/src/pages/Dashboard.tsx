@@ -1,0 +1,210 @@
+import { useEffect, useState } from "react";
+import { api, dollars } from "../api";
+import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
+import { PayForm } from "./FolioPanel";
+
+const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+const HK: Record<string, { label: string; cls: string }> = {
+  clean: { label: "Clean", cls: "green" }, inspected: { label: "Inspected", cls: "green" },
+  dirty: { label: "Dirty", cls: "red" }, in_progress: { label: "Being cleaned", cls: "orange" },
+};
+const open = (id: string) => { window.location.hash = `#/reservations/${id}`; };
+const matches = (q: string, x: any) => !q || `${x.lastName} ${x.firstName} ${x.roomNumber ?? ""}`.toLowerCase().includes(q.toLowerCase());
+
+/** Front-desk home, laid out like the Jonas dashboard. */
+export function Dashboard() {
+  const { me } = useMe();
+  const [date, setDate] = useState(me.businessDate);
+  const { data, error, reload } = useLoad<any>(`/dashboard?date=${date}`);
+  const [checkout, setCheckout] = useState<any>(null);
+  useEffect(() => { const t = setInterval(reload, 60_000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <>
+      <div className="dash-bar">
+        <h1>Bookings</h1>
+        <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+        <button className="btn sm" onClick={reload} title="Refresh">⟳</button>
+        {date !== me.businessDate && <button className="btn sm" onClick={() => setDate(me.businessDate)}>Back to today</button>}
+        <span className="muted" style={{ marginLeft: "auto" }}>Business date {me.businessDate}</span>
+      </div>
+      {!data ? <Loading error={error} /> : <>
+        <Tiles t={data.tiles} />
+        <Arrivals data={data} onChanged={reload} />
+        <Departures data={data} onCheckout={setCheckout} />
+      </>}
+      <Sheet open={!!checkout} onClose={() => setCheckout(null)}>
+        {checkout && <CheckoutSheet row={checkout} onDone={() => { setCheckout(null); reload(); }} />}
+      </Sheet>
+    </>
+  );
+}
+
+function Tiles({ t }: { t: any }) {
+  const line = (label: string, v: string | number) => <div className="dash-line"><span>{label}</span><b>{v}</b></div>;
+  return (
+    <div className="dash-tiles">
+      <div className="dash-tile t-arr"><div className="dash-top"><span className="dash-ico">➜</span><div><h3>Arrivals</h3><div className="dash-num">{t.arrivals.due}</div></div></div>
+        {line("Transient", t.arrivals.transient)}{line("Group", t.arrivals.group)}{line("Checked in today", t.arrivals.done)}</div>
+      <div className="dash-tile t-dep"><div className="dash-top"><span className="dash-ico">⬅</span><div><h3>Departures</h3><div className="dash-num">{t.departures.due}</div></div></div>
+        {line("Transient", t.departures.transient)}{line("Group", t.departures.group)}{line("Checked out today", t.departures.done)}</div>
+      <div className="dash-tile t-stay"><div className="dash-top"><span className="dash-ico">🛏</span><div><h3>Stayovers</h3><div className="dash-num">{t.stayovers.count}</div></div></div>
+        {line("Transient", t.stayovers.transient)}{line("Group", t.stayovers.group)}</div>
+      <div className="dash-tile t-occ"><div className="dash-top"><span className="dash-ico">%</span><div><h3>Occupancy</h3><div className="dash-num">{t.occupancy.percent.toFixed(2)}</div></div></div>
+        {line("Left to sell / Sold", `${t.occupancy.leftToSell} / ${t.occupancy.sold}`)}{line("Out of order", t.occupancy.outOfOrder)}{line("Adults / Children", `${t.occupancy.adults} / ${t.occupancy.children}`)}</div>
+      <div className="dash-tile t-rate"><div className="dash-top"><span className="dash-ico">▦</span><div><h3>Tonight's Rate</h3><div className="dash-num">{t.revenue.barCents == null ? "—" : dollars(t.revenue.barCents)}</div></div></div>
+        {line("ADR", dollars(t.revenue.adrCents))}{line("RevPAR", dollars(t.revenue.revparCents))}{line("Projected Rev", dollars(t.revenue.projectedCents))}</div>
+    </div>
+  );
+}
+
+function Search({ q, setQ }: { q: string; setQ: (v: string) => void }) {
+  return (
+    <div className="dash-search">
+      <input placeholder="Name, Room #" value={q} onChange={(e) => setQ(e.target.value)} />
+      {q && <button className="btn sm" onClick={() => setQ("")} aria-label="Clear">✕</button>}
+    </div>
+  );
+}
+
+function Arrivals({ data, onChanged }: { data: any; onChanged: () => void }) {
+  const { can } = useMe();
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const rows = data.arrivals.filter((x: any) => matches(q, x));
+
+  const checkIn = async (x: any) => {
+    const dirty = x.housekeepingStatus === "dirty" || x.housekeepingStatus === "in_progress";
+    if (dirty && !window.confirm(`Room ${x.roomNumber} isn't clean yet. Check in anyway?`)) return;
+    setBusy(x.id);
+    try { await api("POST", `/reservations/${x.id}/check-in`, { allowDirty: dirty }); toast(`${x.firstName} ${x.lastName} checked in to ${x.roomNumber}`); onChanged(); }
+    catch (e: any) { toast(e.message, "error"); } finally { setBusy(null); }
+  };
+
+  return (
+    <div className="panel dash-panel">
+      <div className="dash-panel-head"><h2>Arrivals</h2><Search q={q} setQ={setQ} /></div>
+      <div className="table-wrap"><table className="data-table">
+        <thead><tr><th>Last Name</th><th>First Name</th><th>Room #</th><th>Room Type</th><th>Room Status</th><th style={{ textAlign: "right" }}>Check In</th></tr></thead>
+        <tbody>
+          {!rows.length && <tr><td colSpan={6} className="muted">{q ? "No matches." : "No arrivals left."}</td></tr>}
+          {rows.map((x: any) => (
+            <tr key={x.id} className="clickable" onClick={() => open(x.id)}>
+              <td><b>{x.lastName}</b>{x.arrivalDate < data.date && <span className="pill orange" style={{ marginLeft: 6 }}>Late, due {x.arrivalDate}</span>}</td>
+              <td>{x.firstName}</td>
+              <td>{x.roomNumber ?? <span className="pill orange">Unassigned</span>}</td>
+              <td>{x.roomTypeCode}</td>
+              <td>{x.roomNumber ? <span className={`pill ${HK[x.housekeepingStatus]?.cls ?? ""}`}>{HK[x.housekeepingStatus]?.label ?? x.housekeepingStatus}</span> : "—"}</td>
+              <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
+                {!data.isToday ? <small className="muted">Due {x.arrivalDate}</small>
+                  : !x.roomNumber ? <button className="btn sm" onClick={() => open(x.id)}>Assign room</button>
+                  : <button className="btn sm primary" disabled={!can("reservation.checkin") || busy === x.id} onClick={() => checkIn(x)}>{busy === x.id ? "…" : "Check In"}</button>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table></div>
+    </div>
+  );
+}
+
+function Departures({ data, onCheckout }: { data: any; onCheckout: (row: any) => void }) {
+  const { can } = useMe();
+  const [q, setQ] = useState("");
+  const rows = data.departures.filter((x: any) => matches(q, x));
+  return (
+    <div className="panel dash-panel">
+      <div className="dash-panel-head"><h2>Departures</h2><Search q={q} setQ={setQ} /></div>
+      <div className="table-wrap"><table className="data-table">
+        <thead><tr><th>Last Name</th><th>First Name</th><th>Room #</th><th style={{ textAlign: "right" }}>Folio Balance</th><th style={{ textAlign: "right" }}>Check Out</th></tr></thead>
+        <tbody>
+          {!rows.length && <tr><td colSpan={5} className="muted">{q ? "No matches." : "No departures left."}</td></tr>}
+          {rows.map((x: any) => {
+            const due = x.checkout?.dueCents ?? null;
+            return (
+              <tr key={x.id} className="clickable" onClick={() => open(x.id)}>
+                <td><b>{x.lastName}</b>{x.departureDate < data.date && <span className="pill red" style={{ marginLeft: 6 }}>Overdue, was {x.departureDate}</span>}</td>
+                <td>{x.firstName}</td>
+                <td>{x.roomNumber}</td>
+                <td style={{ textAlign: "right" }} className={due > 0 ? "amt-due" : due < 0 ? "amt-credit" : ""}>
+                  {due == null ? "—" : <>{dollars(due)}{x.checkout.depositCoversCents > 0 && <small className="muted" style={{ display: "block" }}>deposit covers {dollars(x.checkout.depositCoversCents)}</small>}</>}
+                </td>
+                <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
+                  {!data.isToday ? <small className="muted">Due {x.departureDate}</small>
+                    : <button className={`btn sm ${x.checkout.payNowCents > 0 ? "" : "primary"}`} disabled={!can("reservation.checkout")} onClick={() => onCheckout(x)}>
+                      {x.checkout.payNowCents > 0 ? `Pay ${dollars(x.checkout.payNowCents)} & Check Out` : "Check Out"}</button>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table></div>
+    </div>
+  );
+}
+
+/** Collect what's owed (if anything), then check out, in one place. */
+function CheckoutSheet({ row, onDone }: { row: any; onDone: () => void }) {
+  const { can } = useMe();
+  const toast = useToast();
+  const preview = useLoad<any>(`/reservations/${row.id}/checkout-preview`);
+  const folio = useLoad<any>(`/reservations/${row.id}/folio`);
+  const [busy, setBusy] = useState(false);
+  const p = preview.data;
+  const name = `${row.firstName} ${row.lastName}`;
+
+  const checkOut = async () => {
+    await api("POST", `/reservations/${row.id}/check-out`, {});
+    toast(`${name} checked out. Room ${row.roomNumber} marked dirty.`);
+    onDone();
+  };
+  const payAndCheckOut = async (body: object) => {
+    setBusy(true);
+    try {
+      await api("POST", `/folios/${folio.data.folio.id}/payments`, { ...body, idempotencyKey: newKey() });
+      toast("Payment approved");
+      await checkOut();
+    } catch (e: any) { toast(e.message, "error"); preview.reload(); folio.reload(); }
+    finally { setBusy(false); }
+  };
+  const justCheckOut = async () => {
+    setBusy(true);
+    try { await checkOut(); } catch (e: any) { toast(e.message, "error"); preview.reload(); } finally { setBusy(false); }
+  };
+
+  if (!p || !folio.data) return <div className="sheet-body"><Loading error={preview.error ?? folio.error} /></div>;
+  const line = (label: string, v: string, strong = false) => <div className="co-line"><span>{label}</span>{strong ? <b>{v}</b> : <span>{v}</span>}</div>;
+  return (
+    <div className="sheet-body">
+      <div className="eyebrow">Check out</div>
+      <h2 style={{ margin: "2px 0 4px" }}>{name}</h2>
+      <p className="muted" style={{ marginTop: 0 }}>Room {row.roomNumber} · {row.roomTypeCode} · {row.arrivalDate} → {row.departureDate} · conf {row.confirmationNumber}</p>
+
+      <div className="co-box">
+        {line("Folio balance now", dollars(p.balanceCents))}
+        {p.unpostedNights > 0 && line(`${p.unpostedNights} night${p.unpostedNights > 1 ? "s" : ""} not posted yet (room + tax)`, dollars(p.unpostedCents))}
+        {p.depositCents > 0 && line(`Security deposit ${p.depositAuthorizeOnly ? "(card hold)" : "(held)"}`, `− ${dollars(p.depositCoversCents)}`)}
+        <div className="co-total">{line(p.dueCents < 0 ? "Guest credit" : "To pay now", dollars(Math.abs(p.dueCents < 0 ? p.dueCents : p.payNowCents)), true)}</div>
+        {p.depositCents > p.depositCoversCents && <small className="muted">{dollars(p.depositCents - p.depositCoversCents)} of the deposit goes back to the guest.</small>}
+      </div>
+
+      {p.dueCents < 0 ? (
+        <div className="info-box warn-box">The guest has a credit of {dollars(-p.dueCents)}. Refund it on the folio first. <a href={`#/reservations/${row.id}`}>Open reservation →</a></div>
+      ) : p.payNowCents > 0 ? (
+        can("payment.take") ? (
+          <div className="inline-form">
+            <PayForm key={p.payNowCents} balance={p.payNowCents} auths={folio.data.authorizations} shiftOpen={folio.data.myShiftOpen} busy={busy}
+              title={`Collect ${dollars(p.payNowCents)}`} label={`Pay & Check Out`} onSave={payAndCheckOut} onCancel={onDone} />
+          </div>
+        ) : <div className="info-box warn-box">Balance due. You don't have permission to take payments.</div>
+      ) : (
+        <div className="action-row">
+          <button className="btn primary" disabled={busy} onClick={justCheckOut}>{busy ? "Checking out…" : "Check Out"}</button>
+          <button className="btn" onClick={onDone}>Cancel</button>
+        </div>
+      )}
+      <p style={{ marginTop: 16 }}><a href={`#/reservations/${row.id}`}>Open the full reservation and folio →</a></p>
+    </div>
+  );
+}

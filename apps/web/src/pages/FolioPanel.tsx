@@ -151,7 +151,9 @@ function CardFields({ brand, setBrand, last4, setLast4 }: { brand: string; setBr
   </>;
 }
 
-function PayForm({ balance, auths, shiftOpen, busy, onSave, onCancel }: { balance: number; auths: any[]; shiftOpen: boolean; busy: boolean; onSave: (b: object) => void; onCancel: () => void }) {
+export function PayForm({ balance, auths, shiftOpen, busy, onSave, onCancel, title = "Take payment", label }: {
+  balance: number; auths: any[]; shiftOpen: boolean; busy: boolean; onSave: (b: object) => void; onCancel: () => void; title?: string; label?: string;
+}) {
   const [method, setMethod] = useState<"card" | "cash" | "check">("card");
   const [amount, setAmount] = useState(balance > 0 ? (balance / 100).toFixed(2) : "");
   const [brand, setBrand] = useState("VISA");
@@ -167,7 +169,7 @@ function PayForm({ balance, auths, shiftOpen, busy, onSave, onCancel }: { balanc
   };
   return (
     <form className="sheet-form" onSubmit={submit}>
-      <b>Take payment</b>
+      <b>{title}</b>
       <div className="seg" style={{ gridTemplateColumns: "repeat(3, 1fr)", maxWidth: 360 }}>
         {(["card", "cash", "check"] as const).map((m) => <button type="button" key={m} className={method === m ? "active" : ""} onClick={() => setMethod(m)}>{m[0]!.toUpperCase() + m.slice(1)}</button>)}
       </div>
@@ -183,7 +185,7 @@ function PayForm({ balance, auths, shiftOpen, busy, onSave, onCancel }: { balanc
         {method === "card" && !authId && <CardFields brand={brand} setBrand={setBrand} last4={last4} setLast4={setLast4} />}
         {method === "check" && <Field label="Check #"><input value={checkNo} onChange={(e) => setCheckNo(e.target.value)} /></Field>}
       </Row>
-      <Buttons busy={busy} label={method === "card" ? "Charge card" : "Record payment"} onCancel={onCancel} />
+      <Buttons busy={busy} label={label ?? (method === "card" ? "Charge card" : "Record payment")} onCancel={onCancel} />
     </form>
   );
 }

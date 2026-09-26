@@ -16,11 +16,12 @@ import { Guests } from "./pages/Guests";
 import { Availability, RatesCalendar } from "./pages/Calendars";
 import { Import } from "./pages/Import";
 import { Bell } from "./pages/Bell";
+import { Dashboard } from "./pages/Dashboard";
 
 type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
 
 const NAV: NavItem[] = [
-  { id: "dashboard", label: "Dashboard", ico: "⌂" },
+  { id: "dashboard", label: "Dashboard", ico: "⌂", ready: true },
   { id: "rooms", label: "Room Rack", ico: "▦", ready: true },
   { id: "reservations", label: "Reservations", ico: "◫", ready: true, perm: "reservation.view" },
   { id: "availability", label: "Availability", ico: "▥", ready: true, perm: "rate.view" },
@@ -38,7 +39,7 @@ const NAV: NavItem[] = [
 ];
 
 function useHashRoute() {
-  const read = () => window.location.hash.replace(/^#\/?/, "") || "rooms";
+  const read = () => window.location.hash.replace(/^#\/?/, "") || "dashboard";
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const h = () => setRoute(read());
@@ -136,6 +137,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           </div>
         </header>
         <div className="content">
+          {section === "dashboard" && (can("reservation.view") ? <Dashboard /> : <RoomRack />)}
           {section === "rooms" && <RoomRack />}
           {section === "reservations" && can("reservation.view") && <Reservations sub={sub} />}
           {section === "audit" && can("night_audit.run") && <NightAudit />}

@@ -57,6 +57,7 @@ npm test             # database safety rules + API tests (in-memory Postgres)
 - ✅ Guests page, Availability grid + room chart, Rates & Restrictions calendar (enforced when booking)
 - ✅ Automatic close day at the night-audit time (owner switch), alerts when blocked
 - ✅ Jonas CSV import (guests, upcoming and in-house reservations with opening balances)
+- ✅ Dashboard (Jonas layout): arrivals with check-in, departures with the exact check-out amount, pay-and-check-out in one step, occupancy and tonight's revenue for any date
 - ⏸️ Waiting for vendor credentials: real SHR and Shift4
 - ⏳ Not yet: passkeys, production hosting
 

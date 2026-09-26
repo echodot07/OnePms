@@ -8,8 +8,8 @@ import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
-import { addDays, maxDate, minDate, nightsBetween } from "../domain/dates.js";
-import { applyDepositToFolio, captureDepositHold, folioBalance, getOrCreateFolio, openShiftFor, postNights, returnDepositNow } from "../domain/folio.js";
+import { addDays, maxDate, nightsBetween } from "../domain/dates.js";
+import { applyDepositToFolio, captureDepositHold, checkoutPreview, checkoutUpTo, folioBalance, getOrCreateFolio, openShiftFor, postNights, returnDepositNow } from "../domain/folio.js";
 import { adjustInventory, availability, nightlyRates, pickRatePlan, ratePlansWithPrices, restrictionProblems, totals, withTax } from "../domain/stay.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
@@ -324,6 +324,13 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
    * 2) the folio must be exactly $0, 3) return the rest of the deposit
    * (if the hotel's policy says after checkout), 4) close everything.
    */
+  /** What the guest owes at check-out right now (nothing is posted). */
+  app.get("/reservations/:id/checkout-preview", { preHandler: can("reservation.checkout") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    return checkoutPreview(db, auth.propertyId, id, await today(auth));
+  });
+
   app.post("/reservations/:id/check-out", { preHandler: can("reservation.checkout") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
@@ -333,7 +340,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const prep = await db.transaction(async (tx) => {
       const { res, room } = await lockRes(tx, auth, id);
       if (res.status !== "checked_in") throw new HttpError(409, "Only checked-in guests can be checked out");
-      const newDeparture = minDate(res.departureDate, maxDate(bd, addDays(room.startDate, 1)));
+      const newDeparture = checkoutUpTo(res.departureDate, room.startDate, bd);
       await postNights(tx, actor, id, newDeparture, bd, null);
       const folio = await getOrCreateFolio(tx, auth.propertyId, id);
       await applyDepositToFolio(tx, actor, id, folio.id, bd);
