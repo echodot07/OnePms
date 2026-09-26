@@ -464,7 +464,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
         version: res.version + 1, updatedAt: new Date(),
       }).where(eq(s.reservations.id, id));
       if (room.roomId) await setRoomDirty(tx, auth, room.roomId, `Checkout ${res.confirmationNumber}`);
-      await event(tx, id, auth, "checked_out", "checked_in", "checked_out", newDeparture < res.departureDate ? { earlyFrom: res.departureDate, to: newDeparture } : {});
+      await event(tx, id, auth, "checked_out", "checked_in", "checked_out", { businessDate: bd, ...(newDeparture < res.departureDate ? { earlyFrom: res.departureDate, to: newDeparture } : {}) });
       await writeAudit(tx, audit(auth, req, "reservation.checked_out", id, { confirmationNumber: res.confirmationNumber }));
       return { ok: true };
     });
@@ -498,6 +498,69 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       await event(tx, id, auth, "no_show", "confirmed", "no_show", {});
       await writeAudit(tx, audit(auth, req, "reservation.no_show", id, { confirmationNumber: res.confirmationNumber }));
       return { ok: true };
+    });
+  });
+
+  /**
+   * Brings a booking back:
+   * - cancelled / no-show → reserved, same dates and rates, nights taken back
+   *   from inventory; keeps its room if that room is still free.
+   * - checked out → in house again, only on the day of check-out (before the
+   *   night audit); the folio reopens.
+   */
+  app.post("/reservations/:id/reinstate", async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const bd = await today(auth);
+    return db.transaction(async (tx) => {
+      const { res, room } = await lockRes(tx, auth, id, { allowNoRoom: true });
+
+      if (res.status === "checked_out") {
+        if (!auth.permissions.has("reservation.checkout")) throw new HttpError(403, "You don't have permission to undo a check-out");
+        const [out] = await tx.select({ details: s.reservationEvents.details }).from(s.reservationEvents)
+          .where(and(eq(s.reservationEvents.reservationId, id), eq(s.reservationEvents.eventType, "checked_out")))
+          .orderBy(desc(s.reservationEvents.createdAt)).limit(1);
+        if (!room || (out?.details as any)?.businessDate !== bd) throw new HttpError(409, "A check-out can only be undone on the day it happened, before the night audit");
+        if (room.roomId) {
+          const [other] = await tx.select({ conf: s.reservations.confirmationNumber }).from(s.reservationRooms)
+            .innerJoin(s.reservations, eq(s.reservations.id, s.reservationRooms.reservationId))
+            .where(and(eq(s.reservationRooms.roomId, room.roomId), eq(s.reservationRooms.state, "active"),
+              eq(s.reservations.status, "checked_in"), ne(s.reservations.id, id)));
+          if (other) throw new HttpError(409, `Room ${room.roomNumber} already has another guest checked in (${other.conf})`);
+        }
+        await tx.update(s.folios).set({ status: "open", closedAt: null }).where(and(eq(s.folios.reservationId, id), eq(s.folios.status, "closed")));
+        await tx.update(s.reservations).set({ status: "checked_in", checkedOutAt: null, version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
+        await event(tx, id, auth, "reinstated", "checked_out", "checked_in", { room: room.roomNumber });
+        await writeAudit(tx, audit(auth, req, "reservation.reinstated", id, { confirmationNumber: res.confirmationNumber, from: "checked_out" }));
+        return { ok: true, status: "checked_in", roomKept: true };
+      }
+
+      if (res.status !== "cancelled" && res.status !== "no_show") throw new HttpError(409, `Only cancelled, no-show or checked-out reservations can be reinstated`);
+      if (!auth.permissions.has("reservation.cancel") && !auth.permissions.has("reservation.no_show")) throw new HttpError(403, "You don't have permission to reinstate reservations");
+      if (res.arrivalDate < bd) throw new HttpError(409, `Arrival (${res.arrivalDate}) has passed. Use Copy reservation to book it again with new dates.`);
+      const [old] = await tx.select().from(s.reservationRooms)
+        .where(and(eq(s.reservationRooms.reservationId, id), eq(s.reservationRooms.state, "cancelled")))
+        .orderBy(desc(s.reservationRooms.startDate)).limit(1);
+      if (!old) throw new HttpError(409, "The original booking details weren't found");
+
+      await adjustInventory(tx, auth.propertyId, old.roomTypeId, old.startDate, old.endDate, 1);
+      // Keep the room only if nobody else has it (or it isn't blocked) on those nights.
+      let roomKept = !!old.roomId;
+      if (old.roomId) {
+        const [busy] = await tx.select({ id: s.reservationRooms.id }).from(s.reservationRooms)
+          .where(and(eq(s.reservationRooms.roomId, old.roomId), eq(s.reservationRooms.state, "active"),
+            sql`${s.reservationRooms.startDate} < ${old.endDate}`, sql`${s.reservationRooms.endDate} > ${old.startDate}`)).limit(1);
+        const [blocked] = await tx.select({ id: s.roomBlocks.id }).from(s.roomBlocks)
+          .where(and(eq(s.roomBlocks.roomId, old.roomId), isNull(s.roomBlocks.releasedAt),
+            sql`${s.roomBlocks.startDate} < ${old.endDate}`, sql`${s.roomBlocks.endDate} > ${old.startDate}`)).limit(1);
+        roomKept = !busy && !blocked;
+      }
+      await tx.update(s.reservationRooms).set({ state: "active", ...(roomKept ? {} : { roomId: null }) }).where(eq(s.reservationRooms.id, old.id));
+      await tx.update(s.reservations).set({ status: "confirmed", cancelledAt: null, cancellationReason: null, version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
+      const [r] = old.roomId ? await tx.select({ number: s.rooms.number }).from(s.rooms).where(eq(s.rooms.id, old.roomId)) : [];
+      await event(tx, id, auth, "reinstated", res.status, "confirmed", { previousReason: res.cancellationReason, room: roomKept ? r?.number : null, roomLost: !roomKept && old.roomId ? r?.number : null });
+      await writeAudit(tx, audit(auth, req, "reservation.reinstated", id, { confirmationNumber: res.confirmationNumber, from: res.status }));
+      return { ok: true, status: "confirmed", roomKept, room: r?.number ?? null };
     });
   });
 

@@ -218,9 +218,9 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
     }
   };
 
-  const action = async (path: string, body: object, msg: string) => {
+  const action = async (path: string, body: object, msg: string | ((r: any) => string)) => {
     setBusy(true);
-    try { await api("POST", `/reservations/${id}/${path}`, body); toast(msg); detail.reload(); folio.reload(); }
+    try { const r = await api<any>("POST", `/reservations/${id}/${path}`, body); toast(typeof msg === "string" ? msg : msg(r)); detail.reload(); folio.reload(); }
     catch (e: any) {
       toast(e.message, "error");
       // Balance or deposit problems at check-out: show the folio.
@@ -269,12 +269,26 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
     action("check-out", {}, `${f.firstName} checked out. Room ${active?.roomNumber} marked dirty.`);
   };
 
+  const reinstate = async () => {
+    const out = status === "checked_out";
+    const ok = await dialog.confirm(out
+      ? { title: `Undo check-out for ${f.firstName} ${f.lastName}?`, message: `They go back to In house in room ${active?.roomNumber ?? ""} and the folio reopens. Change the departure date if they're staying longer.`, ok: "Undo check-out", cancel: "Keep checked out" }
+      : { title: "Reinstate this reservation?", message: `It goes back to Reserved with the same dates and rate.${r?.cancellationReason ? ` It was cancelled because: "${r.cancellationReason}"` : ""}`, ok: "Reinstate", cancel: "Keep as is" });
+    if (!ok) return;
+    action("reinstate", {}, (x) => x.status === "checked_in" ? `${f.firstName} is back in house`
+      : x.roomKept ? `Reinstated${x.room ? ` in room ${x.room}` : ""}` : `Reinstated. Room ${x.room} was taken, so assign a new room.`);
+  };
+
   // One main action; everything else lives under "More".
   const primary = isNew
     ? { label: f.walkIn ? "Save & Check In" : "Save Reservation", run: () => save(true), disabled: !editable, title: "" }
     : status === "confirmed"
       ? { label: "Check In", run: checkIn, disabled: !canCheckIn || !can("reservation.checkin"), title: !active?.roomId ? "Assign a room first" : r?.arrivalDate !== me.businessDate ? `Arrival is ${r?.arrivalDate}` : "" }
-      : inHouse ? { label: "Check Out", run: checkOut, disabled: !can("reservation.checkout"), title: "" } : null;
+      : inHouse ? { label: "Check Out", run: checkOut, disabled: !can("reservation.checkout"), title: "" }
+      : status === "checked_out" ? { label: "Undo Check-Out", run: reinstate, disabled: !can("reservation.checkout"), title: "Only on the day of check-out, before the night audit" }
+      : status === "cancelled" || status === "no_show"
+        ? { label: "Reinstate", run: reinstate, disabled: !can("reservation.cancel") && !can("reservation.no_show"), title: r && r.arrivalDate < me.businessDate ? `Arrival (${r.arrivalDate}) has passed` : "" }
+        : null;
   const more = [
     { label: "Staff note", run: async () => { const t = await dialog.ask({ title: "Add a staff note", message: "Only staff see this note.", ok: "Add note", input: { multiline: true, placeholder: "e.g. Late check-in, prefers a quiet room" } }); if (t) action("notes", { text: t }, "Note added"); }, disabled: false, danger: false },
     { label: "Print registration card", run: () => printRegCard(f, r, active, me, d?.confidentialRate ? null : shownTotals), disabled: false, danger: false },
@@ -347,7 +361,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
 
       {panel === null && (
         <fieldset disabled={!editable || busy} className="rx-form">
-          {!editable && !isNew && <div className="info-box">This reservation is {STATUS_LABEL[status]?.[0].toLowerCase() ?? status}, so it can't be changed. Use More → Staff note to add a note.</div>}
+          {!editable && !isNew && <div className="info-box">This reservation is {STATUS_LABEL[status]?.[0].toLowerCase() ?? status}, so it can't be changed.{status === "checked_out" ? " Undo Check-Out brings the guest back (same day only)." : status === "cancelled" || status === "no_show" ? " Press Reinstate to bring it back." : ""} Use More → Staff note to add a note.</div>}
 
           {/* ---------------------------------------------------------------- Stay */}
           <Card title="Stay">

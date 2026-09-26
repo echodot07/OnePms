@@ -260,10 +260,20 @@ describe("room assignment and check-in", () => {
     assert.equal(d.reservation.departureDate, "2026-10-02");
     assert.equal(await sold("DQBSK", "2026-10-03"), before - 1);
   });
+  it("undo check-out the same day brings the guest back in house", async () => {
+    const r = await call("POST", `/api/reservations/${id}/reinstate`, {}, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = await get(id);
+    assert.equal(d.reservation.status, "checked_in");
+    const folio = (await call("GET", `/api/reservations/${id}/folio`, undefined, owner)).body;
+    assert.equal(folio.folio.status, "open");
+    assert.ok(d.events.some((e: any) => e.eventType === "reinstated"));
+    // Nothing owed, so it checks out again straight away.
+    assert.equal((await call("POST", `/api/reservations/${id}/check-out`, {}, owner)).status, 200);
+  });
 });
 
-describe("cancel, no-show, close day", () => {
-  it("cancel needs a reason and frees the room", async () => {
+describe("cancel, no-show, close day", () => {  it("cancel needs a reason and frees the room", async () => {
     const r = await book({ roomTypeId: types.QBSKA });
     const before = await sold("QBSKA", BD);
     assert.equal((await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "" }, owner)).status, 400);
@@ -272,6 +282,50 @@ describe("cancel, no-show, close day", () => {
     assert.equal((await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "again" }, owner)).status, 409);
   });
 
+  const freeQbsk = async (n: number) => {
+    const all = (await call("GET", "/api/rooms", undefined, owner)).body.filter((x: any) => x.roomTypeId === types.QBSK);
+    return all.slice(-n).map((x: any) => x.id as string);
+  };
+
+  it("reinstate after cancel: back to reserved, same room, nights sold again", async () => {
+    const [room] = await freeQbsk(1);
+    const r = await book({ roomId: room, arrivalDate: "2026-10-05", departureDate: "2026-10-07" });
+    const before = await sold("QBSK", "2026-10-05");
+    await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "Changed plans" }, owner);
+    assert.equal(await sold("QBSK", "2026-10-05"), before - 1);
+    const back = await call("POST", `/api/reservations/${r.body.id}/reinstate`, {}, owner);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.equal(back.body.roomKept, true);
+    assert.equal(await sold("QBSK", "2026-10-05"), before);
+    const d = await get(r.body.id);
+    assert.equal(d.reservation.status, "confirmed");
+    assert.equal(d.reservation.cancellationReason, null);
+    assert.equal(d.rooms.find((x: any) => x.state === "active").roomId, room);
+    assert.equal((await call("POST", `/api/reservations/${r.body.id}/reinstate`, {}, owner)).status, 409);
+    await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "test" }, owner);
+  });
+
+  it("reinstate keeps the booking but drops the room if someone else took it", async () => {
+    const [room] = await freeQbsk(1);
+    const a = await book({ roomId: room, arrivalDate: "2026-10-10", departureDate: "2026-10-12" });
+    await call("POST", `/api/reservations/${a.body.id}/cancel`, { reason: "Changed plans" }, owner);
+    const b = await book({ roomId: room, arrivalDate: "2026-10-11", departureDate: "2026-10-13" });
+    assert.equal(b.status, 200, JSON.stringify(b.body));
+    const back = await call("POST", `/api/reservations/${a.body.id}/reinstate`, {}, owner);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.equal(back.body.roomKept, false);
+    assert.equal((await get(a.body.id)).rooms.find((x: any) => x.state === "active").roomId, null);
+    for (const x of [a, b]) await call("POST", `/api/reservations/${x.body.id}/cancel`, { reason: "test" }, owner);
+  });
+
+  it("reinstate after no-show", async () => {
+    const r = await book();
+    assert.equal((await call("POST", `/api/reservations/${r.body.id}/no-show`, {}, owner)).status, 200);
+    const back = await call("POST", `/api/reservations/${r.body.id}/reinstate`, {}, owner);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.equal((await get(r.body.id)).reservation.status, "confirmed");
+    await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "test" }, owner);
+  });
   it("close day is blocked until arrivals are handled", async () => {
     const audit = (await call("GET", "/api/night-audit", undefined, owner)).body;
     assert.equal(audit.checks.find((c: any) => c.key === "arrivals").ok, false);
@@ -287,6 +341,14 @@ describe("cancel, no-show, close day", () => {
     assert.equal((await call("GET", "/api/me", undefined, owner)).body.businessDate, "2026-10-02");
   });
 
+  it("after the night audit, old cancellations and check-outs can't be reinstated", async () => {
+    const past = (await pg.query(`select id, status from reservations where status in ('cancelled','checked_out') and arrival_date < '2026-10-02'`)).rows;
+    assert.ok(past.some((x: any) => x.status === "cancelled") && past.some((x: any) => x.status === "checked_out"));
+    for (const x of past.slice(0, 5)) {
+      const r = await call("POST", `/api/reservations/${x.id}/reinstate`, {}, owner);
+      assert.equal(r.status, 409, `${x.status}: ${JSON.stringify(r.body)}`);
+    }
+  });
   it("inventory matches active bookings exactly", async () => {
     const mismatch = (await pg.query(`
       select i.stay_date, t.code, i.sold, count(rr.id) actual

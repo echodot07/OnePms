@@ -50,6 +50,7 @@ const LABELS: Record<string, string> = {
   "reservation.rates_changed": "Nightly rates changed",
   "reservation.tax_exempt_changed": "Tax exempt changed",
   "reservation.check_in_undone": "Check-in undone",
+  "reservation.reinstated": "Reservation reinstated",
   "maintenance.created": "Work order created",
   "maintenance.updated": "Work order updated",
   "mfa.enabled": "Two-factor turned on",
