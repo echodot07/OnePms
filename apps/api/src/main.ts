@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { connectPglite, connectPostgres, seed, users, type Db } from "@onepms/db";
 import { buildApp } from "./app.js";
+import { loadSecretKey } from "./mfa.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const url = process.env.DATABASE_URL;
@@ -17,6 +18,7 @@ const setupCode = userCount === 0 ? randomBytes(4).toString("hex").toUpperCase()
 const app = await buildApp({
   db,
   setupCode,
+  secretKey: loadSecretKey(repoRoot + "data/secret.key"),
   webDist: repoRoot + "apps/web/dist",
   secureCookies: process.env.NODE_ENV === "production",
 });

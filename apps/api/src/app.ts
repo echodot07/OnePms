@@ -15,6 +15,8 @@ import { nightAuditRoutes } from "./routes/nightAudit.js";
 import { rateRoutes } from "./routes/rates.js";
 import { folioRoutes } from "./routes/folios.js";
 import { createProcessor, type PaymentProcessor } from "./integrations/shift4.js";
+import { SecretBox } from "./mfa.js";
+import { randomBytes } from "node:crypto";
 
 export interface AppOptions {
   db: Db;
@@ -25,6 +27,8 @@ export interface AppOptions {
   secureCookies?: boolean;
   /** Card processor; defaults to the Shift4 connector (simulation until certified). */
   processor?: PaymentProcessor;
+  /** 32-byte key that encrypts two-factor secrets. Tests get a random one. */
+  secretKey?: Buffer;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -33,6 +37,14 @@ export async function buildApp(opts: AppOptions) {
 
   app.addHook("onRequest", async (req) => {
     if (req.url.startsWith("/api/")) req.auth = await loadAuth(opts.db, req);
+  });
+
+  // Hotel requires two-factor: until it's set up, only sign-in and setup screens work.
+  const MFA_SETUP_ALLOWED = ["/api/me", "/api/auth/", "/api/setup/status", "/api/health"];
+  app.addHook("preHandler", async (req) => {
+    if (req.auth?.mfaSetupRequired && req.url.startsWith("/api/") && !MFA_SETUP_ALLOWED.some((p) => req.url.startsWith(p))) {
+      throw new HttpError(403, "Set up two-factor sign-in first (required by the hotel).");
+    }
   });
 
   // Block cross-site form posts: all API writes must be JSON.
@@ -59,7 +71,10 @@ export async function buildApp(opts: AppOptions) {
     return reply.status(500).send({ error: "Something went wrong. It has been logged." });
   });
 
-  const ctx: Ctx = { db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies, processor: opts.processor ?? createProcessor() };
+  const ctx: Ctx = {
+    db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies, processor: opts.processor ?? createProcessor(),
+    secrets: new SecretBox(opts.secretKey ?? randomBytes(32)),
+  };
   await app.register(authRoutes(ctx), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
   await app.register(roomRoutes(ctx), { prefix: "/api" });
@@ -82,4 +97,4 @@ export async function buildApp(opts: AppOptions) {
   return app;
 }
 
-export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean; processor: PaymentProcessor };
+export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean; processor: PaymentProcessor; secrets: SecretBox };

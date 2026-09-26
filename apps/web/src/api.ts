@@ -20,8 +20,11 @@ export interface Me {
   user: { id: string; email: string; displayName: string };
   role: string;
   permissions: string[];
-  property: { id: string; code: string; name: string; timezone: string };
+  property: { id: string; code: string; name: string; timezone: string; mfaRequired: boolean };
   businessDate: string;
+  mfaEnabled: boolean;
+  mfaSetupRequired: boolean;
+  recoveryCodesLeft: number;
 }
 
 export const dollars = (cents: number | null | undefined) =>

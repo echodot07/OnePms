@@ -43,6 +43,13 @@
       "when": 1790378962021,
       "tag": "0005_folio_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1790381604986,
+      "tag": "0006_two_factor",
+      "breakpoints": true
     }
   ]
 }

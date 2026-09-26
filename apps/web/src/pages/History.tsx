@@ -35,6 +35,10 @@ const LABELS: Record<string, string> = {
   "rate_plan.prices_changed": "Rate prices changed",
   "lookup.created": "List option added",
   "lookup.updated": "List option changed",
+  "mfa.enabled": "Two-factor turned on",
+  "mfa.disabled": "Two-factor turned off",
+  "auth.mfa_failed": "Wrong two-factor code",
+  "auth.mfa_recovery_used": "Backup code used to sign in",
 };
 
 export function History() {

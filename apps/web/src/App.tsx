@@ -8,6 +8,7 @@ import { History } from "./pages/History";
 import { Reservations } from "./pages/Reservations";
 import { NightAudit } from "./pages/NightAudit";
 import { Payments } from "./pages/Payments";
+import { ForcedMfaSetup } from "./pages/Mfa";
 
 type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
 
@@ -57,6 +58,9 @@ export function App() {
   if (state === "loading") return null;
   if (state === "setup") return <Setup onDone={load} />;
   if (state === "login" || !me) return <Login onDone={load} />;
+
+  const signOut = async () => { await api("POST", "/auth/logout", {}).catch(() => {}); setMe(null); setState("login"); };
+  if (me.mfaSetupRequired) return <ForcedMfaSetup name={me.user.displayName} onDone={load} onSignOut={signOut} />;
 
   const can = (p: string) => me.permissions.includes(p);
   return (

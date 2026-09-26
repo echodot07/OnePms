@@ -40,6 +40,8 @@ export const properties = pgTable(
     nightAuditTime: text("night_audit_time").default("03:00"),
     /** Owner switch. Off = inventory never oversells, whatever the per-night limit says. */
     overbookingEnabled: boolean("overbooking_enabled").notNull().default(false),
+    /** Owner switch: every staff member must use two-factor sign-in. */
+    mfaRequired: boolean("mfa_required").notNull().default(false),
     defaultOverbookLimit: integer("default_overbook_limit").notNull().default(0),
     securityDepositCents: bigint("security_deposit_cents", { mode: "number" })
       .notNull()
@@ -61,12 +63,30 @@ export const users = pgTable(
     displayName: text("display_name").notNull(),
     passwordHash: text("password_hash"), // argon2id; null when passkey-only
     mfaTotpSecretEnc: text("mfa_totp_secret_enc"), // encrypted at rest
+    mfaEnabled: boolean("mfa_enabled").notNull().default(false),
+    /** Secret shown during setup, until the first code is confirmed. */
+    mfaPendingSecretEnc: text("mfa_pending_secret_enc"),
+    /** Last accepted 30-second time step, so a code can't be reused. */
+    mfaLastStep: bigint("mfa_last_step", { mode: "number" }),
     isActive: boolean("is_active").notNull().default(true),
     lastLoginAt: tstz("last_login_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("users_email_uq").on(t.email)],
+);
+
+/** One-time backup codes for two-factor sign-in (only hashes stored). */
+export const mfaRecoveryCodes = pgTable(
+  "mfa_recovery_codes",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    codeHash: text("code_hash").notNull(),
+    usedAt: tstz("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("mfa_recovery_codes_user_idx").on(t.userId)],
 );
 
 export const passkeys = pgTable("passkeys", {

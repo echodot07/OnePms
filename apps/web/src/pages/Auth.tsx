@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import { Field } from "../ui";
+import { MfaCode } from "./Mfa";
 
 function AuthCard({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
@@ -20,20 +21,30 @@ export function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await api("POST", "/auth/login", { email, password });
-      onDone();
+      const r = await api<{ mfaRequired?: boolean; challenge?: string }>("POST", "/auth/login", { email, password });
+      if (r.mfaRequired && r.challenge) { setChallenge(r.challenge); setPassword(""); }
+      else onDone();
     } catch (err: any) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
   };
+
+  if (challenge) {
+    return (
+      <AuthCard title="Two-factor sign-in" sub={`Signing in as ${email}`}>
+        <MfaCode challenge={challenge} onDone={onDone} onBack={() => setChallenge(null)} />
+      </AuthCard>
+    );
+  }
 
   return (
     <AuthCard title="Sign in" sub="Use your OnePMS staff account.">

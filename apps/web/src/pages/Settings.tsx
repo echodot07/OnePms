@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { Field, Loading, PageHead, Sheet, Switch, useLoad, useMe, useToast } from "../ui";
 import { ListsTab, RatesTab } from "./SettingsRates";
+import { MfaSetup } from "./Mfa";
 
 const TABS = [
   { id: "hotel", label: "Hotel", perm: "settings.property" },
@@ -12,7 +13,7 @@ const TABS = [
   { id: "staff", label: "Staff", perm: "settings.users" },
   { id: "roles", label: "Roles & permissions", perm: "settings.users" },
   { id: "lists", label: "Lists", perm: "settings.property" },
-  { id: "account", label: "My password" },
+  { id: "account", label: "My account" },
 ];
 
 export function Settings({ tab }: { tab: string | undefined }) {
@@ -84,7 +85,7 @@ function HotelTab() {
     const ok = await save("PATCH", "/property", {
       name: f.name, timezone: f.timezone, addressLine1: f.addressLine1 || null, city: f.city || null, region: f.region || null,
       postalCode: f.postalCode || null, checkInTime: f.checkInTime, checkOutTime: f.checkOutTime, nightAuditTime: f.nightAuditTime,
-      overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
+      mfaRequired: f.mfaRequired, overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
       securityDepositCents: cents, depositReturnPolicy: f.depositReturnPolicy, shrHotelCode: f.shrHotelCode || null,
     }, "Hotel settings saved");
     if (ok) { reload(); reloadMe(); }
@@ -123,6 +124,16 @@ function HotelTab() {
               <Field label="Extra rooms allowed per night"><input type="number" min={1} max={20} value={f.defaultOverbookLimit} onChange={set("defaultOverbookLimit")} /></Field>
             </div>
           )}
+        </div>
+      </Panel>
+
+      <Panel title="Sign-in security">
+        <div className="form-section">
+          <div className="switch-row">
+            <Switch label="Require two-factor" on={f.mfaRequired} onChange={(v) => setF({ ...f, mfaRequired: v })} />
+            <div><b>Require two-factor sign-in for all staff {f.mfaRequired ? "(on)" : "(off)"}</b>
+              <small>Staff without it must set it up at their next sign-in. Turn yours on first in My account.</small></div>
+          </div>
         </div>
       </Panel>
 
@@ -357,11 +368,12 @@ function StaffTab() {
     <>
       <Panel title="Staff accounts" actions={<button className="btn" onClick={() => setEdit({ email: "", displayName: "", roleId: roles.data!.find((r) => r.name === "Front Desk")?.id ?? roles.data![0]?.id, password: "" })}>＋ Add staff</button>}>
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Two-factor</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
           <tbody>{users.data.map((u) => (
             <tr key={u.id} className={u.isActive ? "" : "row-muted"}>
               <td><b>{u.displayName}</b>{u.id === me.user.id && <span className="pill" style={{ marginLeft: 6 }}>You</span>}</td>
               <td>{u.email}</td><td>{u.roleName}</td>
+              <td>{u.mfaEnabled ? <span className="pill green">On</span> : <span className="pill orange">Off</span>}</td>
               <td>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : "Never"}</td>
               <td>{u.isActive ? <span className="pill green">Active</span> : <span className="pill red">Deactivated</span>}</td>
               <td><button className="btn sm" onClick={() => setEdit({ ...u, password: "" })}>Edit</button></td>
@@ -406,6 +418,12 @@ function StaffForm({ u, roles, self, onDone }: { u: any; roles: any[]; self: boo
         <input type="password" autoComplete="new-password" value={f.password} minLength={12} required={!u.id} onChange={(e) => setF({ ...f, password: e.target.value })} />
       </Field>
       {u.id && !self && <label className="check"><input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active (uncheck to block sign-in immediately)</label>}
+      {u.id && !self && u.mfaEnabled && (
+        <button type="button" className="btn danger" disabled={busy} onClick={async () => {
+          if (window.confirm(`Reset two-factor for ${u.displayName}? Use this if they lost their phone. They'll set it up again at next sign-in.`)
+            && await save("PATCH", `/users/${u.id}`, { resetMfa: true }, "Two-factor reset")) onDone();
+        }}>Reset two-factor (lost phone)</button>
+      )}
       <button className="btn primary block" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
     </form>
   );
@@ -473,7 +491,29 @@ function AccountTab() {
   const [f, setF] = useState({ current: "", next: "", confirm: "" });
   const [err, setErr] = useState<string | null>(null);
   const { save, busy } = useSave();
+  const { me, reload } = useMe();
+  const [mfaPw, setMfaPw] = useState("");
   return (
+    <>
+    <Panel title="Two-factor sign-in" sub={me.mfaEnabled ? `On · ${me.recoveryCodesLeft} backup codes left` : "Off. Strongly recommended for anyone who handles money or settings."}
+      actions={<span className={`pill ${me.mfaEnabled ? "green" : "orange"}`}>{me.mfaEnabled ? "On" : "Off"}</span>}>
+      <div className="form-section">
+        {!me.mfaEnabled ? <MfaSetup onDone={reload} /> : (
+          <div className="sheet-form">
+            {me.recoveryCodesLeft <= 3 && <div className="form-error">Only {me.recoveryCodesLeft} backup codes left. Turn two-factor off and on again to get new ones.</div>}
+            {me.property.mfaRequired ? <p className="muted">The hotel requires two-factor sign-in, so it can't be turned off. If you lose your phone, use a backup code or ask the owner to reset it.</p> : (
+              <form className="with-btn" style={{ maxWidth: 420 }} onSubmit={async (e) => {
+                e.preventDefault();
+                if (await save("POST", "/auth/mfa/disable", { password: mfaPw }, "Two-factor sign-in turned off")) { setMfaPw(""); reload(); }
+              }}>
+                <input type="password" placeholder="Your password" value={mfaPw} onChange={(e) => setMfaPw(e.target.value)} required autoComplete="current-password" />
+                <button className="btn danger" disabled={busy}>Turn off</button>
+              </form>
+            )}
+          </div>
+        )}
+      </div>
+    </Panel>
     <Panel title="Change my password">
       <form className="form-section" onSubmit={async (e) => {
         e.preventDefault();
@@ -490,5 +530,6 @@ function AccountTab() {
         <div style={{ marginTop: 14 }}><button className="btn primary" disabled={busy}>Change password</button></div>
       </form>
     </Panel>
+    </>
   );
 }

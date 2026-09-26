@@ -68,7 +68,7 @@ export const staffRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireAuth(req);
     return db.select({
       id: s.users.id, email: s.users.email, displayName: s.users.displayName, isActive: s.users.isActive,
-      lastLoginAt: s.users.lastLoginAt, roleId: s.roles.id, roleName: s.roles.name, membershipActive: s.memberships.isActive,
+      lastLoginAt: s.users.lastLoginAt, mfaEnabled: s.users.mfaEnabled, roleId: s.roles.id, roleName: s.roles.name, membershipActive: s.memberships.isActive,
     }).from(s.memberships)
       .innerJoin(s.users, eq(s.users.id, s.memberships.userId))
       .innerJoin(s.roles, eq(s.roles.id, s.memberships.roleId))
@@ -104,6 +104,8 @@ export const staffRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       roleId: z.uuid(),
       isActive: z.boolean(),
       password: z.string(),
+      /** Lost phone: turn off their two-factor so they set it up again at next sign-in. */
+      resetMfa: z.literal(true),
     }).partial().strict().parse(req.body);
     if (id === auth.user.id && (body.isActive === false || body.roleId)) {
       throw new HttpError(400, "You can't deactivate yourself or change your own role.");
@@ -124,14 +126,18 @@ export const staffRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       if (body.displayName) userSet.displayName = body.displayName;
       if (body.isActive !== undefined) userSet.isActive = body.isActive;
       if (body.password) userSet.passwordHash = await hashPassword(body.password);
+      if (body.resetMfa) {
+        Object.assign(userSet, { mfaEnabled: false, mfaTotpSecretEnc: null, mfaPendingSecretEnc: null, mfaLastStep: null });
+        await tx.delete(s.mfaRecoveryCodes).where(eq(s.mfaRecoveryCodes.userId, id));
+      }
       if (Object.keys(userSet).length) await tx.update(s.users).set({ ...userSet, updatedAt: new Date() }).where(eq(s.users.id, id));
-      // Deactivating or resetting a password signs that person out everywhere.
-      if (body.isActive === false || body.password) {
+      // Deactivating or resetting a password or 2FA signs that person out everywhere.
+      if (body.isActive === false || body.password || body.resetMfa) {
         await tx.update(s.sessions).set({ revokedAt: new Date() }).where(eq(s.sessions.userId, id));
       }
       await writeAudit(tx, {
         propertyId: auth.propertyId, actorUserId: auth.user.id, action: "user.updated", subjectType: "user", subjectId: id,
-        after: { ...body, password: body.password ? "(reset)" : undefined }, ipAddress: req.ip,
+        after: { ...body, password: body.password ? "(reset)" : undefined, resetMfa: body.resetMfa ? "(two-factor reset)" : undefined }, ipAddress: req.ip,
       });
       return { ok: true };
     });

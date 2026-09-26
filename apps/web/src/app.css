@@ -192,3 +192,11 @@ a.link-box:hover { background: #eef2f8; }
 .folio-totals .btn { justify-self: start; margin-top: 4px; }
 .text-due { color: #a82937; }
 .row-rev td { color: #a55711; }
+
+/* Two-factor */
+.mfa-qr { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.mfa-qr img { border: 1px solid var(--line); border-radius: 10px; }
+.mfa-secret { display: block; font: 700 1rem ui-monospace, Consolas, monospace; letter-spacing: .06em; margin-top: 6px; word-break: break-all; }
+.code-input { font: 700 1.4rem ui-monospace, Consolas, monospace; letter-spacing: .3em; text-align: center; }
+.recovery-codes { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 24px; background: var(--bg); border-radius: 10px; padding: 14px 18px; }
+.recovery-codes code { font: 700 1.05rem ui-monospace, Consolas, monospace; }

@@ -21,6 +21,7 @@ const PropertyPatch = z.object({
   checkOutTime: Time,
   nightAuditTime: Time,
   overbookingEnabled: z.boolean(),
+  mfaRequired: z.boolean(),
   defaultOverbookLimit: z.number().int().min(0).max(20),
   securityDepositCents: z.number().int().min(0).max(1_000_000),
   depositReturnPolicy: z.enum(["after_checkout", "after_inspection", "manual"]),
@@ -47,6 +48,7 @@ export const settingsRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireAuth(req);
     const patch = PropertyPatch.parse(req.body);
     if (patch.overbookingEnabled === false) patch.defaultOverbookLimit = 0;
+    if (patch.mfaRequired && !auth.user.mfaEnabled) throw new HttpError(400, "Set up your own two-factor sign-in first (Settings → My account), so you can't get locked out.");
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(s.properties).where(eq(s.properties.id, auth.propertyId));
       const [after] = await tx.update(s.properties).set({ ...patch, updatedAt: new Date() }).where(eq(s.properties.id, auth.propertyId)).returning();

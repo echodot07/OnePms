@@ -53,6 +53,8 @@ export interface AuthContext {
   propertyId: string;
   roleName: string;
   permissions: Set<string>;
+  /** Hotel requires two-factor and this user hasn't set it up yet. */
+  mfaSetupRequired: boolean;
 }
 
 declare module "fastify" {
@@ -73,9 +75,10 @@ export async function loadAuth(db: Db, req: FastifyRequest): Promise<AuthContext
   if (!row || !row.user.isActive) return;
 
   const [m] = await db
-    .select({ propertyId: s.memberships.propertyId, roleId: s.roles.id, roleName: s.roles.name })
+    .select({ propertyId: s.memberships.propertyId, roleId: s.roles.id, roleName: s.roles.name, mfaRequired: s.properties.mfaRequired })
     .from(s.memberships)
     .innerJoin(s.roles, eq(s.roles.id, s.memberships.roleId))
+    .innerJoin(s.properties, eq(s.properties.id, s.memberships.propertyId))
     .where(and(eq(s.memberships.userId, row.user.id), eq(s.memberships.isActive, true)));
   if (!m) return;
 
@@ -90,6 +93,7 @@ export async function loadAuth(db: Db, req: FastifyRequest): Promise<AuthContext
     propertyId: m.propertyId,
     roleName: m.roleName,
     permissions: new Set(perms.map((p) => p.code)),
+    mfaSetupRequired: m.mfaRequired && !row.user.mfaEnabled,
   };
 }
 
