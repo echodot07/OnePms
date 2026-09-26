@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, ilike, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "@onepms/db";
 import type { Db } from "@onepms/db";
@@ -293,6 +293,80 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       await assignRoom(tx, auth, id, roomId, req);
       return { ok: true };
     });
+  });
+
+  /**
+   * Pre-assign rooms: for each upcoming reservation without a room, the free
+   * rooms of its type and a suggestion. Suggestions never give one room to two
+   * stays that overlap; clean rooms go first for today's arrivals.
+   */
+  app.post("/reservations/pre-assign/plan", { preHandler: can("reservation.modify") }, async (req) => {
+    const auth = requireAuth(req);
+    const { reservationIds } = z.object({ reservationIds: z.array(z.uuid()).min(1).max(1000) }).parse(req.body);
+    const bd = await today(auth);
+    const todo = await db.select({
+      id: s.reservations.id, confirmationNumber: s.reservations.confirmationNumber, legacyConfirmation: s.reservations.legacyConfirmation,
+      arrivalDate: s.reservations.arrivalDate, departureDate: s.reservations.departureDate,
+      guestName: sql<string>`${s.guests.lastName} || ', ' || ${s.guests.firstName}`,
+      roomTypeId: s.reservationRooms.roomTypeId, roomTypeCode: s.roomTypes.code,
+    }).from(s.reservations)
+      .innerJoin(s.guests, eq(s.guests.id, s.reservations.primaryGuestId))
+      .innerJoin(s.reservationRooms, and(eq(s.reservationRooms.reservationId, s.reservations.id), eq(s.reservationRooms.state, "active")))
+      .innerJoin(s.roomTypes, eq(s.roomTypes.id, s.reservationRooms.roomTypeId))
+      .where(and(eq(s.reservations.propertyId, auth.propertyId), inArray(s.reservations.id, reservationIds),
+        eq(s.reservations.status, "confirmed"), isNull(s.reservationRooms.roomId), gte(s.reservations.departureDate, bd)))
+      .orderBy(asc(s.reservations.arrivalDate), desc(s.reservations.departureDate), asc(s.guests.lastName));
+    if (!todo.length) return { rows: [] };
+
+    const from = todo.reduce((a, t) => (t.arrivalDate < a ? t.arrivalDate : a), todo[0]!.arrivalDate);
+    const to = todo.reduce((a, t) => (t.departureDate > a ? t.departureDate : a), todo[0]!.departureDate);
+    const rooms = await db.select().from(s.rooms).where(and(eq(s.rooms.propertyId, auth.propertyId), eq(s.rooms.isActive, true)))
+      .orderBy(sql`length(${s.rooms.number})`, asc(s.rooms.number));
+    const busy = await db.select({ roomId: s.reservationRooms.roomId, start: s.reservationRooms.startDate, end: s.reservationRooms.endDate }).from(s.reservationRooms)
+      .innerJoin(s.reservations, eq(s.reservations.id, s.reservationRooms.reservationId))
+      .where(and(eq(s.reservations.propertyId, auth.propertyId), eq(s.reservationRooms.state, "active"), sql`${s.reservationRooms.roomId} is not null`,
+        sql`${s.reservationRooms.startDate} < ${to}`, sql`${s.reservationRooms.endDate} > ${from}`));
+    const blocks = await db.select({ roomId: s.roomBlocks.roomId, start: s.roomBlocks.startDate, end: s.roomBlocks.endDate }).from(s.roomBlocks)
+      .where(and(eq(s.roomBlocks.propertyId, auth.propertyId), isNull(s.roomBlocks.releasedAt), sql`${s.roomBlocks.startDate} < ${to}`, sql`${s.roomBlocks.endDate} > ${from}`));
+
+    const taken = [...busy, ...blocks].map((b) => ({ roomId: b.roomId!, start: b.start, end: b.end }));
+    const clash = (roomId: string, a: string, d: string, list: typeof taken) => list.some((b) => b.roomId === roomId && b.start < d && b.end > a);
+    const hkRank: Record<string, number> = { inspected: 0, clean: 1, in_progress: 2, dirty: 3 };
+    const planned: typeof taken = [];
+    const rows = todo.map((t) => {
+      const arrivesToday = t.arrivalDate <= bd;
+      let candidates = rooms.filter((r) => r.roomTypeId === t.roomTypeId && !clash(r.id, t.arrivalDate, t.departureDate, taken)
+        && (!arrivesToday || r.serviceStatus === "in_service"));
+      if (arrivesToday) candidates = [...candidates].sort((a, b) => (hkRank[a.housekeepingStatus] ?? 9) - (hkRank[b.housekeepingStatus] ?? 9));
+      const pick = candidates.find((r) => !clash(r.id, t.arrivalDate, t.departureDate, planned));
+      if (pick) planned.push({ roomId: pick.id, start: t.arrivalDate, end: t.departureDate });
+      return {
+        ...t, suggestedRoomId: pick?.id ?? null,
+        candidates: candidates.map((r) => ({ id: r.id, number: r.number, housekeepingStatus: r.housekeepingStatus, serviceStatus: r.serviceStatus })),
+      };
+    });
+    return { rows };
+  });
+
+  /** Assigns many rooms; each one on its own, so one clash doesn't stop the rest. */
+  app.post("/reservations/pre-assign", { preHandler: can("reservation.modify") }, async (req) => {
+    const auth = requireAuth(req);
+    const { assignments } = z.object({ assignments: z.array(z.object({ reservationId: z.uuid(), roomId: z.uuid() })).min(1).max(1000) }).parse(req.body);
+    const results: { reservationId: string; ok: boolean; error?: string }[] = [];
+    for (const a of assignments) {
+      try {
+        await db.transaction(async (tx) => {
+          const { res, room } = await lockRes(tx, auth, a.reservationId);
+          if (res.status !== "confirmed") throw new HttpError(409, `It's ${res.status.replace("_", " ")} now`);
+          if (room.roomId) throw new HttpError(409, `It already has room ${room.roomNumber}`);
+          await assignRoom(tx, auth, a.reservationId, a.roomId, req);
+        });
+        results.push({ reservationId: a.reservationId, ok: true });
+      } catch (e: any) {
+        results.push({ reservationId: a.reservationId, ok: false, error: e instanceof HttpError ? e.message : pgCode(e) === "23P01" ? "That room is already booked on some of those nights" : String(e?.message ?? e) });
+      }
+    }
+    return { assigned: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
   });
 
   app.post("/reservations/:id/check-in", { preHandler: can("reservation.checkin") }, async (req) => {

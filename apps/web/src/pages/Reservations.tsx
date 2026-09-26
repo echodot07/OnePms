@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { dollars } from "../api";
-import { Loading, useLoad, useMe } from "../ui";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { api, dollars } from "../api";
+import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { ReservationEditor } from "./ReservationEditor";
 
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -161,6 +161,8 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
   ], [opts]); // eslint-disable-line react-hooks/exhaustive-deps
   const [hidden, setHidden] = useState<Set<string>>(() => new Set(load("resSearch.hidden", COLS.filter((c) => !c.show).map((c) => c.key).join(",")).split(",").filter(Boolean)));
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
+  const [preAssign, setPreAssign] = useState(false);
+  const { can } = useMe();
   const cols = COLS.filter((c) => !hidden.has(c.key));
   const toggle = (k: string) => { const n = new Set(hidden); n.has(k) ? n.delete(k) : n.add(k); setHidden(n); save("resSearch.hidden", [...n].join(",")); };
 
@@ -189,6 +191,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
       <div className="rs-toolbar">
         <button className="btn sm" onClick={reload}>⟳ Reload</button>
         <button className={`btn sm ${showCols ? "primary" : ""}`} onClick={() => setShowCols(!showCols)}>▦ Search Options</button>
+        {can("reservation.modify") && <button className="btn sm" onClick={() => setPreAssign(true)} disabled={!rows.length}>🛏 Pre-Assign Rooms</button>}
         <button className="btn sm" onClick={exportCsv} disabled={!rows.length}>↗ Export to Excel</button>
         {data?.more && <span className="pill orange">More results than shown. Raise "Results" or narrow the search.</span>}
       </div>
@@ -209,6 +212,88 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
           ))}</tbody>
         </table></div>
       )}
+      <Sheet open={preAssign} onClose={() => setPreAssign(false)} wide>
+        {preAssign && data && <PreAssign ids={data.rows.map((r: any) => r.id)} onDone={() => { setPreAssign(false); reload(); }} />}
+      </Sheet>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Pre-assign rooms
+const HK_LABEL: Record<string, string> = { clean: "clean", inspected: "inspected", dirty: "dirty", in_progress: "being cleaned" };
+const overlaps = (a: any, b: any) => a.arrivalDate < b.departureDate && b.arrivalDate < a.departureDate;
+
+/** Rooms for every reservation in the results that has none: suggested, editable, then saved together. */
+function PreAssign({ ids, onDone }: { ids: string[]; onDone: () => void }) {
+  const toast = useToast();
+  const [plan, setPlan] = useState<any[] | null>(null);
+  const [pick, setPick] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = async () => {
+    setPlan(null); setErrors({});
+    try {
+      const r = await api<{ rows: any[] }>("POST", "/reservations/pre-assign/plan", { reservationIds: ids });
+      setPlan(r.rows);
+      setPick(Object.fromEntries(r.rows.map((x) => [x.id, x.suggestedRoomId ?? ""])));
+    } catch (e: any) { setErr(e.message); }
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!plan) return <div className="sheet-body"><Loading error={err} /></div>;
+  if (!plan.length) return (
+    <div className="sheet-body"><div className="eyebrow">Pre-Assign Rooms</div><h2>Nothing to assign</h2>
+      <p>Every upcoming reservation in these results already has a room.</p><button className="btn" onClick={onDone}>Close</button></div>
+  );
+
+  // Same room picked for two stays that overlap: flag both.
+  const clashes = new Set<string>();
+  for (const a of plan) for (const b of plan) if (a.id !== b.id && pick[a.id] && pick[a.id] === pick[b.id] && overlaps(a, b)) clashes.add(a.id);
+  const chosen = plan.filter((x) => pick[x.id]);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api<any>("POST", "/reservations/pre-assign", { assignments: chosen.map((x) => ({ reservationId: x.id, roomId: pick[x.id] })) });
+      if (!r.failed) { toast(`${r.assigned} room${r.assigned === 1 ? "" : "s"} assigned`); onDone(); return; }
+      toast(`${r.assigned} assigned, ${r.failed} failed. See the rows in red.`, "error");
+      const failed = Object.fromEntries(r.results.filter((x: any) => !x.ok).map((x: any) => [x.reservationId, x.error]));
+      setPlan(plan.filter((x) => failed[x.id] || !pick[x.id]));
+      setErrors(failed);
+    } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="sheet-body">
+      <div className="eyebrow">Pre-Assign Rooms</div>
+      <h2 style={{ margin: "2px 0 4px" }}>{plan.length} reservation{plan.length === 1 ? "" : "s"} without a room</h2>
+      <p className="muted" style={{ marginTop: 0 }}>Rooms are suggested so no two overlapping stays share one; today's arrivals get clean rooms first. Change any pick, then assign.</p>
+      <div className="action-row" style={{ marginBottom: 10 }}>
+        <button className="btn sm" onClick={load} disabled={busy}>↻ Suggest again</button>
+        <button className="btn sm" onClick={() => setPick({})} disabled={busy}>Clear all picks</button>
+      </div>
+      <div className="table-wrap"><table className="data-table compact">
+        <thead><tr><th>Guest</th><th>Conf.</th><th>Stay</th><th>Type</th><th>Room</th></tr></thead>
+        <tbody>{plan.map((x) => (
+          <tr key={x.id} className={errors[x.id] || clashes.has(x.id) ? "row-warn" : ""}>
+            <td><b>{x.guestName}</b>{errors[x.id] && <small className="form-error" style={{ display: "block" }}>{errors[x.id]}</small>}
+              {clashes.has(x.id) && <small className="form-error" style={{ display: "block" }}>Same room as another stay on these nights</small>}</td>
+            <td>{x.legacyConfirmation ? `PMS ${x.legacyConfirmation}` : x.confirmationNumber}</td>
+            <td>{shortDate(x.arrivalDate)} → {shortDate(x.departureDate)}</td>
+            <td>{x.roomTypeCode}</td>
+            <td><select value={pick[x.id] ?? ""} onChange={(e) => setPick({ ...pick, [x.id]: e.target.value })}>
+              <option value="">{x.candidates.length ? "— leave unassigned —" : "No free room of this type"}</option>
+              {x.candidates.map((c: any) => <option key={c.id} value={c.id}>{c.number} · {HK_LABEL[c.housekeepingStatus] ?? c.housekeepingStatus}{c.serviceStatus !== "in_service" ? " · out of order" : ""}</option>)}
+            </select></td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      <div className="action-row" style={{ marginTop: 14 }}>
+        <button className="btn primary" disabled={busy || !chosen.length || clashes.size > 0} onClick={save}>{busy ? "Assigning…" : `Assign ${chosen.length} room${chosen.length === 1 ? "" : "s"}`}</button>
+        <button className="btn" onClick={onDone}>Cancel</button>
+      </div>
     </div>
   );
 }
