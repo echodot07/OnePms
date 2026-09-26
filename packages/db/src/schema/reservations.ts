@@ -92,6 +92,11 @@ export const reservations = pgTable(
      */
     ratePlanLocked: boolean("rate_plan_locked").notNull().default(false),
     rateOverrideCents: cents("rate_override_cents"),
+    /** Set by a manager (e.g. government, non-profit): no room tax on any night charged while on. */
+    taxExempt: boolean("tax_exempt").notNull().default(false),
+    taxExemptReason: text("tax_exempt_reason"),
+    /** Exemption certificate / tax ID from the guest or company. */
+    taxExemptId: text("tax_exempt_id"),
     hasNoVehicle: boolean("has_no_vehicle").notNull().default(false),
     licensePlate: text("license_plate"),
     plateRegion: text("plate_region"),

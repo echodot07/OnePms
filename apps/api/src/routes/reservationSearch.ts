@@ -61,7 +61,7 @@ export const reservationSearchRoutes = (ctx: Ctx): FastifyPluginAsync => async (
     const like = (v: string) => `%${v.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
     // Tonight's night number (for stays not yet started: the first night; ended: the last).
     const tonight = sql`least(greatest(${bd}::date, ${r.arrivalDate}), ${r.departureDate} - 1)`;
-    const exemptSql = exemptAfter ? sql<boolean>`(${tonight} - ${r.arrivalDate}) >= ${exemptAfter}` : sql<boolean>`false`;
+    const exemptSql = exemptAfter ? sql<boolean>`(${r.taxExempt} or (${tonight} - ${r.arrivalDate}) >= ${exemptAfter})` : sql<boolean>`${r.taxExempt}`;
     const balanceSql = sql<number>`(select coalesce(sum(fe.amount_cents), 0) from folio_entries fe join folios f on f.id = fe.folio_id where f.reservation_id = ${r.id})::int`;
     const folioSql = sql<string | null>`(select f.folio_number from folios f where f.reservation_id = ${r.id} order by f.created_at limit 1)`;
     const jonasFolioSql = sql<string | null>`(select e.details->>'jonasFolio' from reservation_events e where e.reservation_id = ${r.id} and e.event_type = 'imported' limit 1)`;
@@ -112,7 +112,7 @@ export const reservationSearchRoutes = (ctx: Ctx): FastifyPluginAsync => async (
       roomNumber: s.rooms.number, roomTypeCode: s.roomTypes.code, ratePlanCode: s.ratePlans.code,
       rateCents: sql<number | null>`(select n.amount_cents from reservation_nightly_rates n where n.reservation_room_id = ${s.reservationRooms.id} and n.stay_date = ${tonight})`,
       folioNumber: folioSql, jonasFolio: jonasFolioSql, balanceCents: balanceSql,
-      source: r.sourceCode, company: r.corporateName, groupCode: s.groupBlocks.code, licensePlate: r.licensePlate, taxExempt: exemptSql,
+      source: r.sourceCode, company: r.corporateName, groupCode: s.groupBlocks.code, licensePlate: r.licensePlate, taxExempt: exemptSql, taxExemptManual: r.taxExempt,
       adults: r.adults, children: r.children,
       sharers: sql<string | null>`(select string_agg(og.first_name || ' ' || og.last_name, ', ') from reservation_occupants o join guests og on og.id = o.guest_id where o.reservation_id = ${r.id} and o.role <> 'primary')`,
     }).from(r)

@@ -45,6 +45,7 @@ const DetailFields = z.object({
   specialRequests: str(2000), comments: str(4000),
   hasNoVehicle: z.boolean().optional(), licensePlate: str(15), plateRegion: str(10), vehicleDescription: str(200),
   saveDefaultPayment: z.boolean().optional(),
+  taxExempt: z.boolean().optional(), taxExemptReason: str(200), taxExemptId: str(60),
   otherNames: z.array(z.object({ firstName: z.string().trim().min(1), lastName: z.string().trim().min(1) })).max(11).optional(),
 });
 
@@ -82,6 +83,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const q = z.object({
       arrival: IsoDate, departure: IsoDate, ratePlanId: z.uuid().optional(),
       rateOverrideCents: z.coerce.number().int().min(0).max(10_000_00).optional(),
+      taxExempt: z.enum(["0", "1"]).optional(),
     }).parse(req.query);
     const nights = nightsBetween(q.arrival, q.departure);
     if (!nights.length) throw new HttpError(400, "Departure must be after arrival");
@@ -98,7 +100,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       const priced = q.rateOverrideCents != null
         ? nights.map((date) => ({ date, rateCents: q.rateOverrideCents! }))
         : await nightlyRates(db, auth.propertyId, t.id, nights, plan.id);
-      const quote = await withTax(db, auth.propertyId, priced);
+      const quote = await withTax(db, auth.propertyId, priced, 0, { taxExempt: q.taxExempt === "1" });
       const tot = totals(quote);
       return { ...t, ratePlan: { id: plan.id, code: plan.code, name: plan.name }, warning: chosen.warning, restrictions, quote: { ...tot, avgRateCents: Math.round(tot.roomCents / nights.length) } };
     }));
@@ -187,7 +189,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       .where(and(eq(s.reservationOccupants.reservationId, id), ne(s.reservationOccupants.role, "primary")));
     const liveRates = rates.filter((r) => rooms.find((x) => x.id === r.reservationRoomId && x.state !== "cancelled"))
       .filter((r) => r.stayDate >= res.arrivalDate && r.stayDate < res.departureDate);
-    const nights = await withTax(db, auth.propertyId, liveRates.map((r) => ({ date: r.stayDate, rateCents: r.amountCents })));
+    const nights = await withTax(db, auth.propertyId, liveRates.map((r) => ({ date: r.stayDate, rateCents: r.amountCents })), 0, res);
     return { reservation: res, guest, rooms, nights, totals: totals(nights), events, otherNames, businessDate: await today(auth) };
   });
 
@@ -209,6 +211,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     if (!type || !type.isActive) throw new HttpError(400, "Unknown room type");
     if (b.adults + b.children > type.maxOccupancy) throw new HttpError(400, `${type.code} holds at most ${type.maxOccupancy} guests`);
     await checkLookups(db, auth.propertyId, b, b.guest);
+    checkExemption(auth, b, null);
 
     const plans = await ratePlansWithPrices(db, auth.propertyId);
     const plan = b.ratePlanId ? plans.find((p) => p.id === b.ratePlanId && p.isActive) : pickRatePlan(plans, nights.length, b.roomTypeId).plan;
@@ -268,6 +271,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
         if (adults + children > type!.maxOccupancy) throw new HttpError(400, `${type!.code} holds at most ${type!.maxOccupancy} guests`);
       }
       await checkLookups(tx, auth.propertyId, b, b.guest ?? {});
+      const exemptChanged = checkExemption(auth, b, res);
       if (b.guest) await upsertGuest(tx, auth, { ...b.guest, id: res.primaryGuestId }, b.saveDefaultPayment ? (b.paymentType ?? res.paymentType) : undefined);
       else if (b.saveDefaultPayment) await tx.update(s.guests).set({ defaultPaymentType: b.paymentType ?? res.paymentType }).where(eq(s.guests.id, res.primaryGuestId));
       const values = detailValues(b);
@@ -277,6 +281,11 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       if (changed.length) {
         await event(tx, id, auth, "modified", null, null, { fields: changed });
         await writeAudit(tx, audit(auth, req, "reservation.modified", id, { fields: changed, ...values }));
+      }
+      if (exemptChanged) {
+        const after = { taxExempt: values.taxExempt ?? res.taxExempt, reason: values.taxExemptReason ?? null, certificate: values.taxExemptId ?? null };
+        await event(tx, id, auth, "tax_exempt_changed", null, null, after);
+        await writeAudit(tx, { ...audit(auth, req, "reservation.tax_exempt_changed", id, after), before: { taxExempt: res.taxExempt, reason: res.taxExemptReason, certificate: res.taxExemptId } });
       }
       return { ok: true };
     });
@@ -698,14 +707,33 @@ async function lockRes(tx: Db, auth: AuthContext, id: string, o?: { allowNoRoom:
   return { res, room };
 }
 
+/**
+ * Tax exempt is a manager decision and needs a reason. Returns whether the
+ * request changes it (so it can be logged on its own).
+ */
+function checkExemption(auth: AuthContext, b: { taxExempt?: boolean | undefined; taxExemptReason?: string | null | undefined; taxExemptId?: string | null | undefined },
+  current: { taxExempt: boolean; taxExemptReason: string | null; taxExemptId: string | null } | null) {
+  const was = current ?? { taxExempt: false, taxExemptReason: null, taxExemptId: null };
+  const on = b.taxExempt ?? was.taxExempt;
+  const same = (x: string | null | undefined, y: string | null) => x === undefined || (x || null) === (y || null);
+  const changed = (b.taxExempt !== undefined && b.taxExempt !== was.taxExempt)
+    || (on && (!same(b.taxExemptReason, was.taxExemptReason) || !same(b.taxExemptId, was.taxExemptId)));
+  if (!changed) return false;
+  if (!auth.permissions.has("rate.override")) throw new HttpError(403, "Only a manager can change tax exempt");
+  const reason = b.taxExemptReason !== undefined ? b.taxExemptReason : was.taxExemptReason;
+  if (on && !reason?.trim()) throw new HttpError(400, "Give a reason for the tax exemption (e.g. government, non-profit)");
+  return true;
+}
+
 /** Maps request fields to reservation columns (only those present). */
 function detailValues(b: { [K in keyof z.infer<typeof DetailFields>]?: z.infer<typeof DetailFields>[K] | undefined }) {
   const keys = ["adults", "children", "childrenUnder", "sourceCode", "marketCode", "guaranteeType", "paymentType", "billingReference",
     "nextPaymentDue", "eta", "travelAgent", "booker", "corporateName", "specialRequests", "comments",
-    "hasNoVehicle", "licensePlate", "plateRegion", "vehicleDescription"] as const;
+    "hasNoVehicle", "licensePlate", "plateRegion", "vehicleDescription", "taxExempt", "taxExemptReason", "taxExemptId"] as const;
   const out: Partial<typeof s.reservations.$inferInsert> = {};
   for (const k of keys) if (b[k] !== undefined) (out as any)[k] = b[k];
   if (b.hasNoVehicle) Object.assign(out, { licensePlate: null, plateRegion: null, vehicleDescription: null });
+  if (b.taxExempt === false) Object.assign(out, { taxExemptReason: null, taxExemptId: null });
   return out;
 }
 

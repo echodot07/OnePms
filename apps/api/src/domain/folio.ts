@@ -85,7 +85,7 @@ export async function postNights(tx: Db, actor: Actor, reservationId: string, up
     if (!roomEntry) continue; // already posted
     nights++; roomCents += rate.amountCents;
 
-    const [q] = await withTax(tx, actor.propertyId, [{ date: rate.stayDate, rateCents: rate.amountCents }], nightNumber - 1);
+    const [q] = await withTax(tx, actor.propertyId, [{ date: rate.stayDate, rateCents: rate.amountCents }], nightNumber - 1, res);
     for (const t of q!.taxes) {
       const code = await ensureTaxCode(tx, actor.propertyId, t.code, t.name);
       const entry = await post(tx, {
@@ -100,7 +100,7 @@ export async function postNights(tx: Db, actor: Actor, reservationId: string, up
     }
     // Record exempt nights too, for the tax report.
     for (const t of q!.exempt) {
-      await tx.insert(s.taxTransactions).values({ propertyId: actor.propertyId, folioEntryId: roomEntry.id, taxRuleId: t.ruleId, taxableAmountCents: rate.amountCents, taxAmountCents: 0, isExempt: true, exemptReason: "long_stay", businessDate });
+      await tx.insert(s.taxTransactions).values({ propertyId: actor.propertyId, folioEntryId: roomEntry.id, taxRuleId: t.ruleId, taxableAmountCents: rate.amountCents, taxAmountCents: 0, isExempt: true, exemptReason: q!.exemptReason === "manual" ? `manual: ${res.taxExemptReason ?? ""}`.trim() : "long_stay", businessDate });
     }
   }
   return { nights, roomCents, taxCents };
@@ -147,7 +147,7 @@ export async function checkoutPreview(db: Db, propertyId: string, reservationId:
     for (const { rate } of rows) {
       if (posted.has(`room:${reservationId}:${rate.stayDate}`)) continue;
       const nightNumber = nightsBetween(res.arrivalDate, rate.stayDate).length + 1;
-      const [q] = await withTax(db, propertyId, [{ date: rate.stayDate, rateCents: rate.amountCents }], nightNumber - 1);
+      const [q] = await withTax(db, propertyId, [{ date: rate.stayDate, rateCents: rate.amountCents }], nightNumber - 1, res);
       unpostedCents += rate.amountCents + q!.taxCents;
       unpostedNights++;
     }

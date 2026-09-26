@@ -19,6 +19,7 @@ interface Form {
   vehicleDescription: string; eta: string; comments: string;
   guaranteeType: string; paymentType: string; billingReference: string; saveDefaultPayment: boolean;
   travelAgent: string; booker: string; corporateName: string; otherNames: { firstName: string; lastName: string }[];
+  taxExempt: boolean; taxExemptReason: string; taxExemptId: string;
 }
 
 const addDays = (d: string, n: number) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
@@ -37,6 +38,7 @@ function blank(bd: string, walkIn: boolean): Form {
     sourceCode: walkIn ? "WALKIN" : "PHONE", marketCode: "", specialRequests: "", hasNoVehicle: false, licensePlate: "", plateRegion: "",
     vehicleDescription: "", eta: "", comments: "", guaranteeType: "CC", paymentType: "", billingReference: "", saveDefaultPayment: true,
     travelAgent: "", booker: "", corporateName: "", otherNames: [],
+    taxExempt: false, taxExemptReason: "", taxExemptId: "",
   };
 }
 
@@ -57,6 +59,7 @@ function fromDetail(d: any): Form {
     comments: n(r.comments), guaranteeType: n(r.guaranteeType), paymentType: n(r.paymentType), billingReference: n(r.billingReference),
     saveDefaultPayment: false, travelAgent: n(r.travelAgent), booker: n(r.booker), corporateName: n(r.corporateName),
     otherNames: d.otherNames,
+    taxExempt: r.taxExempt, taxExemptReason: n(r.taxExemptReason), taxExemptId: n(r.taxExemptId),
   };
 }
 
@@ -73,7 +76,8 @@ const detailPayload = (f: Form) => ({
   nextPaymentDue: f.nextPaymentDue || null, eta: f.eta || null, travelAgent: f.travelAgent, booker: f.booker,
   corporateName: f.corporateName, specialRequests: f.specialRequests, comments: f.comments, hasNoVehicle: f.hasNoVehicle,
   licensePlate: f.licensePlate, plateRegion: f.plateRegion, vehicleDescription: f.vehicleDescription,
-  saveDefaultPayment: f.saveDefaultPayment, otherNames: f.otherNames.filter((o) => o.firstName.trim() && o.lastName.trim()),
+  saveDefaultPayment: f.saveDefaultPayment, taxExempt: f.taxExempt, taxExemptReason: f.taxExempt ? f.taxExemptReason : "", taxExemptId: f.taxExempt ? f.taxExemptId : "",
+  otherNames: f.otherNames.filter((o) => o.firstName.trim() && o.lastName.trim()),
 });
 
 /** Set by "Copy reservation" and read once by the next new-reservation screen. */
@@ -127,7 +131,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const validDates = !!f && nights > 0;
   const overrideCents = f ? cents(f.rateOverride) : null;
   const quoteUrl = f && validDates
-    ? `/availability?arrival=${f.arrivalDate}&departure=${f.departureDate}${f.ratePlanId ? `&ratePlanId=${f.ratePlanId}` : ""}${overrideCents != null ? `&rateOverrideCents=${overrideCents}` : ""}`
+    ? `/availability?arrival=${f.arrivalDate}&departure=${f.departureDate}${f.ratePlanId ? `&ratePlanId=${f.ratePlanId}` : ""}${overrideCents != null ? `&rateOverrideCents=${overrideCents}` : ""}${f.taxExempt ? "&taxExempt=1" : ""}`
     : null;
   const avail = useLoad<any>(quoteUrl);
   const typeRow = avail.data?.types.find((t: any) => t.id === f?.roomTypeId);
@@ -296,6 +300,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
             {r && <span>Conf. <b>{r.confirmationNumber}</b></span>}
             {r?.legacyConfirmation && <span>Jonas <b>{r.legacyConfirmation}</b></span>}
             {active?.roomNumber && <span>Room <b>{active.roomNumber}</b></span>}
+            {f.taxExempt && <span className="pill green">Tax exempt</span>}
             {dirty && <span className="pill orange">Unsaved changes</span>}
           </div>
         </div>
@@ -473,6 +478,22 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
             <div className="rx-checks">
               <label className="rx-check"><input type="checkbox" checked={f.saveDefaultPayment} onChange={(e) => set("saveDefaultPayment", e.target.checked)} /> Save "Pay by" on the guest's profile</label>
             </div>
+          </Card>
+
+          {/* ---------------------------------------------------------------- Tax exempt */}
+          <Card title="Tax exempt" note={f.taxExempt ? "On" : undefined}>
+            <div className="rx-grid">
+              <F label="No room tax on this stay" hint={can("rate.override") ? "Manager decision. Nights past 30 are tax-free anyway." : "Only a manager can change this"}>
+                <label className="rx-check"><input type="checkbox" checked={f.taxExempt} disabled={!can("rate.override")} onChange={(e) => set("taxExempt", e.target.checked)} /> Tax exempt</label>
+              </F>
+              {f.taxExempt && <>
+                <F label="Reason *" span={2}><input value={f.taxExemptReason} disabled={!can("rate.override")} placeholder="e.g. US government, non-profit, state agency" maxLength={200} onChange={(e) => set("taxExemptReason", e.target.value)} /></F>
+                <F label="Certificate / tax ID #"><input value={f.taxExemptId} disabled={!can("rate.override")} maxLength={60} onChange={(e) => set("taxExemptId", e.target.value)} /></F>
+              </>}
+            </div>
+            {inHouse && f.taxExempt !== saved?.taxExempt && (
+              <p className="hint" style={{ marginBottom: 0 }}>This applies to nights charged from now on. Tax already on the folio stays; use Folio → Reverse on those tax lines if it should come off too.</p>
+            )}
           </Card>
 
           {/* ---------------------------------------------------------------- Vehicle + other guests */}

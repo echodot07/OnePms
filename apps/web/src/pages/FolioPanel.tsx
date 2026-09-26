@@ -390,7 +390,7 @@ function PaymentCalculator({ reservationId, canPay, onPay, onCancel }: { reserva
         <div className="calc-box">
           <div className="calc-line"><span>{list.length} night{list.length === 1 ? "" : "s"} × {rates.length === 1 ? dollars(rates[0]) : "rates below"}</span><b>{dollars(room)}</b></div>
           {rates.length > 1 && <div className="calc-rates">{list.map((x) => <span key={x.date}>{pretty(x.date)} {dollars(x.rateCents)}</span>)}</div>}
-          <div className="calc-line"><span>Tax{exemptNights ? ` (${list.length - exemptNights} taxed night${list.length - exemptNights === 1 ? "" : "s"}; ${exemptNights} tax-exempt, past night 30)` : ""}</span><b>{dollars(tax)}</b></div>
+          <div className="calc-line"><span>Tax{calc.data.taxExempt ? ` (tax exempt: ${calc.data.taxExemptReason ?? "set by manager"})` : exemptNights ? ` (${list.length - exemptNights} taxed night${list.length - exemptNights === 1 ? "" : "s"}; ${exemptNights} tax-exempt, past night 30)` : ""}</span><b>{dollars(tax)}</b></div>
           {owed !== 0 && <div className="calc-line"><span>{owed > 0 ? "Balance already owed" : "Credit already on folio"}</span><b>{owed > 0 ? "+" : "−"} {dollars(Math.abs(owed))}</b></div>}
           <div className="calc-line total"><span>{mode === "amount" ? "Guest pays" : "Total to pay"}</span><b>{dollars(mode === "amount" ? toCents(amount || "0") : due)}</b></div>
           {last && <p className="hint" style={{ margin: 0 }}>Pays through the night of <b>{pretty(last.date)}</b>. Next payment due <b>{pretty(nextDay(last.date))}</b>.{mode === "amount" && extra > 0 ? ` ${dollars(extra)} extra stays as credit.` : ""}</p>}

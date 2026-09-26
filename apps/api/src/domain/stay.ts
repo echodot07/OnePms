@@ -107,9 +107,13 @@ const roomTypeCols = {
 export interface NightQuote {
   date: string; rateCents: number; taxCents: number;
   taxes: { code: string; name: string; ruleId: string; cents: number }[];
-  /** Taxes skipped this night because of the long-stay exemption. */
+  /** Taxes skipped this night: long-stay exemption, or the reservation is marked tax exempt. */
   exempt: { code: string; name: string; ruleId: string; wouldBeCents: number }[];
+  exemptReason: "long_stay" | "manual" | null;
 }
+
+/** A reservation marked tax exempt by a manager (only its flag matters here). */
+export type Exemption = { taxExempt: boolean } | null | undefined;
 
 /**
  * Price for each night on a rate plan: a daily_rates row for that date if
@@ -159,7 +163,7 @@ export function pickRatePlan(plans: Awaited<ReturnType<typeof ratePlansWithPrice
  * is how many nights the guest already stayed before `nights[0]` (for
  * extensions), so the 31st night is counted correctly.
  */
-export async function withTax(db: Db, propertyId: string, nights: { date: string; rateCents: number }[], nightOffset = 0): Promise<NightQuote[]> {
+export async function withTax(db: Db, propertyId: string, nights: { date: string; rateCents: number }[], nightOffset = 0, exemption?: Exemption): Promise<NightQuote[]> {
   if (!nights.length) return [];
   const first = nights[0]!.date, last = nights[nights.length - 1]!.date;
   const rules = await db.select().from(s.taxRules).where(and(
@@ -171,10 +175,12 @@ export async function withTax(db: Db, propertyId: string, nights: { date: string
     const nightNumber = nightOffset + i + 1;
     const inForce = rules.filter((r) => r.effectiveFrom <= n.date && (!r.effectiveTo || r.effectiveTo >= n.date));
     const amount = (r: (typeof rules)[number]) => Math.round((n.rateCents * Number(r.ratePercent ?? 0)) / 100) + (r.flatAmountCents ?? 0);
-    const isExempt = (r: (typeof rules)[number]) => !!r.exemptAfterNights && nightNumber > r.exemptAfterNights;
+    const longStay = (r: (typeof rules)[number]) => !!r.exemptAfterNights && nightNumber > r.exemptAfterNights;
+    const isExempt = (r: (typeof rules)[number]) => !!exemption?.taxExempt || longStay(r);
     const taxes = inForce.filter((r) => !isExempt(r)).map((r) => ({ code: r.code, name: r.name, ruleId: r.id, cents: amount(r) }));
     const exempt = inForce.filter(isExempt).map((r) => ({ code: r.code, name: r.name, ruleId: r.id, wouldBeCents: amount(r) }));
-    return { ...n, taxes, exempt, taxCents: taxes.reduce((a, t) => a + t.cents, 0) };
+    const exemptReason = !exempt.length ? null : exemption?.taxExempt ? "manual" as const : "long_stay" as const;
+    return { ...n, taxes, exempt, exemptReason, taxCents: taxes.reduce((a, t) => a + t.cents, 0) };
   });
 }
 

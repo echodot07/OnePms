@@ -71,6 +71,13 @@
       "when": 1790392780740,
       "tag": "0009_jonas_import",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1790397933101,
+      "tag": "0010_manual_tax_exempt",
+      "breakpoints": true
     }
   ]
 }

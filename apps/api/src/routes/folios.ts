@@ -116,16 +116,16 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       .where(and(eq(s.folioEntries.folioId, folio.id), eq(s.folioEntries.kind, "room")))).map((x) => x.k));
     const lastRate = res.rateOverrideCents ?? known.filter((k) => k.date < res.departureDate).at(-1)?.cents ?? known.at(-1)?.cents ?? 0;
 
-    const nights: { date: string; rateCents: number; taxCents: number; exempt: boolean; afterDeparture: boolean }[] = [];
+    const nights: { date: string; rateCents: number; taxCents: number; exempt: boolean; exemptReason: string | null; afterDeparture: boolean }[] = [];
     let date = res.arrivalDate > bd ? res.arrivalDate : bd;
     for (let guard = 0; nights.length < q.nights && guard < 400; guard++, date = addDay(date)) {
       if (posted.has(`room:${id}:${date}`)) continue;
       const afterDeparture = date >= res.departureDate;
       const rateCents = afterDeparture ? lastRate : rateOn.get(date) ?? lastRate;
-      const [t] = await withTax(db, auth.propertyId, [{ date, rateCents }], nightsBetween(res.arrivalDate, date).length);
-      nights.push({ date, rateCents, taxCents: t!.taxCents, exempt: t!.taxes.length === 0 && t!.exempt.length > 0, afterDeparture });
+      const [t] = await withTax(db, auth.propertyId, [{ date, rateCents }], nightsBetween(res.arrivalDate, date).length, res);
+      nights.push({ date, rateCents, taxCents: t!.taxCents, exempt: t!.taxes.length === 0 && t!.exempt.length > 0, exemptReason: t!.exemptReason, afterDeparture });
     }
-    return { balanceCents, departureDate: res.departureDate, arrivalDate: res.arrivalDate, nights };
+    return { balanceCents, departureDate: res.departureDate, arrivalDate: res.arrivalDate, taxExempt: res.taxExempt, taxExemptReason: res.taxExemptReason, nights };
   });
 
   // ---------------------------------------------------------------- Charges & corrections
@@ -494,7 +494,7 @@ async function upcomingNights(db: Db, propertyId: string, res: typeof s.reservat
   const out: { date: string; rateCents: number; taxCents: number }[] = [];
   for (const r of rows) {
     if (posted.has(`room:${res.id}:${r.date}`) || r.date < bd) continue;
-    const [q] = await withTax(db, propertyId, [{ date: r.date, rateCents: r.cents }], nightsBetween(res.arrivalDate, r.date).length);
+    const [q] = await withTax(db, propertyId, [{ date: r.date, rateCents: r.cents }], nightsBetween(res.arrivalDate, r.date).length, res);
     out.push({ date: r.date, rateCents: r.cents, taxCents: q!.taxCents });
   }
   return out;
