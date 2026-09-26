@@ -50,6 +50,12 @@ npm test             # database safety rules + API tests (in-memory Postgres)
 - ✅ Payments: card (Shift4 **simulation**: sale, authorize/capture, refund, void), cash with drawer shifts, check; two-phase so a crash never double-charges
 - ✅ Security deposit: collect, apply to balance at checkout, return the rest by the same method
 - ✅ Checkout requires a $0 balance; close day checks drawers and stuck card payments, writes a balanced journal and a card batch
-- ⏳ Not yet: automatic nightly close, two-factor/passkeys, reports, real SHR, real Shift4
+- ✅ Optional deposit: charge, cash, or authorize-only card hold (captures only what's owed at checkout)
+- ✅ Two-factor sign-in (authenticator app + backup codes); owner can require it for all staff
+- ✅ Housekeeping board, maintenance work orders, dated out-of-order blocks that come off inventory
+- ✅ Reports: manager's, revenue by day, tax, payments, guest ledger; CSV export
+- ⏳ Not yet: automatic nightly close, passkeys, guest profiles page, availability/rates screens, real SHR, real Shift4, Jonas import
+
+Production needs `ONEPMS_SECRET_KEY` (32 random bytes, base64) for encrypting two-factor secrets. Locally it's created in `data/secret.key`, which must never be committed or lost.
 
 SHR CRS, OTA synchronization, Shift4 payments, and night-audit financial postings remain simulations until production services and certifications are completed. Keep Jonas Chorum running until verified parallel operation and cutover approval.
