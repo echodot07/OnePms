@@ -316,9 +316,20 @@ a.dash-tile:hover { transform: translateY(-1px); box-shadow: 0 1px 2px rgba(0, 0
 
 /* ---------------------------------------------------------------- Toolbars */
 .rs-toolbar, .folio-toolbar { background: var(--surface-soft); border-color: var(--border); padding: 10px 16px; }
-.rs-head { padding: 16px 20px; }
-.rs-form { padding: 0 20px 16px; }
-.rs-actions { border-color: var(--border); }
+.rs-head { padding: 16px 20px; gap: 12px; }
+.rs-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 18px; line-height: 1; color: var(--text-primary); }
+.rs-toggle svg { color: var(--text-secondary); }
+.rs-count { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.rs-form { padding: 4px 20px 16px; }
+.rs-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 16px; align-items: end; }
+.rs-field { gap: 6px; }
+.rs-field label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
+.rs-pair { grid-template-columns: minmax(0, 1fr) 96px; gap: 6px; }
+.rs-actions { border-color: var(--border); gap: 8px; margin-top: 16px; padding-top: 16px; }
+.rs-actions select { min-width: 88px; }
+.rs-spacer { flex: 1; }
+.btn:focus { outline: none; }
+.btn:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 35%, transparent); }
 .rt-fill { border-color: var(--border); padding: 16px 20px; }
 .folio-totals > div { background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .co-total, .calc-line.total { border-color: var(--border); }

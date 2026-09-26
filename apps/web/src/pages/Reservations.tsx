@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { BedDouble, Columns3, FileSpreadsheet, Footprints, Plus, RotateCw } from "lucide-react";
+import { BedDouble, ChevronDown, ChevronRight, Columns3, FileSpreadsheet, Footprints, Info, Plus, RotateCw } from "lucide-react";
 import { api, dollars } from "../api";
 import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { ReservationEditor } from "./ReservationEditor";
@@ -67,14 +67,14 @@ function ReservationSearch({ query }: { query: string | null }) {
   );
   const txt = (k: keyof Form, ph: string) => <input value={f[k]} onChange={set(k)} placeholder={ph} onKeyDown={(e) => e.key === "Enter" && run()} />;
   const dt = (k: keyof Form) => <input type="date" value={f[k]} onChange={set(k)} />;
-  const cell = (label: string, el: ReactNode) => <div className="rs-field"><label>{label}</label>{el}</div>;
+  const cell = (label: string, el: ReactNode) => <div className="rs-field"><label title={label}>{label}</label>{el}</div>;
 
   return (
     <>
       <div className="panel rs-panel">
         <div className="rs-head">
-          <button className="rs-toggle" onClick={toggleForm}>{openForm ? "⌄" : "›"} <b>Reservations Search</b></button>
-          <span className="muted">ⓘ {data ? `${data.rows.length}${data.more ? "+" : ""} results` : "Searching…"}</span>
+          <button className="rs-toggle" onClick={toggleForm} aria-expanded={openForm}>{openForm ? <ChevronDown size={18} /> : <ChevronRight size={18} />}<b>Reservations Search</b></button>
+          <span className="muted rs-count"><Info size={14} /> {data ? `${data.rows.length}${data.more ? "+" : ""} results` : "Searching…"}</span>
           <div className="rs-quick">
             <button className="btn sm" onClick={() => quick({ arrivalFrom: bd, arrivalTo: bd, status: "not_cancelled" })}>Arrivals today</button>
             <button className="btn sm" onClick={() => quick({ status: "checked_in" })}>In house</button>
@@ -89,7 +89,7 @@ function ReservationSearch({ query }: { query: string | null }) {
         {openForm && (
           <form className="rs-form" onSubmit={(e) => { e.preventDefault(); run(); }}>
             <div className="rs-grid">
-              {cell("Confirmation", <div className="rs-pair">{txt("conf", "Confirmation")}
+              {cell("Confirmation", <div className="rs-pair">{txt("conf", "Conf #")}
                 <select value={f.confIn} onChange={set("confIn")} title="Which number"><option value="any">Any</option><option value="onepms">OnePMS</option><option value="jonas">Jonas</option><option value="shr">SHR</option></select></div>)}
               {cell("Last Name", txt("lastName", "Last Name"))}
               {cell("First Name", txt("firstName", "First Name"))}
@@ -98,7 +98,7 @@ function ReservationSearch({ query }: { query: string | null }) {
               {cell("Arrival End", dt("arrivalTo"))}
               {cell("Departure Start", dt("departureFrom"))}
               {cell("Departure End", dt("departureTo"))}
-              {cell("Payment Due (on or before)", dt("payDueBy"))}
+              {cell("Payment Due By", dt("payDueBy"))}
               {cell("Hold Type", sel("holdType", (o?.holdType ?? []).map((x: any) => ({ v: x.code, l: `${x.code} · ${x.label}` }))))}
               {cell("Payment Type", sel("paymentType", (o?.paymentType ?? []).map((x: any) => ({ v: x.code, l: `${x.code} · ${x.label}` }))))}
               {cell("Room", txt("room", "Room"))}
@@ -108,7 +108,7 @@ function ReservationSearch({ query }: { query: string | null }) {
                 ...Object.entries(STATUS).filter(([k]) => k !== "tentative").map(([v, x]) => ({ v, l: x.label })),
               ], "Any"))}
               {cell("Folio #", txt("folio", "Folio # (OnePMS or Jonas)"))}
-              {cell("Corporate Profile / Source", sel("source", (o?.source ?? []).map((x: any) => ({ v: x.code, l: x.label }))))}
+              {cell("Source / Profile", sel("source", (o?.source ?? []).map((x: any) => ({ v: x.code, l: x.label }))))}
               {cell("Company", txt("company", "Company name"))}
               {cell("Group Code", txt("groupCode", "Group Code"))}
               {cell("Rate Code", sel("ratePlanId", (o?.ratePlans ?? []).map((x: any) => ({ v: x.id, l: x.code }))))}
@@ -117,8 +117,10 @@ function ReservationSearch({ query }: { query: string | null }) {
             </div>
             <div className="rs-actions">
               <select value={f.guests} onChange={set("guests")}><option value="all">All Guests</option><option value="primary">Main guest only</option></select>
+              <span className="muted">Show</span>
               <select value={f.limit} onChange={set("limit")}>{["50", "150", "500", "1000"].map((n) => <option key={n}>{n}</option>)}</select>
-              <span>Results</span>
+              <span className="muted">results</span>
+              <span className="rs-spacer" />
               <button className="btn rs-go" type="submit">Search</button>
               <button className="btn" type="button" onClick={() => setF({ ...EMPTY })}>Clear</button>
             </div>
