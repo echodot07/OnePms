@@ -11,7 +11,8 @@ import type { Db } from "@onepms/db";
 import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth } from "../auth.js";
 import { businessDate } from "./auth.js";
-import { nightsBetween } from "../domain/dates.js";
+import { addDays, nightsBetween } from "../domain/dates.js";
+import { AUDIT_REPORTS, reportCsv, reportHtml, runAuditReport } from "../domain/auditReports.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
 const Format = z.enum(["json", "csv"]).default("json");
@@ -269,6 +270,32 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         [["date", "Business date"], ["time", "Time (UTC)"], ["guest", "Guest"], ["confirmation", "Confirmation"], ["type", "Type"], ["purpose", "For"], ["method", "Method"], ["card", "Card"], ["amount", "Amount"], ["net", "Net"], ["status", "Status"], ["authCode", "Auth"], ["reference", "Reference"], ["reason", "Reason"], ["clerk", "Clerk"]]);
     }
     return { from: q.from, to: q.to, rows, summary, totalCents: summary.reduce((a, x) => a + x.cents, 0) };
+  });
+
+  // ---------------------------------------------------------------- Night audit reports (Jonas set)
+  app.get("/reports/audit", { preHandler: can("report.financial") }, async () =>
+    AUDIT_REPORTS.map((r) => ({ id: r.id, title: r.title, description: r.description, period: r.period })));
+
+  app.get("/reports/audit/:id", { preHandler: can("report.financial") }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const { id } = z.object({ id: z.string() }).parse(req.params);
+    const qy = z.object({
+      date: IsoDate.optional(), from: IsoDate.optional(), to: IsoDate.optional(),
+      days: z.coerce.number().int().min(1).max(90).default(7), limit: z.coerce.number().min(0).max(100000).default(500),
+      format: z.enum(["json", "csv", "html"]).default("json"),
+    }).parse(req.query);
+    const [prop] = await db.select({ tz: s.properties.timezone, name: s.properties.name }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
+    const bd = await bdOf(auth.propertyId);
+    const date = qy.date ?? addDays(bd, -1);
+    const from = qy.from ?? date, to = qy.to ?? from;
+    if (to < from) throw new HttpError(400, "'To' is before 'From'");
+    if (nightsBetween(from, to).length > 366) throw new HttpError(400, "Pick up to one year at a time");
+    const out = await runAuditReport(db, auth.propertyId, id, { date, from, to, businessDate: bd, timezone: prop!.tz, days: qy.days, limitCents: Math.round(qy.limit * 100) });
+    if (qy.format === "csv") {
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${id}-${id === "credit-limit" || id.startsWith("open") || id === "no-host" || id === "balance-payment" || id === "expiring-rates" ? bd : from === to ? from : `${from}-to-${to}`}.csv"`).send(reportCsv(out));
+    }
+    if (qy.format === "html") return reply.header("content-type", "text/html; charset=utf-8").send(reportHtml(out, prop!.name));
+    return out;
   });
 
   // ---------------------------------------------------------------- Guest ledger & deposits (right now)

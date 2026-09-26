@@ -167,7 +167,7 @@ export type Department = {
 };
 
 /** Every posting of the business date, grouped like the Jonas Department Audit. */
-async function departmentAudit(db: Db, pid: string, date: string, timezone: string) {
+export async function departmentAudit(db: Db, pid: string, date: string, timezone: string) {
   const time = (t: Date | string) => new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     .format(new Date(t)).replace(",", "");
   const roomOf = sql`(select rm.number from reservation_rooms rr join rooms rm on rm.id = rr.room_id where rr.reservation_id = f.reservation_id and rr.room_id is not null order by (rr.state = 'active') desc, rr.start_date desc limit 1)`;

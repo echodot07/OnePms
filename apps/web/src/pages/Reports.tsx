@@ -2,10 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Mail, Printer } from "lucide-react";
 import { api, dollars, longDate } from "../api";
 import { Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
+import { AuditReports } from "./AuditReports";
 
 const TABS = [
   { id: "manager", label: "Manager's report", perm: "report.view" },
-  { id: "night-audit", label: "Night audit report", perm: "report.financial" },
+  { id: "audit", label: "Night audit reports", perm: "report.financial" },
+  { id: "night-audit", label: "Emailed report", perm: "report.financial" },
   { id: "revenue", label: "Revenue by day", perm: "report.financial" },
   { id: "tax", label: "Tax", perm: "report.financial" },
   { id: "payments", label: "Payments", perm: "report.financial" },
@@ -43,6 +45,7 @@ export function Reports({ tab }: { tab: string | undefined }) {
       )}
       {active.id === "manager" && <Manager />}
       {active.id === "night-audit" && <NightAuditReport />}
+      {active.id === "audit" && <AuditReports />}
       {active.id === "revenue" && <Revenue from={from} to={to} />}
       {active.id === "tax" && <Tax from={from} to={to} />}
       {active.id === "payments" && <PaymentsReport from={from} to={to} />}
