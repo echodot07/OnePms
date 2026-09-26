@@ -145,10 +145,13 @@ describe("report after Close day", () => {
   });
 
   it("a failed send is recorded, explained and retried later", async () => {
-    failNext = Object.assign(new Error("Invalid login"), { code: "EAUTH", responseCode: 535 });
+    failNext = Object.assign(new Error("Invalid login"), { code: "EAUTH", responseCode: 535, response: "535-5.7.8 Username and Password not accepted. For more information, go to 535 5.7.8  https://support.google.com/mail/?p=BadCredentials" });
     const r = await call("POST", `/api/night-audit/${BD}/email`, {}, owner);
     assert.equal(r.status, 502);
-    assert.match(r.body.error, /app password/);
+    assert.match(r.body.error, /Gmail refused the username or app password/);
+    assert.match(r.body.error, /signed in as "night@example\.com", password 16 characters/);
+    assert.match(r.body.error, /Gmail said: 535-5\.7\.8 Username and Password not accepted/);
+    assert.ok(!r.body.error.includes("app-password-123"), "never show the password itself");
     const row = (await pg.query(`select status, last_error from outbound_emails where kind = 'night_audit_report'`)).rows[0];
     assert.equal(row.status, "failed");
   });

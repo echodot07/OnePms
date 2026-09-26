@@ -93,7 +93,7 @@ async function deliver(ctx: MailCtx, only?: { id: string }) {
         await ctx.mail.send(cfg, msg);
       } catch (e) {
         status = "failed";
-        error = explainMailError(e);
+        error = explainMailError(e, cfg);
       }
     }
     await db.update(s.outboundEmails).set({ status, lastError: error, subject, recipients: to, ...(status === "sent" ? { sentAt: new Date() } : {}) }).where(eq(s.outboundEmails.id, row.id));

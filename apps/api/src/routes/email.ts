@@ -100,7 +100,7 @@ export const emailRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       await db.update(s.outboundEmails).set({ status: "sent", sentAt: new Date() }).where(eq(s.outboundEmails.id, row!.id));
       return { ok: true, to: recipients, businessDate: day };
     } catch (e) {
-      const error = explainMailError(e);
+      const error = explainMailError(e, cfg);
       await db.update(s.outboundEmails).set({ status: "failed", lastError: error }).where(eq(s.outboundEmails.id, row!.id));
       throw new HttpError(502, error);
     }

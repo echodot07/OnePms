@@ -29,10 +29,19 @@ export const smtpSender: MailSender = {
 };
 
 /** Turns SMTP errors into something a hotel manager can act on. */
-export function explainMailError(e: unknown) {
+export function explainMailError(e: unknown, cfg?: SmtpConfig) {
   const err = e as { code?: string; responseCode?: number; message?: string };
   const m = String(err?.message ?? e);
-  if (err?.code === "EAUTH" || err?.responseCode === 535) return "The email username or password was refused. The username must be the full email address, and for Gmail or Outlook the password must be an app password (not your normal password).";
+  const reply = String((err as any)?.response ?? m).replace(/\s+/g, " ").replace(/ https?:\S+/g, "").slice(0, 160);
+  const who = cfg ? ` (signed in as "${cfg.user ?? "no username"}"${cfg.password ? `, password ${cfg.password.length} characters` : ", no password saved"})` : "";
+  if (err?.code === "EAUTH" || err?.responseCode === 535 || err?.responseCode === 534) {
+    // Gmail's reply says which part is wrong.
+    if (/5\.7\.9|Application-specific password required/i.test(reply)) return `Gmail wants an app password. The saved password is your normal Gmail password${who}. Make an app password and paste it into Password. Gmail said: ${reply}`;
+    if (/5\.7\.8|BadCredentials|not accepted/i.test(reply)) return `Gmail refused the username or app password${who}. Check the username is the Gmail address the app password was made in, then make a NEW app password and paste it (the Password box must not be left blank). Gmail said: ${reply}`;
+    if (/5\.7\.14|WebLoginRequired|Please log in/i.test(reply)) return `Gmail blocked this sign-in for safety${who}. Sign in to that Gmail once in a browser, check any security alert, then try again. Gmail said: ${reply}`;
+    if (/SmtpClientAuthentication is disabled|5\.7\.139/i.test(reply)) return `Microsoft has SMTP sign-in turned off for this mailbox${who}. Your admin must enable "Authenticated SMTP" for it. Server said: ${reply}`;
+    return `The email username or password was refused${who}. Server said: ${reply}`;
+  }
   if (err?.code === "ESOCKET" || err?.code === "ECONNECTION" || err?.code === "ETIMEDOUT" || /ECONNREFUSED|ENOTFOUND|timeout/i.test(m))
     return `Couldn't reach the email server (${m}). Check the server name and port.`;
   if (err?.responseCode && err.responseCode >= 500) return `The email server refused the message: ${m}`;
