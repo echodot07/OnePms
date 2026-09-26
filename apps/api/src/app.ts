@@ -20,6 +20,7 @@ import { calendarRoutes } from "./routes/calendar.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { importRoutes } from "./routes/imports.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
+import { reservationSearchRoutes } from "./routes/reservationSearch.js";
 import { createProcessor, type PaymentProcessor } from "./integrations/shift4.js";
 import { SecretBox } from "./mfa.js";
 import { randomBytes } from "node:crypto";
@@ -99,6 +100,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(notificationRoutes(ctx), { prefix: "/api" });
   await app.register(importRoutes(ctx), { prefix: "/api" });
   await app.register(dashboardRoutes(ctx), { prefix: "/api" });
+  await app.register(reservationSearchRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
 

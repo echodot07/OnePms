@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { testHotel } from "./helpers.js";
 
 const BD = "2026-10-01";
-const { call, owner } = await testHotel(BD);
+const { call, owner, pg } = await testHotel(BD);
 let types: Record<string, string> = {};
 let rooms: Record<string, string> = {};
 let keyN = 0;
@@ -92,6 +92,33 @@ describe("dashboard", () => {
     assert.equal(p.dueCents, 9168);
     assert.equal(p.depositCoversCents, 9168);
     assert.equal(p.payNowCents, 0);
+  });
+
+  it("reservation search: filters combine like Jonas", async () => {
+    const find = async (qs: string) => {
+      const r = await call("GET", `/api/reservation-search?${qs}`, undefined, owner);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body.rows.map((x: any) => x.lastName);
+    };
+    assert.deepEqual(await find("lastName=char"), ["Charlie"]);
+    assert.deepEqual(await find("departureFrom=2026-10-03&departureTo=2026-10-03&status=live"), ["Bravo", "Charlie"]);
+    assert.deepEqual(await find("departureFrom=2026-10-03&departureTo=2026-10-03&status=not_cancelled"), ["Bravo", "Charlie", "Delta"], "Delta left early: departure became Oct 3");
+    assert.deepEqual(await find("status=checked_out&sort=lastName"), ["Alpha", "Delta"]);
+    assert.deepEqual(await find("room=106"), ["Bravo"]);
+    assert.deepEqual(await find("lastName=%25"), [], "% is a letter, not a wildcard");
+
+    await pg.query(`update reservations set legacy_confirmation = '30684', crs_confirmation = 'L7HZ8LM77R', arrival_date = '2026-08-01', license_plate = 'ABC123', payment_type = 'MC' where id = $1`, [ids.c]);
+    assert.deepEqual(await find("conf=30684"), ["Charlie"]);
+    assert.deepEqual(await find("conf=L7HZ8&confIn=shr"), ["Charlie"]);
+    assert.deepEqual(await find("conf=30684&confIn=shr"), []);
+    assert.deepEqual(await find("taxExempt=yes"), ["Charlie"], "arrived Aug 1: past 30 nights");
+    assert.deepEqual(await find("plate=abc"), ["Charlie"]);
+    assert.deepEqual(await find("paymentType=MC"), ["Charlie"]);
+
+    const a = (await call("GET", `/api/reservation-search?lastName=Alpha`, undefined, owner)).body.rows[0];
+    assert.equal(a.balanceCents, 0);
+    assert.ok(a.folioNumber);
+    assert.deepEqual(await find(`folio=${a.folioNumber}`), ["Alpha"]);
   });
 
   it("another date shows that day's lists without check-out amounts", async () => {

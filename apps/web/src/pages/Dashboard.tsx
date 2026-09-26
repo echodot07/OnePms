@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, dollars } from "../api";
 import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { PayForm } from "./FolioPanel";
+import { addDays, searchLink } from "./Reservations";
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 const HK: Record<string, { label: string; cls: string }> = {
@@ -29,7 +30,7 @@ export function Dashboard() {
         <span className="muted" style={{ marginLeft: "auto" }}>Business date {me.businessDate}</span>
       </div>
       {!data ? <Loading error={error} /> : <>
-        <Tiles t={data.tiles} />
+        <Tiles t={data.tiles} date={data.date} />
         <Arrivals data={data} onChanged={reload} />
         <Departures data={data} onCheckout={setCheckout} />
       </>}
@@ -40,20 +41,22 @@ export function Dashboard() {
   );
 }
 
-function Tiles({ t }: { t: any }) {
+function Tiles({ t, date }: { t: any; date: string }) {
+  const next = addDays(date, 1);
+  const staying = searchLink({ arrivalTo: date, departureFrom: next, status: "live" });
   const line = (label: string, v: string | number) => <div className="dash-line"><span>{label}</span><b>{v}</b></div>;
   return (
     <div className="dash-tiles">
-      <div className="dash-tile t-arr"><div className="dash-top"><span className="dash-ico">➜</span><div><h3>Arrivals</h3><div className="dash-num">{t.arrivals.due}</div></div></div>
-        {line("Transient", t.arrivals.transient)}{line("Group", t.arrivals.group)}{line("Checked in today", t.arrivals.done)}</div>
-      <div className="dash-tile t-dep"><div className="dash-top"><span className="dash-ico">⬅</span><div><h3>Departures</h3><div className="dash-num">{t.departures.due}</div></div></div>
-        {line("Transient", t.departures.transient)}{line("Group", t.departures.group)}{line("Checked out today", t.departures.done)}</div>
-      <div className="dash-tile t-stay"><div className="dash-top"><span className="dash-ico">🛏</span><div><h3>Stayovers</h3><div className="dash-num">{t.stayovers.count}</div></div></div>
-        {line("Transient", t.stayovers.transient)}{line("Group", t.stayovers.group)}</div>
-      <div className="dash-tile t-occ"><div className="dash-top"><span className="dash-ico">%</span><div><h3>Occupancy</h3><div className="dash-num">{t.occupancy.percent.toFixed(2)}</div></div></div>
-        {line("Left to sell / Sold", `${t.occupancy.leftToSell} / ${t.occupancy.sold}`)}{line("Out of order", t.occupancy.outOfOrder)}{line("Adults / Children", `${t.occupancy.adults} / ${t.occupancy.children}`)}</div>
-      <div className="dash-tile t-rate"><div className="dash-top"><span className="dash-ico">▦</span><div><h3>Tonight's Rate</h3><div className="dash-num">{t.revenue.barCents == null ? "—" : dollars(t.revenue.barCents)}</div></div></div>
-        {line("ADR", dollars(t.revenue.adrCents))}{line("RevPAR", dollars(t.revenue.revparCents))}{line("Projected Rev", dollars(t.revenue.projectedCents))}</div>
+      <a className="dash-tile t-arr" href={searchLink({ arrivalFrom: date, arrivalTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico">➜</span><div><h3>Arrivals</h3><div className="dash-num">{t.arrivals.due}</div></div></div>
+        {line("Transient", t.arrivals.transient)}{line("Group", t.arrivals.group)}{line("Checked in today", t.arrivals.done)}</a>
+      <a className="dash-tile t-dep" href={searchLink({ departureFrom: date, departureTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico">⬅</span><div><h3>Departures</h3><div className="dash-num">{t.departures.due}</div></div></div>
+        {line("Transient", t.departures.transient)}{line("Group", t.departures.group)}{line("Checked out today", t.departures.done)}</a>
+      <a className="dash-tile t-stay" href={searchLink({ arrivalTo: addDays(date, -1), departureFrom: next, status: "live" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico">🛏</span><div><h3>Stayovers</h3><div className="dash-num">{t.stayovers.count}</div></div></div>
+        {line("Transient", t.stayovers.transient)}{line("Group", t.stayovers.group)}</a>
+      <a className="dash-tile t-occ" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico">%</span><div><h3>Occupancy</h3><div className="dash-num">{t.occupancy.percent.toFixed(2)}</div></div></div>
+        {line("Left to sell / Sold", `${t.occupancy.leftToSell} / ${t.occupancy.sold}`)}{line("Out of order", t.occupancy.outOfOrder)}{line("Adults / Children", `${t.occupancy.adults} / ${t.occupancy.children}`)}</a>
+      <a className="dash-tile t-rate" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico">▦</span><div><h3>Tonight's Rate</h3><div className="dash-num">{t.revenue.barCents == null ? "—" : dollars(t.revenue.barCents)}</div></div></div>
+        {line("ADR", dollars(t.revenue.adrCents))}{line("RevPAR", dollars(t.revenue.revparCents))}{line("Projected Rev", dollars(t.revenue.projectedCents))}</a>
     </div>
   );
 }
