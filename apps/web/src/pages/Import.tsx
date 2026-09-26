@@ -64,7 +64,9 @@ function ImportBatch({ id }: { id: string }) {
   const [show, setShow] = useState<string>("");
   const { data, error, reload } = useLoad<any>(`/imports/${id}${show ? `?status=${show}` : ""}`);
   const [mapping, setMapping] = useState<Record<string, string> | null>(null);
-  const [dateOrder, setDateOrder] = useState("MDY");
+  const [dateOrder, setDateOrder] = useState<string | null>(null);
+  const [fixCase, setFixCase] = useState<boolean | null>(null);
+  const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
   if (!data) return <Loading error={error} />;
@@ -73,10 +75,20 @@ function ImportBatch({ id }: { id: string }) {
   const headers = b.headers as string[];
   const c = data.counts as Record<string, number>;
   const done = b.status === "imported";
+  const order = dateOrder ?? b.options?.dateOrder ?? "MDY";
+  const fix = fixCase ?? b.options?.fixNameCase ?? true;
+  const codes = (data.codes ?? []) as { field: string; label: string; column: string; choices: { code: string; name: string }[]; values: { raw: string; count: number; choice: string }[] }[];
+  const warnings = (b.sourceTotals?.warnings ?? []) as string[];
+  const matched = new Set(Object.values(m));
+  const shown = headers.filter((h) => matched.has(h)).slice(0, 10);
 
   const check = async () => {
     setBusy(true);
-    try { const r = await api<any>("POST", `/imports/${id}/check`, { mapping: m, dateOrder }); setResult(r); setMapping(null); toast("Checked. Review the results below."); reload(); }
+    try {
+      const valueMap = Object.fromEntries(codes.map((t) => [t.field, Object.fromEntries(t.values.map((v) => [v.raw, values[t.field]?.[v.raw] ?? v.choice]))]));
+      const r = await api<any>("POST", `/imports/${id}/check`, { mapping: m, dateOrder: order, fixNameCase: fix, valueMap });
+      setResult(r); setMapping(null); setValues({}); toast("Checked. Review the results below."); reload();
+    }
     catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
   };
   const commit = async () => {
@@ -112,7 +124,8 @@ function ImportBatch({ id }: { id: string }) {
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-head"><div><h2>1. Match the columns</h2><span>Left: OnePMS. Right: the column in your Jonas file.</span></div>
             <div className="action-row">
-              <select className="select-sm" value={dateOrder} onChange={(e) => setDateOrder(e.target.value)} title="How dates are written in the file">
+              <label className="check" style={{ margin: 0 }} title="Only all-capitals or all-lowercase words are changed"><input type="checkbox" checked={fix} onChange={(e) => setFixCase(e.target.checked)} /> Fix name capitals (JOHN smith → John Smith)</label>
+              <select className="select-sm" value={order} onChange={(e) => setDateOrder(e.target.value)} title="How dates are written in the file">
                 <option value="MDY">Dates like 9/25/2026</option><option value="DMY">Dates like 25/9/2026</option><option value="YMD">Dates like 2026-09-25</option>
               </select>
               <button className="btn primary" disabled={busy} onClick={check}>2. Check rows</button>
@@ -131,6 +144,26 @@ function ImportBatch({ id }: { id: string }) {
         </div>
       )}
 
+      {!done && codes.length > 0 && (
+        <div className="panel" style={{ marginBottom: 16 }}>
+          <div className="panel-head"><div><h2>Match Jonas codes</h2><span>Each code found in the file, and what it becomes in OnePMS. Run Check again after changing.</span></div></div>
+          <div className="form-section"><div className="form-grid cols-4">
+            {codes.flatMap((t) => t.values.map((v) => (
+              <Field key={`${t.field}:${v.raw}`} label={`${t.label}: ${v.raw} (${v.count})`}>
+                <select value={values[t.field]?.[v.raw] ?? v.choice} onChange={(e) => setValues({ ...values, [t.field]: { ...values[t.field], [v.raw]: e.target.value } })}>
+                  <option value="">{t.field === "rateCode" ? "Pick by length of stay" : "— no match (kept as a comment) —"}</option>
+                  {t.choices.map((o) => <option key={o.code} value={o.code}>{o.code} · {o.name}</option>)}
+                </select>
+              </Field>
+            )))}
+          </div></div>
+        </div>
+      )}
+
+      {!done && warnings.length > 0 && (
+        <div className="info-box warn-box" style={{ marginBottom: 16 }}>{warnings.map((w) => <div key={w}>⚠️ {w}</div>)}</div>
+      )}
+
       {!done && b.status === "validated" && (
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-head">
@@ -143,13 +176,13 @@ function ImportBatch({ id }: { id: string }) {
       <div className="panel">
         <div className="panel-head"><h2>{show ? `Rows: ${show}` : "First rows"}</h2>{show && <button className="btn sm" onClick={() => setShow("")}>Show all</button>}</div>
         <div className="table-wrap"><table className="data-table compact">
-          <thead><tr><th>Row</th><th>Status</th><th>Problem / note</th>{headers.slice(0, 8).map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <thead><tr><th>Row</th><th>Status</th><th>Problem / note</th>{shown.map((h) => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>{data.rows.map((r: any) => (
             <tr key={r.id} className={r.status === "error" ? "row-warn" : r.status === "skipped" ? "row-muted" : ""}>
               <td>{r.rowNumber}</td>
               <td><span className={`pill ${r.status === "imported" || r.status === "mapped" ? "green" : r.status === "error" ? "red" : ""}`}>{r.status}</span></td>
               <td className="details">{(r.errors ?? []).join("; ")}{r.targetId && <a href={`#/${b.entity === "guests" ? "guests" : "reservations"}/${r.targetId}`}> open →</a>}</td>
-              {headers.slice(0, 8).map((h) => <td key={h}>{r.raw[h]}</td>)}
+              {shown.map((h) => <td key={h}>{r.raw[h]}</td>)}
             </tr>
           ))}</tbody>
         </table></div>

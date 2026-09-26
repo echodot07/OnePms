@@ -71,6 +71,42 @@ export function parseMoney(v: string): number | null {
 }
 
 const yes = (v: string) => /^(y|yes|true|1|x)$/i.test(v.trim());
+const yesNo = (v: string) => (/^(y|yes|true|1|x)$/i.test(v.trim()) ? true : /^(n|no|false|0)$/i.test(v.trim()) ? false : null);
+
+/**
+ * Jonas puts its own number and the SHR number in one cell:
+ * "PMS 30684\nMSICI L7HZ8LM77R/1" → 30684 + L7HZ8LM77R.
+ */
+export function splitConfirmation(v: string): { confirmation: string; crs: string | null } {
+  const lines = v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return { confirmation: "", crs: null };
+  const confirmation = lines[0]!.replace(/^PMS\s+/i, "").trim();
+  const crsLine = lines.slice(1).find((l) => /^[A-Z0-9]{2,8}\s+\S+/i.test(l));
+  const crs = crsLine ? crsLine.split(/\s+/)[1]!.replace(/\/\d+$/, "") : null;
+  return { confirmation, crs };
+}
+
+/** "JOHN smith" → "John Smith". Words already in mixed case ("McDonald") are left alone. */
+export function fixNameCase(v: string) {
+  return v.replace(/\s+/g, " ").trim().split(" ").map((w) => {
+    if (!/[a-z]/i.test(w) || (w !== w.toUpperCase() && w !== w.toLowerCase())) return w;
+    if (/^(ii|iii|iv)$/i.test(w)) return w.toUpperCase();
+    return w.toLowerCase().replace(/(^|[-'])([a-z])/g, (_m, p: string, c: string) => p + c.toUpperCase());
+  }).join(" ");
+}
+
+/** Columns holding Jonas codes that the owner matches to OnePMS codes. */
+export const CODED: Record<string, string> = { rateCode: "rate_plan", source: "source", paymentType: "payment_type", holdType: "hold_type" };
+
+/** Suggests the OnePMS code for a Jonas value (owner can change it). */
+export function suggestValue(raw: string, options: { code: string; name: string }[]) {
+  const n = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const alias: Record<string, string> = { mstr: "mc", mastercard: "mc", amx: "amex", discover: "disc" };
+  const k = alias[n(raw)] ?? n(raw);
+  if (!k) return "";
+  return options.find((o) => n(o.code) === k || n(o.name) === k)?.code
+    ?? options.find((o) => k.length >= 4 && n(o.name).startsWith(k))?.code ?? "";
+}
 
 /** Jonas status text → OnePMS status (only upcoming and in-house get imported). */
 export function mapStatus(v: string): "confirmed" | "checked_in" | "checked_out" | "cancelled" | "no_show" | null {
@@ -109,6 +145,7 @@ export const FIELDS: Record<Entity, Field[]> = {
   ],
   reservations: [
     { key: "confirmation", label: "Jonas confirmation #", required: true, synonyms: ["confirmation", "confirmation #", "confirmation number", "conf", "conf #", "conf no", "reservation #", "res #", "reservation number"] },
+    { key: "crsConfirmation", label: "SHR confirmation # (if in its own column)", synonyms: ["crs confirmation", "crs #", "crs conf", "shr confirmation", "shr #"] },
     { key: "lastName", label: "Guest last name", required: true, synonyms: ["last name", "last", "guest last name"] },
     { key: "firstName", label: "Guest first name", required: true, synonyms: ["first name", "first", "guest first name"] },
     { key: "fullName", label: "Guest full name (\"Last, First\")", synonyms: ["guest name", "name", "guest"] },
@@ -124,42 +161,60 @@ export const FIELDS: Record<Entity, Field[]> = {
     { key: "rate", label: "Nightly rate", synonyms: ["rate", "nightly rate", "room rate", "rate amount"] },
     { key: "rateCode", label: "Rate code", synonyms: ["rate code", "rate plan", "rate type"] },
     { key: "balance", label: "Folio balance (in-house)", synonyms: ["balance", "folio balance", "balance due", "amount due"] },
-    { key: "source", label: "Source", synonyms: ["source", "res source", "booking source"] },
+    { key: "source", label: "Source", synonyms: ["source", "res source", "booking source", "corporate profile"] },
     { key: "market", label: "Market", synonyms: ["market", "market segment"] },
+    { key: "holdType", label: "Hold type", synonyms: ["hold", "hold type", "guarantee", "guarantee type"] },
+    { key: "paymentType", label: "Pay by", synonyms: ["pay by", "payment type", "payment method", "method of payment"] },
+    { key: "payDue", label: "Next payment due", synonyms: ["pay due", "payment due", "next payment due"] },
+    { key: "jonasFolio", label: "Jonas folio #", synonyms: ["folio #", "folio", "folio number", "folio no"] },
     { key: "comments", label: "Comments", synonyms: ["comments", "notes", "remarks", "special requests"] },
-    { key: "licensePlate", label: "License plate", synonyms: ["license plate", "plate", "license"] },
+    { key: "licensePlate", label: "License plate", synonyms: ["license plate", "license plate #", "plate", "license"] },
+    { key: "taxExempt", label: "Tax exempt (compared only)", synonyms: ["exempt", "tax exempt"] },
   ],
 };
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]/g, " ").replace(/\s+/g, " ").trim();
 
-/** Best guess: exact synonym match first, then "contains". */
-export function suggestMapping(entity: Entity, headers: string[]) {
+/** Best guess: exact synonym match first, then whole words inside the header. */
+export function suggestMapping(entity: Entity, headers: string[], sample: Record<string, string>[] = []) {
   const used = new Set<string>();
   const out: Record<string, string> = {};
   for (const f of FIELDS[entity]) {
     const syn = f.synonyms.map(norm);
     const hit = headers.find((h) => !used.has(h) && syn.includes(norm(h)))
-      ?? headers.find((h) => !used.has(h) && syn.some((x) => x.length > 3 && norm(h).includes(x)));
+      ?? headers.find((h) => !used.has(h) && syn.some((x) => x.length > 3 && ` ${norm(h)} `.includes(` ${x} `)));
     if (hit) { out[f.key] = hit; used.add(hit); }
   }
   // A "Name" column only matters when first/last aren't separate.
   if (out.firstName && out.lastName) delete out.fullName;
+  // Jonas's "Rate" column can hold codes (MBAR) instead of amounts.
+  if (out.rate && !out.rateCode) {
+    const vals = sample.map((r) => (r[out.rate!] ?? "").trim()).filter(Boolean);
+    if (vals.length && vals.filter((v) => parseMoney(v) == null).length > vals.length / 2) { out.rateCode = out.rate; delete out.rate; }
+  }
   return out;
 }
 
-export interface CheckOptions { dateOrder: "MDY" | "DMY" | "YMD"; roomTypeCodes: Set<string>; roomNumbers: Set<string>; businessDate: string }
+export interface CheckOptions {
+  dateOrder: "MDY" | "DMY" | "YMD"; roomTypeCodes: Set<string>; roomNumbers: Set<string>; businessDate: string;
+  fixNameCase?: boolean;
+  /** Long-stay tax exemption starts after this many nights (for comparing Jonas's Exempt column). */
+  exemptAfterNights?: number | null;
+}
 
 /** Turns one CSV row into clean values, or a list of problems. */
 export function checkRow(entity: Entity, raw: Record<string, string>, mapping: Record<string, string>, o: CheckOptions) {
   const get = (k: string) => (mapping[k] ? (raw[mapping[k]!] ?? "").trim() : "");
   const errors: string[] = [];
+  /** Worth a look but not blocking. */
+  const notes: string[] = [];
   let first = get("firstName"), last = get("lastName");
   if ((!first || !last) && get("fullName")) {
     const full = get("fullName");
     if (full.includes(",")) { const [l, f] = full.split(",", 2); last ||= l!.trim(); first ||= (f ?? "").trim(); }
     else { const parts = full.split(/\s+/); first ||= parts.slice(0, -1).join(" "); last ||= parts.at(-1) ?? ""; }
   }
+  if (o.fixNameCase) { first = fixNameCase(first); last = fixNameCase(last); }
   if (!last) errors.push("missing last name");
   if (!first) errors.push("missing first name");
   const email = get("email").toLowerCase();
@@ -172,9 +227,11 @@ export function checkRow(entity: Entity, raw: Record<string, string>, mapping: R
     isDoNotRent: yes(get("doNotRent")), doNotRentReason: get("doNotRentReason") || (yes(get("doNotRent")) ? "Imported from Jonas" : null),
     externalRef: get("externalId") || null,
   };
-  if (entity === "guests") return { errors, value: { guest }, skip: null as string | null };
+  if (entity === "guests") return { errors, notes, value: { guest }, skip: null as string | null };
 
-  const confirmation = get("confirmation");
+  const conf = splitConfirmation(get("confirmation"));
+  const confirmation = conf.confirmation;
+  const crsConfirmation = get("crsConfirmation").replace(/\/\d+$/, "") || conf.crs;
   if (!confirmation) errors.push("missing confirmation number");
   const arrival = parseDate(get("arrival"), o.dateOrder);
   const departure = parseDate(get("departure"), o.dateOrder);
@@ -204,11 +261,27 @@ export function checkRow(entity: Entity, raw: Record<string, string>, mapping: R
     if (!room) errors.push("in-house guest needs a room number");
     if (departure && departure <= o.businessDate) errors.push(`in-house guest's departure ${departure} has already passed`);
   }
+  const payDue = get("payDue") ? parseDate(get("payDue"), o.dateOrder) : null;
+  if (get("payDue") && !payDue) notes.push(`pay-due "${get("payDue")}" isn't a date, left empty`);
+
+  // Jonas's Exempt flag vs. OnePMS's rule (tax-free from night N+1), for tonight.
+  const jonasExempt = yesNo(get("taxExempt"));
+  if (jonasExempt != null && o.exemptAfterNights && arrival && status === "checked_in" && !skip) {
+    const nightTonight = Math.round((Date.parse(o.businessDate) - Date.parse(arrival)) / 86_400_000) + 1;
+    const ours = nightTonight > o.exemptAfterNights;
+    if (ours !== jonasExempt) {
+      notes.push(jonasExempt
+        ? `Jonas says tax-exempt, but tonight is night ${nightTonight}: OnePMS charges tax until night ${o.exemptAfterNights + 1}`
+        : `Jonas charges tax, but tonight is night ${nightTonight}: OnePMS will not (tax-free after ${o.exemptAfterNights} nights)`);
+    }
+  }
   return {
-    errors, skip,
+    errors, notes, skip,
     value: {
-      guest, confirmation, arrival, departure, roomType, room: room || null, status, adults, children, rateCents,
-      rateCode: get("rateCode").toUpperCase() || null, balanceCents, source: get("source") || null, market: get("market") || null,
+      guest, confirmation, crsConfirmation, arrival, departure, roomType, room: room || null, status, adults, children, rateCents,
+      rateCode: get("rateCode") || null, balanceCents, source: get("source") || null, market: get("market") || null,
+      holdType: get("holdType") || null, paymentType: get("paymentType") || null, payDue,
+      jonasFolio: get("jonasFolio").replace(/^0+$/, "") || null, jonasExempt,
       comments: get("comments") || null, licensePlate: get("licensePlate") || null,
     },
   };
