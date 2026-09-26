@@ -378,4 +378,9 @@ a.dash-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0,
 .folio-bal { margin-left: auto; font-weight: 700; }
 .folio-bal b { font-size: 1.1rem; margin-left: 6px; }
 .folio-bal.due b { color: var(--red); }
-.folio-bal.credit b { color: var(--green); }
+.folio-bal.credit b { color: var(--green); }.calc-nights { display: flex; gap: 6px; align-items: center; }
+.calc-nights input { width: 90px; }
+.calc-box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; max-width: 560px; background: #fff; }
+.calc-line { display: flex; justify-content: space-between; gap: 12px; }
+.calc-line.total { border-top: 1px solid var(--line); padding-top: 8px; font-size: 1.1rem; }
+.calc-rates { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .8rem; color: var(--muted); }

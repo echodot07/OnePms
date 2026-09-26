@@ -95,6 +95,39 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     };
   });
 
+  /**
+   * Payment calculator: the next `nights` nights not charged yet, at this
+   * reservation's own rate (custom rate included) + tax, tax-free after the
+   * long-stay night. Past departure it keeps the last night's rate.
+   */
+  app.get("/reservations/:id/pay-calc", { preHandler: can("folio.view") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const q = z.object({ nights: z.coerce.number().int().min(1).max(120).default(7) }).parse(req.query);
+    const { res, folio } = await folioOfReservation(auth, id);
+    const bd = await bdOf(auth);
+    const balanceCents = await folioBalance(db, folio.id);
+    const known = await db.select({ date: s.reservationNightlyRates.stayDate, cents: s.reservationNightlyRates.amountCents }).from(s.reservationNightlyRates)
+      .innerJoin(s.reservationRooms, eq(s.reservationRooms.id, s.reservationNightlyRates.reservationRoomId))
+      .where(and(eq(s.reservationRooms.reservationId, id), sql`${s.reservationRooms.state} <> 'cancelled'`))
+      .orderBy(asc(s.reservationNightlyRates.stayDate));
+    const rateOn = new Map(known.map((k) => [k.date, k.cents]));
+    const posted = new Set((await db.select({ k: s.folioEntries.postingKey }).from(s.folioEntries)
+      .where(and(eq(s.folioEntries.folioId, folio.id), eq(s.folioEntries.kind, "room")))).map((x) => x.k));
+    const lastRate = res.rateOverrideCents ?? known.filter((k) => k.date < res.departureDate).at(-1)?.cents ?? known.at(-1)?.cents ?? 0;
+
+    const nights: { date: string; rateCents: number; taxCents: number; exempt: boolean; afterDeparture: boolean }[] = [];
+    let date = res.arrivalDate > bd ? res.arrivalDate : bd;
+    for (let guard = 0; nights.length < q.nights && guard < 400; guard++, date = addDay(date)) {
+      if (posted.has(`room:${id}:${date}`)) continue;
+      const afterDeparture = date >= res.departureDate;
+      const rateCents = afterDeparture ? lastRate : rateOn.get(date) ?? lastRate;
+      const [t] = await withTax(db, auth.propertyId, [{ date, rateCents }], nightsBetween(res.arrivalDate, date).length);
+      nights.push({ date, rateCents, taxCents: t!.taxCents, exempt: t!.taxes.length === 0 && t!.exempt.length > 0, afterDeparture });
+    }
+    return { balanceCents, departureDate: res.departureDate, arrivalDate: res.arrivalDate, nights };
+  });
+
   // ---------------------------------------------------------------- Charges & corrections
   app.post("/folios/:id/charges", { preHandler: can("folio.post") }, async (req) => {
     const auth = requireAuth(req);
@@ -433,6 +466,8 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     return { date, rows: rows.map((r) => ({ ...r.p, processorResponse: undefined, by: r.by, reservationId: r.reservationId, guest: r.guest })) };
   });
 };
+
+const addDay = (d: string) => new Date(Date.parse(d + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10);
 
 /** A resent request (same key) is answered as done instead of re-checked. */
 async function postedKey(tx: Db, propertyId: string, postingKey: string) {

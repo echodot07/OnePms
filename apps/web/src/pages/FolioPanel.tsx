@@ -80,7 +80,7 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
             onSave={(entryId, amountCents, reason) => run("POST", `/folio-entries/${entryId}/adjust`, { amountCents, reason, idempotencyKey: newKey() }, "Adjustment posted")} />}
           {dialog.kind === "transfer" && <TransferForm reservationId={data.folio.reservationId} balance={data.balanceCents} busy={busy} onCancel={() => setDialog(null)}
             onSave={(b) => run("POST", `/folios/${data.folio.id}/transfer`, { ...b, idempotencyKey: newKey() }, "Transferred")} />}
-          {dialog.kind === "calc" && <PaymentCalculator balance={data.balanceCents} nights={data.upcomingNights ?? []} canPay={can("payment.take")}
+          {dialog.kind === "calc" && <PaymentCalculator reservationId={data.folio.reservationId} canPay={can("payment.take")}
             onPay={(amount) => setDialog({ kind: "pay", amount })} onCancel={() => setDialog(null)} />}
           {dialog.kind === "pay" && <PayForm key={dialog.amount ?? 0} balance={dialog.amount ?? data.balanceCents} auths={data.authorizations} shiftOpen={data.myShiftOpen} busy={busy} onCancel={() => setDialog(null)}
             onSave={(b) => run("POST", `/folios/${data.folio.id}/payments`, { ...b, idempotencyKey: newKey() }, "Payment approved")} />}
@@ -328,50 +328,78 @@ function TransferForm({ reservationId, balance, busy, onSave, onCancel }: { rese
   );
 }
 
-/** "How much to pay through a date" or "how far does this amount go", from the nights not charged yet. */
-function PaymentCalculator({ balance, nights, canPay, onPay, onCancel }: { balance: number; nights: any[]; canPay: boolean; onPay: (amountCents: number) => void; onCancel: () => void }) {
-  const [mode, setMode] = useState<"through" | "amount">("through");
-  const [through, setThrough] = useState<string>(nights[Math.min(6, nights.length - 1)]?.date ?? "");
+/**
+ * Payment calculator: N nights × this guest's rate + tax (none after the
+ * long-stay night), plus what's already owed. Or: how far an amount goes.
+ */
+function PaymentCalculator({ reservationId, canPay, onPay, onCancel }: { reservationId: string; canPay: boolean; onPay: (amountCents: number) => void; onCancel: () => void }) {
+  const [mode, setMode] = useState<"nights" | "amount">("nights");
+  const [count, setCount] = useState("7");
   const [amount, setAmount] = useState("");
-  const owed = Math.max(0, balance);
-  const nightTotal = (n: any) => n.rateCents + n.taxCents;
-  const checkoutAfter = (d: string) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); };
-  const pretty = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  const n = Math.min(120, Math.max(1, Math.floor(Number(count) || 1)));
+  const calc = useLoad<any>(`/reservations/${reservationId}/pay-calc?nights=${mode === "nights" ? n : 120}`);
+  const pretty = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" });
+  const nextDay = (d: string) => new Date(Date.parse(d + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10);
+  if (!calc.data) return <div className="sheet-form"><b>Payment calculator</b><Loading error={calc.error} /></div>;
 
-  const throughCents = owed + nights.filter((n) => n.date <= through).reduce((a, n) => a + nightTotal(n), 0);
-  let left = toCents(amount || "0") - owed, covered = 0;
-  if (mode === "amount" && left >= 0) for (const n of nights) { if (left < nightTotal(n)) break; left -= nightTotal(n); covered++; }
-  const payAmount = mode === "through" ? throughCents : toCents(amount || "0");
+  const { balanceCents, departureDate } = calc.data;
+  const all: any[] = calc.data.nights;
+  const owed = balanceCents; // negative = credit already on the folio
+
+  // "How far does $ go": whole nights the amount covers after the balance.
+  let covered = all.length ? n : 0, extra = 0;
+  if (mode === "amount") {
+    let left = toCents(amount || "0") - owed;
+    covered = 0;
+    if (left >= 0) for (const x of all) { if (left < x.rateCents + x.taxCents) break; left -= x.rateCents + x.taxCents; covered++; }
+    extra = left;
+  }
+  const list = all.slice(0, covered);
+  const room = list.reduce((a, x) => a + x.rateCents, 0);
+  const tax = list.reduce((a, x) => a + x.taxCents, 0);
+  const exemptNights = list.filter((x) => x.exempt).length;
+  const pastDeparture = list.filter((x) => x.afterDeparture).length;
+  const due = Math.max(0, owed + room + tax);
+  // Same rate every night → "7 × $50.00"; otherwise list each rate.
+  const rates = [...new Set(list.map((x) => x.rateCents))];
+  const last = list.at(-1);
 
   return (
     <div className="sheet-form">
       <b>Payment calculator</b>
       <div className="seg" style={{ gridTemplateColumns: "repeat(2, 1fr)", maxWidth: 420 }}>
-        <button type="button" className={mode === "through" ? "active" : ""} onClick={() => setMode("through")}>Pay through a date</button>
+        <button type="button" className={mode === "nights" ? "active" : ""} onClick={() => setMode("nights")}>Pay for nights</button>
         <button type="button" className={mode === "amount" ? "active" : ""} onClick={() => setMode("amount")}>How far does $ go?</button>
       </div>
-      <p className="hint">Balance now {dollars(balance)}. {nights.length} night{nights.length === 1 ? "" : "s"} not charged yet (room + tax each).</p>
-      {mode === "through" ? (
-        !nights.length ? <p>No nights left to charge. Pay the balance: <b>{dollars(owed)}</b></p> : (
-          <Row>
-            <Field label="Pay through the night of"><select value={through} onChange={(e) => setThrough(e.target.value)}>
-              {nights.map((n, i) => <option key={n.date} value={n.date}>{pretty(n.date)} ({i + 1} night{i ? "s" : ""}, next pay due {pretty(checkoutAfter(n.date))})</option>)}
-            </select></Field>
-            <Field label="Amount to pay"><input readOnly value={dollars(throughCents)} /></Field>
-          </Row>
-        )
-      ) : (
-        <Row>
+      <Row>
+        {mode === "nights" ? (
+          <Field label="Nights to pay for">
+            <div className="calc-nights">
+              <input type="number" min={1} max={120} value={count} onChange={(e) => setCount(e.target.value)} />
+              {[1, 7, 14, 30].map((k) => <button type="button" key={k} className={`btn sm ${n === k ? "primary" : ""}`} onClick={() => setCount(String(k))}>{k}</button>)}
+            </div>
+          </Field>
+        ) : (
           <Field label="Guest pays (USD)"><input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus /></Field>
-          <Field label="Covers" wide><input readOnly value={
-            !amount ? "" : left < 0 ? `Not enough for the balance (${dollars(-left)} short)`
-            : covered === 0 ? `The balance only, ${dollars(left)} extra`
-            : `Balance + ${covered} night${covered === 1 ? "" : "s"}, through ${pretty(nights[covered - 1].date)} (next pay due ${pretty(checkoutAfter(nights[covered - 1].date))})${left ? `, ${dollars(left)} extra` : ""}`
-          } /></Field>
-        </Row>
+        )}
+      </Row>
+
+      {mode === "amount" && amount && toCents(amount) < owed ? (
+        <p className="form-error">Not enough for the balance: {dollars(owed - toCents(amount))} short.</p>
+      ) : (
+        <div className="calc-box">
+          <div className="calc-line"><span>{list.length} night{list.length === 1 ? "" : "s"} × {rates.length === 1 ? dollars(rates[0]) : "rates below"}</span><b>{dollars(room)}</b></div>
+          {rates.length > 1 && <div className="calc-rates">{list.map((x) => <span key={x.date}>{pretty(x.date)} {dollars(x.rateCents)}</span>)}</div>}
+          <div className="calc-line"><span>Tax{exemptNights ? ` (${list.length - exemptNights} taxed night${list.length - exemptNights === 1 ? "" : "s"}; ${exemptNights} tax-exempt, past night 30)` : ""}</span><b>{dollars(tax)}</b></div>
+          {owed !== 0 && <div className="calc-line"><span>{owed > 0 ? "Balance already owed" : "Credit already on folio"}</span><b>{owed > 0 ? "+" : "−"} {dollars(Math.abs(owed))}</b></div>}
+          <div className="calc-line total"><span>{mode === "amount" ? "Guest pays" : "Total to pay"}</span><b>{dollars(mode === "amount" ? toCents(amount || "0") : due)}</b></div>
+          {last && <p className="hint" style={{ margin: 0 }}>Pays through the night of <b>{pretty(last.date)}</b>. Next payment due <b>{pretty(nextDay(last.date))}</b>.{mode === "amount" && extra > 0 ? ` ${dollars(extra)} extra stays as credit.` : ""}</p>}
+          {pastDeparture > 0 && <p className="form-error" style={{ margin: 0 }}>{pastDeparture} night{pastDeparture === 1 ? " is" : "s are"} after the departure date ({pretty(departureDate)}). Extend the stay to match.</p>}
+        </div>
       )}
       <div className="action-row">
-        {canPay && <button type="button" className="btn primary" disabled={payAmount <= 0} onClick={() => onPay(payAmount)}>Take {dollars(payAmount)} payment</button>}
+        {canPay && <button type="button" className="btn primary" disabled={mode === "nights" ? due <= 0 : toCents(amount || "0") <= 0}
+          onClick={() => onPay(mode === "nights" ? due : toCents(amount))}>Take {dollars(mode === "nights" ? due : toCents(amount || "0"))} payment</button>}
         <button type="button" className="btn" onClick={onCancel}>Close</button>
       </div>
     </div>
