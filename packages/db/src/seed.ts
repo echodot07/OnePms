@@ -148,6 +148,8 @@ export const TRANSACTION_CODES: { code: string; name: string; credit: string; ca
   { code: "PMT-CHECK", name: "Check payment", credit: "1030", category: "payment" },
   { code: "DEP-APPLY", name: "Deposit applied", credit: "2200", category: "deposit" },
   { code: "OPEN-BAL", name: "Opening balance from Jonas", credit: "3900", category: "conversion" },
+  // Moves what a guest owes to another folio: guest ledger on both sides, so it nets to zero.
+  { code: "XFER", name: "Folio transfer", credit: "1200", category: "transfer" },
 ];
 
 export const LOOKUP_LISTS: Record<string, string> = {

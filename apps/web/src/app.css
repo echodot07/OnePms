@@ -370,3 +370,12 @@ a.dash-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0,
   .rx-actions { width: 100%; }
   .rx-actions .btn { flex: 1; }
 }
+/* ---------------------------------------------------------------- Folio toolbar (Jonas layout) */
+.folio-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 14px; background: #eef1f5; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.folio-toolbar .btn.sm { height: 34px; }
+.folio-range { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: .88rem; margin-left: 6px; }
+.folio-range input { height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.folio-bal { margin-left: auto; font-weight: 700; }
+.folio-bal b { font-size: 1.1rem; margin-left: 6px; }
+.folio-bal.due b { color: var(--red); }
+.folio-bal.credit b { color: var(--green); }

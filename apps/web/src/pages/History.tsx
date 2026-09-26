@@ -21,6 +21,8 @@ const LABELS: Record<string, string> = {
   "user.updated": "Staff changed",
   "folio.charge_posted": "Charge posted",
   "folio.entry_reversed": "Charge reversed",
+  "folio.entry_adjusted": "Charge adjusted",
+  "folio.transferred": "Folio transfer",
   "payment.taken": "Payment taken",
   "payment.authorized": "Card authorized",
   "payment.refunded": "Refund",

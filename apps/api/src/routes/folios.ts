@@ -2,14 +2,17 @@ import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { and, asc, desc, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "@onepms/db";
+import type { Db } from "@onepms/db";
 import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import {
-  cardLabel, depositFor, expectedCash, getOrCreateFolio, openAuthorizations, openShiftFor, payCode, post,
+  cardLabel, depositFor, expectedCash, folioBalance, getOrCreateFolio, openAuthorizations, openShiftFor, payCode, post,
   refundableCents, returnDepositNow, runPayment, type Actor,
 } from "../domain/folio.js";
+import { withTax } from "../domain/stay.js";
+import { nightsBetween } from "../domain/dates.js";
 
 const Money = z.number().int().min(1).max(10_000_000);
 const Key = z.string().min(8).max(100);
@@ -55,7 +58,10 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const entries = await db.select({ ...entryCols, by: s.users.displayName }).from(s.folioEntries)
       .leftJoin(s.users, eq(s.users.id, s.folioEntries.postedBy))
       .where(eq(s.folioEntries.folioId, folio.id)).orderBy(asc(s.folioEntries.createdAt));
-    const reversed = new Set(entries.filter((e) => e.reversesEntryId).map((e) => e.reversesEntryId));
+    const reversed = new Set(entries.filter((e) => e.reversesEntryId && e.kind === "reversal").map((e) => e.reversesEntryId));
+    // What's left of each charge after partial adjustments (the most a new adjustment can take off).
+    const takenOff = new Map<string, number>();
+    for (const e of entries) if (e.reversesEntryId) takenOff.set(e.reversesEntryId, (takenOff.get(e.reversesEntryId) ?? 0) + e.amountCents);
     const payments = await db.select().from(s.paymentTransactions)
       .where(or(eq(s.paymentTransactions.folioId, folio.id), sql`${s.paymentTransactions.id} in (select payment_transaction_id from deposit_transactions dt join security_deposits sd on sd.id = dt.security_deposit_id where sd.reservation_id = ${id})`))
       .orderBy(desc(s.paymentTransactions.createdAt));
@@ -72,7 +78,8 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       balanceCents: entries.reduce((a, e) => a + e.amountCents, 0),
       chargesCents: entries.filter((e) => e.amountCents > 0).reduce((a, e) => a + e.amountCents, 0),
       creditsCents: -entries.filter((e) => e.amountCents < 0).reduce((a, e) => a + e.amountCents, 0),
-      entries: entries.map((e) => ({ ...e, isReversed: reversed.has(e.id) })),
+      entries: entries.map((e) => ({ ...e, isReversed: reversed.has(e.id), remainingCents: e.amountCents + (takenOff.get(e.id) ?? 0) })),
+      upcomingNights: await upcomingNights(db, auth.propertyId, res, folio.id, bd),
       payments: payments.map((p) => ({ ...p, processorResponse: undefined, refundableCents: refundable[p.id] ?? 0 })),
       authorizations: auths.map((a) => ({ id: a.auth.id, cardBrand: a.auth.cardBrand, cardLast4: a.auth.cardLast4, amountCents: a.auth.amountCents, remainingCents: a.remainingCents })),
       authorizedCents: auths.reduce((a, x) => a + x.remainingCents, 0),
@@ -118,19 +125,117 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       const [e] = await tx.select().from(s.folioEntries).where(and(eq(s.folioEntries.id, id), eq(s.folioEntries.propertyId, auth.propertyId)));
       if (!e) throw new HttpError(404, "Entry not found");
       if (e.kind === "payment" || e.kind === "refund") throw new HttpError(400, "Payments are corrected with Refund or Void, not reversal");
-      if (e.kind === "reversal" || e.reversesEntryId) throw new HttpError(400, "A reversal can't be reversed. Post a new charge instead.");
+      if (e.kind === "transfer_in" || e.kind === "transfer_out") throw new HttpError(400, "Transfer it back instead");
+      if (e.kind === "reversal" || e.reversesEntryId) throw new HttpError(400, "A reversal or adjustment can't be reversed. Post a new charge instead.");
       const [folio] = await tx.select().from(s.folios).where(eq(s.folios.id, e.folioId));
       requireOpen(folio!);
+      // Only what partial adjustments left.
+      const left = e.amountCents + await takenOffOf(tx, e.id);
+      if (left === 0) throw new HttpError(409, "Nothing left to reverse on this charge");
       const rev = await post(tx, {
         propertyId: auth.propertyId, folioId: e.folioId, kind: "reversal", transactionCode: e.transactionCode,
-        description: `Reversal: ${e.description} (${reason})`, amountCents: -e.amountCents, businessDate: bd, stayDate: e.stayDate,
+        description: `Reversal: ${e.description} (${reason})`, amountCents: -left, businessDate: bd, stayDate: e.stayDate,
         reversesEntryId: e.id, taxRuleId: e.taxRuleId, postingKey: `reverse:${e.id}`, postedBy: auth.user.id,
       });
       if (!rev) throw new HttpError(409, "Already reversed");
       if (e.kind === "tax" && e.taxRuleId) {
-        await tx.insert(s.taxTransactions).values({ propertyId: auth.propertyId, folioEntryId: rev.id, taxRuleId: e.taxRuleId, taxableAmountCents: 0, taxAmountCents: -e.amountCents, businessDate: bd });
+        await tx.insert(s.taxTransactions).values({ propertyId: auth.propertyId, folioEntryId: rev.id, taxRuleId: e.taxRuleId, taxableAmountCents: 0, taxAmountCents: -left, businessDate: bd });
       }
-      await writeAudit(tx, audit(auth, req, "folio.entry_reversed", e.folioId, { entryId: e.id, amountCents: e.amountCents, reason }));
+      await writeAudit(tx, audit(auth, req, "folio.entry_reversed", e.folioId, { entryId: e.id, amountCents: left, reason }));
+      return { ok: true };
+    });
+  });
+
+  /**
+   * Takes part of a charge off (a discount or correction). A room night's
+   * taxes come off in the same proportion, so tax always matches the room.
+   */
+  app.post("/folio-entries/:id/adjust", { preHandler: can("folio.adjust") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const b = z.object({ amountCents: Money, reason: z.string().trim().min(3, "give a reason").max(300), idempotencyKey: Key }).parse(req.body);
+    const bd = await bdOf(auth);
+    return db.transaction(async (tx) => {
+      const [e] = await tx.select().from(s.folioEntries).where(and(eq(s.folioEntries.id, id), eq(s.folioEntries.propertyId, auth.propertyId)));
+      if (!e) throw new HttpError(404, "Entry not found");
+      if (await postedKey(tx, auth.propertyId, `adjust:${b.idempotencyKey}`)) return { ok: true, duplicate: true };
+      if (!["room", "fee", "incidental"].includes(e.kind) || e.reversesEntryId || e.amountCents <= 0) throw new HttpError(400, "Only room nights and charges can be adjusted");
+      const [folio] = await tx.select().from(s.folios).where(eq(s.folios.id, e.folioId));
+      requireOpen(folio!);
+      const left = e.amountCents + await takenOffOf(tx, e.id);
+      if (b.amountCents > left) throw new HttpError(400, `Only $${(left / 100).toFixed(2)} is left on this charge`);
+
+      const adj = await post(tx, {
+        propertyId: auth.propertyId, folioId: e.folioId, kind: "adjustment", transactionCode: e.transactionCode,
+        description: `Adjustment: ${e.description} (${b.reason})`, amountCents: -b.amountCents, businessDate: bd, stayDate: e.stayDate,
+        reversesEntryId: e.id, postingKey: `adjust:${b.idempotencyKey}`, postedBy: auth.user.id,
+      });
+      if (!adj) return { ok: true, duplicate: true };
+
+      let taxCents = 0;
+      if (e.kind === "room" && e.stayDate) {
+        const taxes = await tx.select().from(s.folioEntries).where(and(eq(s.folioEntries.folioId, e.folioId), eq(s.folioEntries.kind, "tax"),
+          eq(s.folioEntries.stayDate, e.stayDate), sql`${s.folioEntries.reversesEntryId} is null`));
+        for (const t of taxes) {
+          const tLeft = t.amountCents + await takenOffOf(tx, t.id);
+          const share = Math.min(tLeft, Math.round((t.amountCents * b.amountCents) / e.amountCents));
+          if (share <= 0) continue;
+          const te = await post(tx, {
+            propertyId: auth.propertyId, folioId: e.folioId, kind: "adjustment", transactionCode: t.transactionCode,
+            description: `Adjustment: ${t.description}`, amountCents: -share, businessDate: bd, stayDate: t.stayDate,
+            reversesEntryId: t.id, taxRuleId: t.taxRuleId, postingKey: `adjust:${b.idempotencyKey}:${t.id}`, postedBy: auth.user.id,
+          });
+          if (te && t.taxRuleId) {
+            await tx.insert(s.taxTransactions).values({ propertyId: auth.propertyId, folioEntryId: te.id, taxRuleId: t.taxRuleId, taxableAmountCents: -b.amountCents, taxAmountCents: -share, businessDate: bd });
+          }
+          taxCents += share;
+        }
+      }
+      await writeAudit(tx, audit(auth, req, "folio.entry_adjusted", e.folioId, { entryId: e.id, amountCents: b.amountCents, taxCents, reason: b.reason }));
+      return { ok: true, taxCents };
+    });
+  });
+
+  /** Moves money owed from this folio to another guest's folio (e.g. one guest pays for a friend's room). */
+  app.post("/folios/:id/transfer", { preHandler: can("folio.adjust") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const b = z.object({ toReservationId: z.uuid(), amountCents: Money, reason: z.string().trim().min(3, "give a reason").max(300), idempotencyKey: Key }).parse(req.body);
+    const bd = await bdOf(auth);
+    return db.transaction(async (tx) => {
+      const [from] = await tx.select().from(s.folios).where(and(eq(s.folios.id, id), eq(s.folios.propertyId, auth.propertyId))).for("update");
+      if (!from) throw new HttpError(404, "Folio not found");
+      if (await postedKey(tx, auth.propertyId, `xfer:${b.idempotencyKey}:out`)) return { ok: true, duplicate: true };
+      requireOpen(from);
+      const [target] = await tx.select().from(s.reservations).where(and(eq(s.reservations.id, b.toReservationId), eq(s.reservations.propertyId, auth.propertyId)));
+      if (!target) throw new HttpError(404, "Reservation to transfer to not found");
+      if (target.id === from.reservationId) throw new HttpError(400, "Pick a different reservation");
+      if (target.status !== "confirmed" && target.status !== "checked_in") throw new HttpError(409, `That reservation is ${target.status.replace("_", " ")}`);
+      const to = await getOrCreateFolio(tx, auth.propertyId, target.id);
+      requireOpen(to);
+      const balance = await folioBalance(tx, from.id);
+      if (b.amountCents > balance) throw new HttpError(400, balance > 0 ? `Only $${(balance / 100).toFixed(2)} is owed on this folio` : "Nothing is owed on this folio");
+
+      const label = async (folio: typeof s.folios.$inferSelect) => {
+        const [x] = await tx.select({ first: s.guests.firstName, last: s.guests.lastName, room: s.rooms.number }).from(s.reservations)
+          .innerJoin(s.guests, eq(s.guests.id, s.reservations.primaryGuestId))
+          .leftJoin(s.reservationRooms, and(eq(s.reservationRooms.reservationId, s.reservations.id), eq(s.reservationRooms.state, "active")))
+          .leftJoin(s.rooms, eq(s.rooms.id, s.reservationRooms.roomId))
+          .where(eq(s.reservations.id, folio.reservationId!));
+        return `${x?.first ?? ""} ${x?.last ?? ""}${x?.room ? `, room ${x.room}` : ""}, folio ${folio.folioNumber}`;
+      };
+      const out = await post(tx, {
+        propertyId: auth.propertyId, folioId: from.id, kind: "transfer_out", transactionCode: "XFER",
+        description: `Transfer to ${await label(to)} (${b.reason})`, amountCents: -b.amountCents, businessDate: bd,
+        postingKey: `xfer:${b.idempotencyKey}:out`, postedBy: auth.user.id,
+      });
+      if (!out) return { ok: true, duplicate: true };
+      await post(tx, {
+        propertyId: auth.propertyId, folioId: to.id, kind: "transfer_in", transactionCode: "XFER",
+        description: `Transfer from ${await label(from)} (${b.reason})`, amountCents: b.amountCents, businessDate: bd,
+        postingKey: `xfer:${b.idempotencyKey}:in`, postedBy: auth.user.id,
+      });
+      await writeAudit(tx, audit(auth, req, "folio.transferred", from.id, { toFolioId: to.id, toReservationId: target.id, amountCents: b.amountCents, reason: b.reason }));
       return { ok: true };
     });
   });
@@ -328,6 +433,37 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     return { date, rows: rows.map((r) => ({ ...r.p, processorResponse: undefined, by: r.by, reservationId: r.reservationId, guest: r.guest })) };
   });
 };
+
+/** A resent request (same key) is answered as done instead of re-checked. */
+async function postedKey(tx: Db, propertyId: string, postingKey: string) {
+  const [r] = await tx.select({ id: s.folioEntries.id }).from(s.folioEntries).where(and(eq(s.folioEntries.propertyId, propertyId), eq(s.folioEntries.postingKey, postingKey)));
+  return !!r;
+}
+
+/** Sum of adjustments/reversals already posted against an entry (negative for a charge). */
+async function takenOffOf(tx: Db, entryId: string) {
+  const [r] = await tx.select({ t: sql<number>`coalesce(sum(${s.folioEntries.amountCents}), 0)::bigint` }).from(s.folioEntries).where(eq(s.folioEntries.reversesEntryId, entryId));
+  return Number(r?.t ?? 0);
+}
+
+/** Nights not charged yet (room + tax each), for the payment calculator. */
+async function upcomingNights(db: Db, propertyId: string, res: typeof s.reservations.$inferSelect, folioId: string, bd: string) {
+  if (res.status !== "confirmed" && res.status !== "checked_in") return [];
+  const rows = await db.select({ date: s.reservationNightlyRates.stayDate, cents: s.reservationNightlyRates.amountCents }).from(s.reservationNightlyRates)
+    .innerJoin(s.reservationRooms, eq(s.reservationRooms.id, s.reservationNightlyRates.reservationRoomId))
+    .where(and(eq(s.reservationRooms.reservationId, res.id), sql`${s.reservationRooms.state} <> 'cancelled'`,
+      sql`${s.reservationNightlyRates.stayDate} >= ${res.arrivalDate}`, sql`${s.reservationNightlyRates.stayDate} < ${res.departureDate}`))
+    .orderBy(asc(s.reservationNightlyRates.stayDate));
+  const posted = new Set((await db.select({ k: s.folioEntries.postingKey }).from(s.folioEntries)
+    .where(and(eq(s.folioEntries.folioId, folioId), eq(s.folioEntries.kind, "room")))).map((x) => x.k));
+  const out: { date: string; rateCents: number; taxCents: number }[] = [];
+  for (const r of rows) {
+    if (posted.has(`room:${res.id}:${r.date}`) || r.date < bd) continue;
+    const [q] = await withTax(db, propertyId, [{ date: r.date, rateCents: r.cents }], nightsBetween(res.arrivalDate, r.date).length);
+    out.push({ date: r.date, rateCents: r.cents, taxCents: q!.taxCents });
+  }
+  return out;
+}
 
 const entryCols = {
   id: s.folioEntries.id, kind: s.folioEntries.kind, transactionCode: s.folioEntries.transactionCode, description: s.folioEntries.description,

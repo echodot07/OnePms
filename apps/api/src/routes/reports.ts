@@ -44,7 +44,7 @@ async function roomsAvailable(db: Db, propertyId: string, date: string) {
 async function roomNights(db: Db, propertyId: string, from: string, to: string) {
   const rows = await db.execute(sql`
     select e.stay_date::text as d,
-      count(*) filter (where e.kind = 'room' and not exists (select 1 from folio_entries r where r.reverses_entry_id = e.id))::int as sold,
+      count(*) filter (where e.kind = 'room' and not exists (select 1 from folio_entries r where r.reverses_entry_id = e.id and r.kind = 'reversal'))::int as sold,
       coalesce(sum(e.amount_cents) filter (where e.transaction_code = 'RM'), 0)::bigint as revenue
     from folio_entries e
     where e.property_id = ${propertyId} and e.transaction_code = 'RM' and e.stay_date >= ${from} and e.stay_date <= ${to}

@@ -1,15 +1,16 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, dollars } from "../api";
-import { Field, Loading, useMe, useToast } from "../ui";
+import { Field, Loading, useLoad, useMe, useToast } from "../ui";
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 const BRANDS = [["VISA", "Visa"], ["MC", "Mastercard"], ["AMEX", "Amex"], ["DISC", "Discover"]];
-const KIND_LABEL: Record<string, string> = { room: "Room", tax: "Tax", incidental: "Charge", payment: "Payment", refund: "Refund", reversal: "Reversal", adjustment: "Adjustment", fee: "Fee" };
+const KIND_LABEL: Record<string, string> = { room: "Room", tax: "Tax", incidental: "Charge", payment: "Payment", refund: "Refund", reversal: "Reversal", adjustment: "Adjustment", fee: "Fee", transfer_in: "Transfer in", transfer_out: "Transfer out" };
 const toCents = (v: string) => Math.round(Number(v) * 100);
 
 type Dialog =
-  | { kind: "charge" } | { kind: "pay" } | { kind: "authorize" } | { kind: "deposit" }
-  | { kind: "refund"; payment: any } | { kind: "void"; payment: any } | { kind: "reverse"; entry: any };
+  | { kind: "charge" } | { kind: "pay"; amount?: number } | { kind: "authorize" } | { kind: "deposit" }
+  | { kind: "refund"; payment: any } | { kind: "void"; payment: any } | { kind: "reverse"; entry: any }
+  | { kind: "adjust"; entry?: any } | { kind: "transfer" } | { kind: "calc" };
 
 /** Folio for one reservation: charges, payments, deposit and corrections. */
 export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => void }) {
@@ -17,8 +18,12 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
   const toast = useToast();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   if (!data) return <Loading />;
   const open = data.folio.status === "open";
+  const shown = data.entries.filter((e: any) => (!from || e.businessDate >= from) && (!to || e.businessDate <= to));
+  const adjustable = data.entries.filter((e: any) => ["room", "fee", "incidental"].includes(e.kind) && !e.reversesEntryId && e.remainingCents > 0);
 
   const run = async (method: string, path: string, body: object, msg: string) => {
     setBusy(true);
@@ -33,11 +38,23 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
       <div className="panel-head">
         <div><h2>Folio {data.folio.folioNumber} {!open && <span className="pill">Closed</span>}</h2>
           <span>{data.processorMode === "simulate" ? "Cards: Shift4 SIMULATION, no real money moves" : `Cards: Shift4 ${data.processorMode}`}</span></div>
-        <div className="action-row">
-          {open && can("folio.post") && <button className="btn sm" onClick={() => setDialog({ kind: "charge" })}>＋ Post charge</button>}
-          {open && can("payment.take") && <button className="btn sm primary" onClick={() => setDialog({ kind: "pay" })}>💳 Take payment</button>}
-          {open && can("payment.take") && <button className="btn sm" onClick={() => setDialog({ kind: "authorize" })}>Authorize card</button>}
-        </div>
+      </div>
+
+      <div className="folio-toolbar">
+        <button className="btn sm" disabled={!open || !can("folio.post")} onClick={() => setDialog({ kind: "charge" })}>➕ Post Charge</button>
+        <button className="btn sm" disabled={!open || !can("payment.take")} onClick={() => setDialog({ kind: "pay" })}>💵 Post Payment</button>
+        <button className="btn sm" disabled={!open || !can("folio.adjust") || !adjustable.length} onClick={() => setDialog({ kind: "adjust" })} title={adjustable.length ? "" : "No charges to adjust"}>◐ Post Adjustment</button>
+        <button className="btn sm" disabled={!open || !can("folio.adjust") || data.balanceCents <= 0} onClick={() => setDialog({ kind: "transfer" })} title={data.balanceCents > 0 ? "" : "Nothing owed to transfer"}>⇄ Transfer</button>
+        <button className="btn sm" disabled={!open} onClick={() => setDialog({ kind: "calc" })}>🧮 Payment Calculator</button>
+        <button className="btn sm" disabled={!open || !can("payment.take")} onClick={() => setDialog({ kind: "authorize" })}>💳 Authorize Card</button>
+        <span className="folio-range">Results between
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" /> and
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+          {(from || to) && <button className="btn sm" onClick={() => { setFrom(""); setTo(""); }}>All</button>}
+        </span>
+        <button className="btn sm" onClick={onChanged}>⟳ Reload</button>
+        <button className="btn sm" disabled title="Company billing is off for now">Routing ⚙</button>
+        <span className={`folio-bal ${data.balanceCents > 0 ? "due" : data.balanceCents < 0 ? "credit" : ""}`}>Balance <b>{dollars(data.balanceCents)}</b></span>
       </div>
 
       <div className="folio-totals">
@@ -59,7 +76,13 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
         <div className="inline-form" style={{ margin: "0 16px 14px" }}>
           {dialog.kind === "charge" && <ChargeForm codes={data.chargeCodes} busy={busy} onCancel={() => setDialog(null)}
             onSave={(b) => run("POST", `/folios/${data.folio.id}/charges`, { ...b, idempotencyKey: newKey() }, "Charge posted")} />}
-          {dialog.kind === "pay" && <PayForm balance={data.balanceCents} auths={data.authorizations} shiftOpen={data.myShiftOpen} busy={busy} onCancel={() => setDialog(null)}
+          {dialog.kind === "adjust" && <AdjustForm entries={adjustable} initial={dialog.entry} busy={busy} onCancel={() => setDialog(null)}
+            onSave={(entryId, amountCents, reason) => run("POST", `/folio-entries/${entryId}/adjust`, { amountCents, reason, idempotencyKey: newKey() }, "Adjustment posted")} />}
+          {dialog.kind === "transfer" && <TransferForm reservationId={data.folio.reservationId} balance={data.balanceCents} busy={busy} onCancel={() => setDialog(null)}
+            onSave={(b) => run("POST", `/folios/${data.folio.id}/transfer`, { ...b, idempotencyKey: newKey() }, "Transferred")} />}
+          {dialog.kind === "calc" && <PaymentCalculator balance={data.balanceCents} nights={data.upcomingNights ?? []} canPay={can("payment.take")}
+            onPay={(amount) => setDialog({ kind: "pay", amount })} onCancel={() => setDialog(null)} />}
+          {dialog.kind === "pay" && <PayForm key={dialog.amount ?? 0} balance={dialog.amount ?? data.balanceCents} auths={data.authorizations} shiftOpen={data.myShiftOpen} busy={busy} onCancel={() => setDialog(null)}
             onSave={(b) => run("POST", `/folios/${data.folio.id}/payments`, { ...b, idempotencyKey: newKey() }, "Payment approved")} />}
           {dialog.kind === "authorize" && <CardForm title="Authorize card (hold, not a charge)" amountDefault={Math.max(data.balanceCents, 10000)} busy={busy} onCancel={() => setDialog(null)}
             onSave={(b) => run("POST", `/folios/${data.folio.id}/authorize`, { ...b, idempotencyKey: newKey() }, "Card authorized")} />}
@@ -78,8 +101,8 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
       <div className="table-wrap"><table className="data-table compact">
         <thead><tr><th>Date</th><th>Code</th><th>Description</th><th style={{ textAlign: "right" }}>Charge</th><th style={{ textAlign: "right" }}>Credit</th><th>By</th><th></th></tr></thead>
         <tbody>
-          {!data.entries.length && <tr><td colSpan={7} className="muted">Nothing posted yet. Room and tax post each night at Close day.</td></tr>}
-          {data.entries.map((e: any) => (
+          {!shown.length && <tr><td colSpan={7} className="muted">{data.entries.length ? "Nothing posted between those dates." : "Nothing posted yet. Room and tax post each night at Close day."}</td></tr>}
+          {shown.map((e: any) => (
             <tr key={e.id} className={e.isReversed ? "row-muted" : e.kind === "reversal" ? "row-rev" : ""}>
               <td>{e.businessDate}</td>
               <td><span className="pill">{KIND_LABEL[e.kind] ?? e.kind}</span> {e.transactionCode}</td>
@@ -87,8 +110,11 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
               <td style={{ textAlign: "right" }}>{e.amountCents > 0 ? dollars(e.amountCents) : ""}</td>
               <td style={{ textAlign: "right" }}>{e.amountCents < 0 ? dollars(-e.amountCents) : ""}</td>
               <td><small className="muted">{e.postedBySystem === "night_audit" ? "Night audit" : e.by ?? ""}</small></td>
-              <td>{open && can("folio.adjust") && !e.isReversed && !e.reversesEntryId && !["payment", "refund", "reversal"].includes(e.kind) &&
-                <button className="btn sm" onClick={() => setDialog({ kind: "reverse", entry: e })}>Reverse</button>}</td>
+              <td className="action-row">
+                {open && can("folio.adjust") && adjustable.includes(e) && <button className="btn sm" onClick={() => setDialog({ kind: "adjust", entry: e })}>Adjust</button>}
+                {open && can("folio.adjust") && !e.isReversed && !e.reversesEntryId && e.remainingCents !== 0 && !["payment", "refund", "reversal", "transfer_in", "transfer_out"].includes(e.kind) &&
+                  <button className="btn sm" onClick={() => setDialog({ kind: "reverse", entry: e })}>Reverse</button>}
+              </td>
             </tr>
           ))}
           <tr className="total-row"><td colSpan={3}>Balance</td><td colSpan={2} style={{ textAlign: "right" }}>{dollars(data.balanceCents)}</td><td colSpan={2}></td></tr>
@@ -238,5 +264,116 @@ function ReasonForm({ title, amountMax, busy, onSave, onCancel }: { title: strin
       </Row>
       <Buttons busy={busy} label="Confirm" onCancel={onCancel} />
     </form>
+  );
+}
+
+function AdjustForm({ entries, initial, busy, onSave, onCancel }: { entries: any[]; initial?: any; busy: boolean; onSave: (entryId: string, amountCents: number, reason: string) => void; onCancel: () => void }) {
+  const [id, setId] = useState<string>(initial?.id ?? entries[0]?.id ?? "");
+  const e = entries.find((x) => x.id === id);
+  const [amount, setAmount] = useState(e ? (e.remainingCents / 100).toFixed(2) : "");
+  const [reason, setReason] = useState("");
+  return (
+    <form className="sheet-form" onSubmit={(ev) => { ev.preventDefault(); onSave(id, toCents(amount), reason); }}>
+      <b>Post adjustment (take money off a charge)</b>
+      <Row>
+        <Field label="Charge" wide><select value={id} onChange={(ev) => { setId(ev.target.value); const x = entries.find((y) => y.id === ev.target.value); if (x) setAmount((x.remainingCents / 100).toFixed(2)); }}>
+          {entries.map((x) => <option key={x.id} value={x.id}>{x.businessDate} · {x.description} · {dollars(x.remainingCents)} left</option>)}
+        </select></Field>
+        <Field label="Amount to take off (USD)" hint={e?.kind === "room" ? "Room tax comes off in the same proportion." : undefined}>
+          <input type="number" min="0.01" max={e ? (e.remainingCents / 100).toFixed(2) : undefined} step="0.01" value={amount} onChange={(ev) => setAmount(ev.target.value)} required /></Field>
+        <Field label="Reason"><input value={reason} onChange={(ev) => setReason(ev.target.value)} required minLength={3} placeholder="e.g. noise complaint" /></Field>
+      </Row>
+      <Buttons busy={busy} label="Post adjustment" onCancel={onCancel} />
+    </form>
+  );
+}
+
+function TransferForm({ reservationId, balance, busy, onSave, onCancel }: { reservationId: string; balance: number; busy: boolean; onSave: (b: object) => void; onCancel: () => void }) {
+  const [q, setQ] = useState("");
+  const [target, setTarget] = useState<any>(null);
+  const [amount, setAmount] = useState((balance / 100).toFixed(2));
+  const [reason, setReason] = useState("");
+  const term = q.trim();
+  const found = useLoad<any>(term.length >= 2 ? `/reservation-search?status=live&limit=15&${/^\d+$/.test(term) ? `room=${term}` : `lastName=${encodeURIComponent(term)}`}` : null);
+  const rows = (found.data?.rows ?? []).filter((r: any) => r.id !== reservationId);
+  return (
+    <form className="sheet-form" onSubmit={(e) => { e.preventDefault(); if (target) onSave({ toReservationId: target.id, amountCents: toCents(amount), reason }); }}>
+      <b>Transfer to another guest's folio</b>
+      {!target ? (
+        <>
+          <Field label="Find the guest (last name or room #)"><input value={q} onChange={(e) => setQ(e.target.value)} autoFocus placeholder="e.g. Smith or 212" /></Field>
+          <div className="pick-list">
+            {term.length < 2 ? <small className="muted">Type at least 2 letters or a room number.</small>
+              : !found.data ? <small className="muted">Searching…</small>
+              : !rows.length ? <small className="muted">No reserved or in-house guest found.</small>
+              : rows.map((r: any) => (
+                <button type="button" key={r.id} onClick={() => setTarget(r)}>
+                  <b>{r.lastName}, {r.firstName}</b> <small>{r.roomNumber ? `Room ${r.roomNumber}` : "No room"} · {r.arrivalDate} → {r.departureDate} · balance {dollars(r.balanceCents)}</small>
+                </button>
+              ))}
+          </div>
+          <div className="action-row"><button type="button" className="btn" onClick={onCancel}>Cancel</button></div>
+        </>
+      ) : (
+        <>
+          <p>To <b>{target.firstName} {target.lastName}</b>{target.roomNumber ? `, room ${target.roomNumber}` : ""} <button type="button" className="btn sm" onClick={() => setTarget(null)}>Change</button></p>
+          <Row>
+            <Field label={`Amount (up to ${dollars(balance)})`}><input type="number" min="0.01" max={(balance / 100).toFixed(2)} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
+            <Field label="Reason" wide><input value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} placeholder="e.g. friend is paying" /></Field>
+          </Row>
+          <Buttons busy={busy} label="Transfer" onCancel={onCancel} />
+        </>
+      )}
+    </form>
+  );
+}
+
+/** "How much to pay through a date" or "how far does this amount go", from the nights not charged yet. */
+function PaymentCalculator({ balance, nights, canPay, onPay, onCancel }: { balance: number; nights: any[]; canPay: boolean; onPay: (amountCents: number) => void; onCancel: () => void }) {
+  const [mode, setMode] = useState<"through" | "amount">("through");
+  const [through, setThrough] = useState<string>(nights[Math.min(6, nights.length - 1)]?.date ?? "");
+  const [amount, setAmount] = useState("");
+  const owed = Math.max(0, balance);
+  const nightTotal = (n: any) => n.rateCents + n.taxCents;
+  const checkoutAfter = (d: string) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); };
+  const pretty = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+
+  const throughCents = owed + nights.filter((n) => n.date <= through).reduce((a, n) => a + nightTotal(n), 0);
+  let left = toCents(amount || "0") - owed, covered = 0;
+  if (mode === "amount" && left >= 0) for (const n of nights) { if (left < nightTotal(n)) break; left -= nightTotal(n); covered++; }
+  const payAmount = mode === "through" ? throughCents : toCents(amount || "0");
+
+  return (
+    <div className="sheet-form">
+      <b>Payment calculator</b>
+      <div className="seg" style={{ gridTemplateColumns: "repeat(2, 1fr)", maxWidth: 420 }}>
+        <button type="button" className={mode === "through" ? "active" : ""} onClick={() => setMode("through")}>Pay through a date</button>
+        <button type="button" className={mode === "amount" ? "active" : ""} onClick={() => setMode("amount")}>How far does $ go?</button>
+      </div>
+      <p className="hint">Balance now {dollars(balance)}. {nights.length} night{nights.length === 1 ? "" : "s"} not charged yet (room + tax each).</p>
+      {mode === "through" ? (
+        !nights.length ? <p>No nights left to charge. Pay the balance: <b>{dollars(owed)}</b></p> : (
+          <Row>
+            <Field label="Pay through the night of"><select value={through} onChange={(e) => setThrough(e.target.value)}>
+              {nights.map((n, i) => <option key={n.date} value={n.date}>{pretty(n.date)} ({i + 1} night{i ? "s" : ""}, next pay due {pretty(checkoutAfter(n.date))})</option>)}
+            </select></Field>
+            <Field label="Amount to pay"><input readOnly value={dollars(throughCents)} /></Field>
+          </Row>
+        )
+      ) : (
+        <Row>
+          <Field label="Guest pays (USD)"><input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus /></Field>
+          <Field label="Covers" wide><input readOnly value={
+            !amount ? "" : left < 0 ? `Not enough for the balance (${dollars(-left)} short)`
+            : covered === 0 ? `The balance only, ${dollars(left)} extra`
+            : `Balance + ${covered} night${covered === 1 ? "" : "s"}, through ${pretty(nights[covered - 1].date)} (next pay due ${pretty(checkoutAfter(nights[covered - 1].date))})${left ? `, ${dollars(left)} extra` : ""}`
+          } /></Field>
+        </Row>
+      )}
+      <div className="action-row">
+        {canPay && <button type="button" className="btn primary" disabled={payAmount <= 0} onClick={() => onPay(payAmount)}>Take {dollars(payAmount)} payment</button>}
+        <button type="button" className="btn" onClick={onCancel}>Close</button>
+      </div>
+    </div>
   );
 }
