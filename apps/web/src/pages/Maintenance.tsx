@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, Sheet, useLoad, useMe, useToast } from "../ui";
 
@@ -16,7 +17,7 @@ export function Maintenance() {
   return (
     <>
       <PageHead eyebrow="Operations" title="Maintenance" sub="Work orders. Taking a room out of order removes it from sale until the date you pick."
-        actions={can("maintenance.update") && <button className="btn primary" onClick={() => setEdit({})}>＋ New work order</button>} />
+        actions={can("maintenance.update") && <button className="btn primary" onClick={() => setEdit({})}><Plus size={16} /> New work order</button>} />
       <div className="subnav">{(["open", "done", "all"] as const).map((v) => <button key={v} className={view === v ? "active" : ""} onClick={() => setView(v)}>{v === "open" ? "Open" : v === "done" ? "Finished" : "All"}</button>)}</div>
       <div className="panel">
         {!data.tickets.length ? <div className="empty-note">No work orders here.</div> : (

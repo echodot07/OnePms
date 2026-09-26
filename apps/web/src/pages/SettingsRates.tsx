@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, Sheet, useLoad, useToast } from "../ui";
 
@@ -20,7 +21,7 @@ export function RatesTab() {
       <div className="panel" style={{ marginBottom: 18 }}>
         <div className="panel-head">
           <div><h2>Rate codes</h2><span>New reservations pick the rate automatically by number of nights. Staff can still choose another code.</span></div>
-          <button className="btn" onClick={() => setEdit({ code: "", name: "", autoSelect: false, minNights: 1, maxNights: null, priceUnit: "night", sortOrder: plans.data!.length + 1, isActive: true, prices: {} })}>＋ New rate code</button>
+          <button className="btn" onClick={() => setEdit({ code: "", name: "", autoSelect: false, minNights: 1, maxNights: null, priceUnit: "night", sortOrder: plans.data!.length + 1, isActive: true, prices: {} })}><Plus size={16} /> New rate code</button>
         </div>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>Code</th><th>Name</th><th>Stay length</th>{activeTypes.map((t) => <th key={t.id}>{t.code}</th>)}<th></th></tr></thead>
@@ -157,7 +158,7 @@ export function ListsTab() {
         }}>
           <input className="search-sm" placeholder="Code" value={adding.code} onChange={(e) => setAdding({ ...adding, code: e.target.value })} required maxLength={20} />
           <input className="search-sm" placeholder="Label" value={adding.label} onChange={(e) => setAdding({ ...adding, label: e.target.value })} required />
-          <button className="btn sm">＋ Add</button>
+          <button className="btn sm"><Plus size={16} /> Add</button>
         </form>
       </div>
     </div>

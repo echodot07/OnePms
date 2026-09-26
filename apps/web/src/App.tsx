@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ComponentType } from "react";
+import {
+  BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
+  RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, Wrench,
+} from "lucide-react";
 import { api, longDate, type Me } from "./api";
 import { MeCtx, useMe, useToast } from "./ui";
 import { Login, Setup } from "./pages/Auth";
@@ -18,24 +22,24 @@ import { Import } from "./pages/Import";
 import { Bell } from "./pages/Bell";
 import { Dashboard } from "./pages/Dashboard";
 
-type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
+type NavItem = { id: string; label: string; ico: ComponentType<{ size?: number; strokeWidth?: number }>; perm?: string; ready?: boolean; group?: string };
 
 const NAV: NavItem[] = [
-  { id: "dashboard", label: "Dashboard", ico: "⌂", ready: true },
-  { id: "rooms", label: "Room Rack", ico: "▦", ready: true },
-  { id: "reservations", label: "Reservations", ico: "◫", ready: true, perm: "reservation.view" },
-  { id: "availability", label: "Availability", ico: "▥", ready: true, perm: "rate.view" },
-  { id: "rates", label: "Rates & Restrictions", ico: "$", ready: true, perm: "rate.view" },
-  { id: "channels", label: "Channel Manager", ico: "⇄" },
-  { id: "guests", label: "Guests", ico: "◎", ready: true, perm: "guest.view" },
-  { id: "folios", label: "Folios & Payments", ico: "▤", ready: true, perm: "folio.view" },
-  { id: "housekeeping", label: "Housekeeping", ico: "◇", group: "Operations", ready: true, perm: "housekeeping.view" },
-  { id: "maintenance", label: "Maintenance", ico: "⚙", ready: true, perm: "maintenance.view" },
-  { id: "audit", label: "Night Audit", ico: "☾", ready: true, perm: "night_audit.run" },
-  { id: "reports", label: "Reports", ico: "↗", group: "Management", ready: true, perm: "report.view" },
-  { id: "import", label: "Jonas Import", ico: "⇪", ready: true, perm: "data.import" },
-  { id: "settings", label: "Settings", ico: "⚒", ready: true },
-  { id: "history", label: "Change History", ico: "⟲", ready: true, perm: "audit_log.view" },
+  { id: "dashboard", label: "Dashboard", ico: LayoutDashboard, ready: true },
+  { id: "rooms", label: "Room Rack", ico: BedDouble, ready: true },
+  { id: "reservations", label: "Reservations", ico: CalendarDays, ready: true, perm: "reservation.view" },
+  { id: "availability", label: "Availability", ico: CalendarRange, ready: true, perm: "rate.view" },
+  { id: "rates", label: "Rates & Restrictions", ico: BadgeDollarSign, ready: true, perm: "rate.view" },
+  { id: "channels", label: "Channel Manager", ico: RefreshCcw },
+  { id: "guests", label: "Guests", ico: Users, ready: true, perm: "guest.view" },
+  { id: "folios", label: "Folios & Payments", ico: Receipt, ready: true, perm: "folio.view" },
+  { id: "housekeeping", label: "Housekeeping", ico: Sparkles, group: "Operations", ready: true, perm: "housekeeping.view" },
+  { id: "maintenance", label: "Maintenance", ico: Wrench, ready: true, perm: "maintenance.view" },
+  { id: "audit", label: "Night Audit", ico: MoonStar, ready: true, perm: "night_audit.run" },
+  { id: "reports", label: "Reports", ico: ChartColumn, group: "Management", ready: true, perm: "report.view" },
+  { id: "import", label: "Jonas Import", ico: Upload, ready: true, perm: "data.import" },
+  { id: "settings", label: "Settings", ico: SettingsIcon, ready: true },
+  { id: "history", label: "Change History", ico: ScrollText, ready: true, perm: "audit_log.view" },
 ];
 
 function useHashRoute() {
@@ -84,6 +88,13 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const [section, sub] = route.split("/") as [string, string | undefined];
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  const toggleDark = () => {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try { localStorage.setItem("onepms.theme", next ? "dark" : "light"); } catch { /* private mode */ }
+  };
   const toast = useToast();
   const { me, can } = useMe();
 
@@ -107,7 +118,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
             <div key={n.id} style={{ display: "contents" }}>
               {n.group && <div className="nav-group">{n.group}</div>}
               <a className={`nav-item ${section === n.id ? "active" : ""} ${n.ready ? "" : "soon"}`} href={`#/${n.id}`}>
-                <span className="ico">{n.ico}</span>{n.label}{!n.ready && <em className="soon-tag">Soon</em>}
+                <span className="ico"><n.ico size={18} strokeWidth={1.8} /></span>{n.label}{!n.ready && <em className="soon-tag">Soon</em>}
               </a>
             </div>
           ))}
@@ -117,10 +128,11 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       <main className="main">
         <header className="topbar">
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <button className="icon-btn menu" style={{ display: "none" }} onClick={() => setMenuOpen(true)} aria-label="Menu">☰</button>
+            <button className="icon-btn menu" style={{ display: "none" }} onClick={() => setMenuOpen(true)} aria-label="Menu"><Menu size={18} /></button>
             <div className="property"><b>{me.property.name}</b><span>Business date · {longDate(me.businessDate)}</span></div>
           </div>
           <div className="toptools">
+            <button className="icon-btn" onClick={toggleDark} aria-label={dark ? "Light mode" : "Dark mode"} title={dark ? "Light mode" : "Dark mode"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
             <span className="live-badge" title="Real database. SHR and Shift4 are not connected yet.">Live data · integrations off</span>
             <Bell />
             <div style={{ position: "relative" }}>

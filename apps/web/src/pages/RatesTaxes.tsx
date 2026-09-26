@@ -3,6 +3,7 @@
  * period of identical nights. Nights already charged are locked.
  */
 import { useState } from "react";
+import { BadgePercent, FileSpreadsheet } from "lucide-react";
 import { api, dollars } from "../api";
 import { Loading, useLoad, useMe, useToast } from "../ui";
 
@@ -61,8 +62,8 @@ export function RatesTaxes({ id, onChanged, onTaxExempt }: { id: string; onChang
         </div>
       )}
       <div className="rs-toolbar">
-        <button className="btn sm" onClick={onTaxExempt}>🪄 Guest Tax Exemptions{data.taxExempt ? " (on)" : ""}</button>
-        <button className="btn sm" onClick={exportCsv}>↗ Export to Excel</button>
+        <button className="btn sm" onClick={onTaxExempt}><BadgePercent size={16} /> Guest Tax Exemptions{data.taxExempt ? " (on)" : ""}</button>
+        <button className="btn sm" onClick={exportCsv}><FileSpreadsheet size={16} /> Export to Excel</button>
         <span className="muted" style={{ marginLeft: "auto" }}>Room {dollars(data.totals.roomCents)} · Tax {dollars(data.totals.taxCents)} · <b>Total {dollars(data.totals.roomCents + data.totals.taxCents)}</b></span>
       </div>
       <div className="table-wrap"><table className="data-table compact rt-table">

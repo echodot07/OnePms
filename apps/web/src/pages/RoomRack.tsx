@@ -16,15 +16,16 @@ interface RackRoom {
   outOfOrderReason: string | null;
 }
 
-type Look = { key: string; label: string; color: string };
+/** Room status colors from the OnePMS design system (background, text, border). */
+type Look = { key: string; label: string; color: string; bg: string; text: string };
 const LOOKS: Record<string, Look> = {
-  occupied: { key: "occupied", label: "Occupied", color: "var(--blue)" },
-  arriving: { key: "arriving", label: "Arriving", color: "#7b5cd6" },
-  clean: { key: "clean", label: "Vacant clean", color: "var(--green)" },
-  inspected: { key: "inspected", label: "Inspected", color: "#0b8a64" },
-  dirty: { key: "dirty", label: "Dirty", color: "var(--gold)" },
-  in_progress: { key: "in_progress", label: "Being cleaned", color: "#e08a1e" },
-  ooo: { key: "ooo", label: "Out of order", color: "var(--red)" },
+  occupied: { key: "occupied", label: "Occupied", bg: "#dbeafe", text: "#1e40af", color: "#93c5fd" },
+  arriving: { key: "arriving", label: "Reserved", bg: "#fef3c7", text: "#92400e", color: "#fcd34d" },
+  clean: { key: "clean", label: "Vacant clean", bg: "#dcfce7", text: "#166534", color: "#86efac" },
+  inspected: { key: "inspected", label: "Inspected", bg: "#dcfce7", text: "#166534", color: "#4ade80" },
+  dirty: { key: "dirty", label: "Dirty", bg: "#ffedd5", text: "#9a3412", color: "#fdba74" },
+  in_progress: { key: "in_progress", label: "Being cleaned", bg: "#ede9fe", text: "#5b21b6", color: "#c4b5fd" },
+  ooo: { key: "ooo", label: "Out of order", bg: "#fee2e2", text: "#991b1b", color: "#fca5a5" },
 };
 
 function look(r: RackRoom): Look {
@@ -77,7 +78,7 @@ export function RoomRack() {
         {rooms.map((r) => {
           const l = look(r);
           return (
-            <button key={r.id} className="room" style={{ ["--status" as any]: l.color }} onClick={() => setOpenId(r.id)}>
+            <button key={r.id} className="room" style={{ ["--rbg" as any]: l.bg, ["--rtext" as any]: l.text, ["--rborder" as any]: l.color }} onClick={() => setOpenId(r.id)}>
               <b>{r.number}</b> <small className="rtype">{r.roomTypeCode}</small>
               <span className="rstatus">{l.label}{l.key === "occupied" || l.key === "arriving" ? ` · ${HK_LABEL[r.housekeepingStatus]}` : ""}</span>
               {r.stay && <span className="rguest">{r.stay.guestName}</span>}

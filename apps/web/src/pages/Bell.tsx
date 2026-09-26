@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Bell as BellIcon } from "lucide-react";
 import { api } from "../api";
 import { useLoad } from "../ui";
 
@@ -17,7 +18,7 @@ export function Bell() {
   return (
     <div style={{ position: "relative" }}>
       <button className="icon-btn" aria-label="Alerts" onClick={() => setOpen((v) => !v)}>
-        🔔{data?.unread ? <span className="bell-count">{data.unread}</span> : null}
+        <BellIcon size={18} />{data?.unread ? <span className="bell-count">{data.unread}</span> : null}
       </button>
       {open && (
         <div className="menu-pop bell-pop" onMouseLeave={() => setOpen(false)}>

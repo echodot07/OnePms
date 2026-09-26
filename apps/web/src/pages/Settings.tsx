@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Plus } from "lucide-react";
 import { api } from "../api";
 import { Field, Loading, PageHead, Sheet, Switch, useLoad, useMe, useToast } from "../ui";
 import { ListsTab, RatesTab } from "./SettingsRates";
@@ -188,7 +189,7 @@ function TaxesTab() {
   return (
     <>
       <Panel title={`Room taxes · ${total.toFixed(3)}% total today`} sub="To change a rate, add a new version with a start date. Stays before that date keep the old rate."
-        actions={<button className="btn" onClick={() => setEditing({ mode: "new" })}>＋ New tax</button>}>
+        actions={<button className="btn" onClick={() => setEditing({ mode: "new" })}><Plus size={16} /> New tax</button>}>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>Code</th><th>Name</th><th>Rate</th><th>Long stay</th><th>From</th><th>To</th><th></th></tr></thead>
           <tbody>
@@ -273,7 +274,7 @@ function RoomTypesTab() {
   return (
     <>
       <Panel title="Room types" sub="Codes must match the SHR room mapping."
-        actions={<button className="btn" onClick={() => setEdit({ code: "", name: "", maxOccupancy: 2, isAccessible: false, sortOrder: data.length + 1, isActive: true })}>＋ New room type</button>}>
+        actions={<button className="btn" onClick={() => setEdit({ code: "", name: "", maxOccupancy: 2, isAccessible: false, sortOrder: data.length + 1, isActive: true })}><Plus size={16} /> New room type</button>}>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>Code</th><th>Name</th><th>Rooms</th><th>Max guests</th><th>Accessible</th><th>Status</th><th></th></tr></thead>
           <tbody>{data.map((t) => (
@@ -325,7 +326,7 @@ function RoomsTab() {
       <Panel title={`${rooms.data.filter((r) => r.isActive).length} active rooms`}
         actions={<div style={{ display: "flex", gap: 8 }}>
           <input className="search-sm" placeholder="Find room or type" value={q} onChange={(e) => setQ(e.target.value)} />
-          <button className="btn" onClick={() => setEdit({ number: "", roomTypeId: types.data![0]?.id, floor: null, notes: "", isActive: true })}>＋ New room</button>
+          <button className="btn" onClick={() => setEdit({ number: "", roomTypeId: types.data![0]?.id, floor: null, notes: "", isActive: true })}><Plus size={16} /> New room</button>
         </div>}>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th></th></tr></thead>
@@ -380,7 +381,7 @@ function StaffTab() {
   if (!users.data || !roles.data) return <Loading error={users.error ?? roles.error} />;
   return (
     <>
-      <Panel title="Staff accounts" actions={<button className="btn" onClick={() => setEdit({ email: "", displayName: "", roleId: roles.data!.find((r) => r.name === "Front Desk")?.id ?? roles.data![0]?.id, password: "" })}>＋ Add staff</button>}>
+      <Panel title="Staff accounts" actions={<button className="btn" onClick={() => setEdit({ email: "", displayName: "", roleId: roles.data!.find((r) => r.name === "Front Desk")?.id ?? roles.data![0]?.id, password: "" })}><Plus size={16} /> Add staff</button>}>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Two-factor</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
           <tbody>{users.data.map((u) => (

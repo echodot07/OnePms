@@ -3,6 +3,7 @@
  * toolbar, summary bar, stay details, guest info, billing, profiles, other names.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Plus, X } from "lucide-react";
 import { api, dollars } from "../api";
 import { Loading, useLoad, useMe, useToast } from "../ui";
 import { FolioPanel } from "./FolioPanel";
@@ -516,10 +517,10 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
                 <div key={i} className="rx-inline" style={{ marginBottom: 8 }}>
                   <input placeholder="First name" value={o.firstName} onChange={(e) => set("otherNames", f.otherNames.map((x, j) => (j === i ? { ...x, firstName: e.target.value } : x)))} />
                   <input placeholder="Last name" value={o.lastName} onChange={(e) => set("otherNames", f.otherNames.map((x, j) => (j === i ? { ...x, lastName: e.target.value } : x)))} />
-                  <button type="button" className="btn sm" onClick={() => set("otherNames", f.otherNames.filter((_, j) => j !== i))} aria-label="Remove">✕</button>
+                  <button type="button" className="btn sm" onClick={() => set("otherNames", f.otherNames.filter((_, j) => j !== i))} aria-label="Remove"><X size={16} /></button>
                 </div>
               ))}
-              <button type="button" className="btn sm" onClick={() => set("otherNames", [...f.otherNames, { firstName: "", lastName: f.lastName }])}>＋ Add a guest</button>
+              <button type="button" className="btn sm" onClick={() => set("otherNames", [...f.otherNames, { firstName: "", lastName: f.lastName }])}><Plus size={16} /> Add a guest</button>
             </Card>
           </div>
         </fieldset>
@@ -555,7 +556,7 @@ function GuestSearch({ initial, onPick, onClose }: { initial: string; onPick: (g
   const results = useLoad<any[]>(q.trim().length >= 2 ? `/guests?q=${encodeURIComponent(q.trim())}` : null);
   return (
     <div className="guest-pop">
-      <div className="with-btn"><input autoFocus value={q} placeholder="Name, phone or email" onChange={(e) => setQ(e.target.value)} /><button type="button" className="x-btn" onClick={onClose}>✕</button></div>
+      <div className="with-btn"><input autoFocus value={q} placeholder="Name, phone or email" onChange={(e) => setQ(e.target.value)} /><button type="button" className="x-btn" onClick={onClose}><X size={16} /></button></div>
       <div className="pick-list">
         {q.trim().length < 2 ? <p className="muted">Type at least 2 letters.</p> : !results.data ? <p className="muted">Searching…</p> : !results.data.length ? <p className="muted">No returning guest found.</p> :
           results.data.map((g) => (

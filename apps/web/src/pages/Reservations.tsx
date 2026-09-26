@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { BedDouble, Columns3, FileSpreadsheet, Footprints, Plus, RotateCw } from "lucide-react";
 import { api, dollars } from "../api";
 import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { ReservationEditor } from "./ReservationEditor";
@@ -80,8 +81,8 @@ function ReservationSearch({ query }: { query: string | null }) {
             <button className="btn sm" onClick={() => quick({ departureFrom: bd, departureTo: bd, status: "not_cancelled" })}>Departures today</button>
             <button className="btn sm" onClick={() => quick({ arrivalFrom: addDays(bd, 1), status: "confirmed", sort: "arrival" })}>Upcoming</button>
             {can("reservation.create") && <>
-              <a className="btn sm" href="#/reservations/walkin">🚶 Walk-in</a>
-              <a className="btn sm primary" href="#/reservations/new">＋ New</a>
+              <a className="btn sm" href="#/reservations/walkin"><Footprints size={16} /> Walk-in</a>
+              <a className="btn sm primary" href="#/reservations/new"><Plus size={16} /> New</a>
             </>}
           </div>
         </div>
@@ -189,10 +190,10 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
   return (
     <div className="panel">
       <div className="rs-toolbar">
-        <button className="btn sm" onClick={reload}>⟳ Reload</button>
-        <button className={`btn sm ${showCols ? "primary" : ""}`} onClick={() => setShowCols(!showCols)}>▦ Search Options</button>
-        {can("reservation.modify") && <button className="btn sm" onClick={() => setPreAssign(true)} disabled={!rows.length}>🛏 Pre-Assign Rooms</button>}
-        <button className="btn sm" onClick={exportCsv} disabled={!rows.length}>↗ Export to Excel</button>
+        <button className="btn sm" onClick={reload}><RotateCw size={16} /> Reload</button>
+        <button className={`btn sm ${showCols ? "primary" : ""}`} onClick={() => setShowCols(!showCols)}><Columns3 size={16} /> Search Options</button>
+        {can("reservation.modify") && <button className="btn sm" onClick={() => setPreAssign(true)} disabled={!rows.length}><BedDouble size={16} /> Pre-Assign Rooms</button>}
+        <button className="btn sm" onClick={exportCsv} disabled={!rows.length}><FileSpreadsheet size={16} /> Export to Excel</button>
         {data?.more && <span className="pill orange">More results than shown. Raise "Results" or narrow the search.</span>}
       </div>
       {showCols && (
@@ -271,7 +272,7 @@ function PreAssign({ ids, onDone }: { ids: string[]; onDone: () => void }) {
       <h2 style={{ margin: "2px 0 4px" }}>{plan.length} reservation{plan.length === 1 ? "" : "s"} without a room</h2>
       <p className="muted" style={{ marginTop: 0 }}>Rooms are suggested so no two overlapping stays share one; today's arrivals get clean rooms first. Change any pick, then assign.</p>
       <div className="action-row" style={{ marginBottom: 10 }}>
-        <button className="btn sm" onClick={load} disabled={busy}>↻ Suggest again</button>
+        <button className="btn sm" onClick={load} disabled={busy}><RotateCw size={16} /> Suggest again</button>
         <button className="btn sm" onClick={() => setPick({})} disabled={busy}>Clear all picks</button>
       </div>
       <div className="table-wrap"><table className="data-table compact">

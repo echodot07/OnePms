@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { ArrowLeftRight, Banknote, Calculator, CreditCard, Plus, RotateCw, SquarePen } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, useLoad, useMe, useToast } from "../ui";
 
@@ -41,18 +42,18 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
       </div>
 
       <div className="folio-toolbar">
-        <button className="btn sm" disabled={!open || !can("folio.post")} onClick={() => setDialog({ kind: "charge" })}>➕ Post Charge</button>
-        <button className="btn sm" disabled={!open || !can("payment.take")} onClick={() => setDialog({ kind: "pay" })}>💵 Post Payment</button>
-        <button className="btn sm" disabled={!open || !can("folio.adjust") || !adjustable.length} onClick={() => setDialog({ kind: "adjust" })} title={adjustable.length ? "" : "No charges to adjust"}>◐ Post Adjustment</button>
-        <button className="btn sm" disabled={!open || !can("folio.adjust") || data.balanceCents <= 0} onClick={() => setDialog({ kind: "transfer" })} title={data.balanceCents > 0 ? "" : "Nothing owed to transfer"}>⇄ Transfer</button>
-        <button className="btn sm" disabled={!open} onClick={() => setDialog({ kind: "calc" })}>🧮 Payment Calculator</button>
-        <button className="btn sm" disabled={!open || !can("payment.take")} onClick={() => setDialog({ kind: "authorize" })}>💳 Authorize Card</button>
+        <button className="btn sm" disabled={!open || !can("folio.post")} onClick={() => setDialog({ kind: "charge" })}><Plus size={16} /> Post Charge</button>
+        <button className="btn sm" disabled={!open || !can("payment.take")} onClick={() => setDialog({ kind: "pay" })}><Banknote size={16} /> Post Payment</button>
+        <button className="btn sm" disabled={!open || !can("folio.adjust") || !adjustable.length} onClick={() => setDialog({ kind: "adjust" })} title={adjustable.length ? "" : "No charges to adjust"}><SquarePen size={16} /> Post Adjustment</button>
+        <button className="btn sm" disabled={!open || !can("folio.adjust") || data.balanceCents <= 0} onClick={() => setDialog({ kind: "transfer" })} title={data.balanceCents > 0 ? "" : "Nothing owed to transfer"}><ArrowLeftRight size={16} /> Transfer</button>
+        <button className="btn sm" disabled={!open} onClick={() => setDialog({ kind: "calc" })}><Calculator size={16} /> Payment Calculator</button>
+        <button className="btn sm" disabled={!open || !can("payment.take")} onClick={() => setDialog({ kind: "authorize" })}><CreditCard size={16} /> Authorize Card</button>
         <span className="folio-range">Results between
           <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" /> and
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
           {(from || to) && <button className="btn sm" onClick={() => { setFrom(""); setTo(""); }}>All</button>}
         </span>
-        <button className="btn sm" onClick={onChanged}>⟳ Reload</button>
+        <button className="btn sm" onClick={onChanged}><RotateCw size={16} /> Reload</button>
         <button className="btn sm" disabled title="Company billing is off for now">Routing ⚙</button>
         <span className={`folio-bal ${data.balanceCents > 0 ? "due" : data.balanceCents < 0 ? "credit" : ""}`}>Balance <b>{dollars(data.balanceCents)}</b></span>
       </div>

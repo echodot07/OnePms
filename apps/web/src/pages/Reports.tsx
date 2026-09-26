@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { Printer } from "lucide-react";
 import { dollars, longDate } from "../api";
 import { Loading, PageHead, useLoad, useMe } from "../ui";
 
@@ -57,7 +58,7 @@ function Manager() {
       <div className="filterbar">
         <div className="field sm"><label>Day</label><input type="date" value={date} max={me.businessDate} onChange={(e) => setDate(e.target.value)} /></div>
         <Csv href={`/reports/manager?date=${date}`} />
-        <button className="btn" onClick={() => window.print()}>🖨 Print</button>
+        <button className="btn" onClick={() => window.print()}><Printer size={16} /> Print</button>
       </div>
       {!r ? <Loading error={error} /> : <>
         {!r.dayClosed && <div className="info-box" style={{ marginBottom: 14 }}>⚠️ {longDate(r.date)} isn't closed yet. Room figures are what's <b>expected</b> tonight; they post at Close day.</div>}

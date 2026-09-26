@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Plus, RotateCw } from "lucide-react";
 import { api, longDate } from "../api";
 import { Loading, PageHead, useLoad, useMe, useToast } from "../ui";
 
@@ -50,7 +51,7 @@ export function Housekeeping() {
     <>
       <PageHead eyebrow={longDate(data.date)} title="Housekeeping"
         sub={`${counts.dirty} dirty · ${counts.cleaning} being cleaned · ${counts.clean} clean · ${counts.inspected} inspected · stayover clean every ${data.stayoverServiceDays} night${data.stayoverServiceDays === 1 ? "" : "s"}`}
-        actions={can("housekeeping.update") && <button className="btn primary" disabled={!!busy} onClick={() => run("gen", "POST", "/housekeeping/generate", {}, "Today's list is ready")}>⟳ Build today's list</button>} />
+        actions={can("housekeeping.update") && <button className="btn primary" disabled={!!busy} onClick={() => run("gen", "POST", "/housekeeping/generate", {}, "Today's list is ready")}><RotateCw size={16} /> Build today's list</button>} />
       <div className="subnav">
         {([["todo", "To do"], ["mine", "My rooms"], ["dirty", "Dirty"], ["all", "All rooms"]] as const).map(([k, l]) =>
           <button key={k} className={filter === k ? "active" : ""} onClick={() => setFilter(k)}>{l}</button>)}
@@ -69,7 +70,7 @@ export function Housekeeping() {
               <div className="hk-occ"><span className={`pill ${occ.cls}`}>{occ.label}</span> {r.guest && <small>{r.guest}</small>}
                 {r.arrivingGuest && <small className="muted"> · then {r.arrivingGuest} arrives</small>}</div>
               {r.tasks.length === 0 && can("housekeeping.update") && r.serviceStatus === "in_service" && (
-                <button className="btn sm" disabled={!!busy} onClick={() => run(r.id, "POST", "/housekeeping/tasks", { roomId: r.id, taskType: r.occupancy === "stayover" ? "stayover" : "checkout_clean" }, `Task added for ${r.number}`)}>＋ Add task</button>
+                <button className="btn sm" disabled={!!busy} onClick={() => run(r.id, "POST", "/housekeeping/tasks", { roomId: r.id, taskType: r.occupancy === "stayover" ? "stayover" : "checkout_clean" }, `Task added for ${r.number}`)}><Plus size={16} /> Add task</button>
               )}
               {r.tasks.map((t: any) => (
                 <div key={t.id} className="hk-task">

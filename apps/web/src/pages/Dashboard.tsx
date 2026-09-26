@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, dollars } from "../api";
 import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
+import { ArrowLeftFromLine, ArrowRightToLine, BedDouble, DollarSign, Footprints, Percent, Plus, RotateCw, X } from "lucide-react";
 import { PayForm } from "./FolioPanel";
 import { addDays, searchLink } from "./Reservations";
 
@@ -25,12 +26,12 @@ export function Dashboard() {
       <div className="dash-bar">
         <h1>Bookings</h1>
         <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
-        <button className="btn sm" onClick={reload} title="Refresh">⟳</button>
+        <button className="btn sm" onClick={reload} title="Refresh" aria-label="Refresh"><RotateCw /></button>
         {date !== me.businessDate && <button className="btn sm" onClick={() => setDate(me.businessDate)}>Back to today</button>}
         <span className="muted" style={{ marginLeft: "auto" }}>Business date {me.businessDate}</span>
         {can("reservation.create") && <>
-          <a className="btn walkin-btn" href="#/reservations/walkin">🚶 Walk-in</a>
-          <a className="btn" href="#/reservations/new">＋ New Reservation</a>
+          <a className="btn walkin-btn" href="#/reservations/walkin"><Footprints /> Walk-in</a>
+          <a className="btn" href="#/reservations/new"><Plus /> New Reservation</a>
         </>}
       </div>
       {!data ? <Loading error={error} /> : <>
@@ -51,15 +52,15 @@ function Tiles({ t, date }: { t: any; date: string }) {
   const line = (label: string, v: string | number) => <div className="dash-line"><span>{label}</span><b>{v}</b></div>;
   return (
     <div className="dash-tiles">
-      <a className="dash-tile t-arr" href={searchLink({ arrivalFrom: date, arrivalTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico">➜</span><div><h3>Arrivals</h3><div className="dash-num">{t.arrivals.due}</div></div></div>
+      <a className="dash-tile t-arr" href={searchLink({ arrivalFrom: date, arrivalTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><ArrowRightToLine /></span><div><h3>Arrivals</h3><div className="dash-num">{t.arrivals.due}</div></div></div>
         {line("Transient", t.arrivals.transient)}{line("Group", t.arrivals.group)}{line("Checked in today", t.arrivals.done)}</a>
-      <a className="dash-tile t-dep" href={searchLink({ departureFrom: date, departureTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico">⬅</span><div><h3>Departures</h3><div className="dash-num">{t.departures.due}</div></div></div>
+      <a className="dash-tile t-dep" href={searchLink({ departureFrom: date, departureTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><ArrowLeftFromLine /></span><div><h3>Departures</h3><div className="dash-num">{t.departures.due}</div></div></div>
         {line("Transient", t.departures.transient)}{line("Group", t.departures.group)}{line("Checked out today", t.departures.done)}</a>
-      <a className="dash-tile t-stay" href={searchLink({ arrivalTo: addDays(date, -1), departureFrom: next, status: "live" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico">🛏</span><div><h3>Stayovers</h3><div className="dash-num">{t.stayovers.count}</div></div></div>
+      <a className="dash-tile t-stay" href={searchLink({ arrivalTo: addDays(date, -1), departureFrom: next, status: "live" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><BedDouble /></span><div><h3>Stayovers</h3><div className="dash-num">{t.stayovers.count}</div></div></div>
         {line("Transient", t.stayovers.transient)}{line("Group", t.stayovers.group)}</a>
-      <a className="dash-tile t-occ" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico">%</span><div><h3>Occupancy</h3><div className="dash-num">{t.occupancy.percent.toFixed(2)}</div></div></div>
+      <a className="dash-tile t-occ" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><Percent /></span><div><h3>Occupancy</h3><div className="dash-num">{t.occupancy.percent.toFixed(2)}%</div></div></div>
         {line("Left to sell / Sold", `${t.occupancy.leftToSell} / ${t.occupancy.sold}`)}{line("Out of order", t.occupancy.outOfOrder)}{line("Adults / Children", `${t.occupancy.adults} / ${t.occupancy.children}`)}</a>
-      <a className="dash-tile t-rate" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico">▦</span><div><h3>Tonight's Rate</h3><div className="dash-num">{t.revenue.barCents == null ? "—" : dollars(t.revenue.barCents)}</div></div></div>
+      <a className="dash-tile t-rate" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><DollarSign /></span><div><h3>Tonight's Rate</h3><div className="dash-num">{t.revenue.barCents == null ? "—" : dollars(t.revenue.barCents)}</div></div></div>
         {line("ADR", dollars(t.revenue.adrCents))}{line("RevPAR", dollars(t.revenue.revparCents))}{line("Projected Rev", dollars(t.revenue.projectedCents))}</a>
     </div>
   );
@@ -69,7 +70,7 @@ function Search({ q, setQ }: { q: string; setQ: (v: string) => void }) {
   return (
     <div className="dash-search">
       <input placeholder="Name, Room #" value={q} onChange={(e) => setQ(e.target.value)} />
-      {q && <button className="btn sm" onClick={() => setQ("")} aria-label="Clear">✕</button>}
+      {q && <button className="btn sm" onClick={() => setQ("")} aria-label="Clear"><X size={16} /></button>}
     </div>
   );
 }

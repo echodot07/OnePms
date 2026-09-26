@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, useLoad, useMe, useToast } from "../ui";
 import { startReservationFor } from "./ReservationEditor";
@@ -22,7 +23,7 @@ function GuestList() {
   return (
     <>
       <PageHead eyebrow="Front desk" title="Guests" sub="Profiles, stay history and do-not-rent list."
-        actions={can("guest.edit") && <a className="btn primary" href="#/guests/new">＋ New guest</a>} />
+        actions={can("guest.edit") && <a className="btn primary" href="#/guests/new"><Plus size={16} /> New guest</a>} />
       <div className="room-toolbar">
         <div className="subnav" style={{ margin: 0 }}>
           {[["recent", "Recent"], ["in_house", "In house"], ["vip", "VIP"], ["do_not_rent", "Do not rent"]].map(([k, l]) =>
@@ -96,7 +97,7 @@ function GuestProfile({ id }: { id: string | null }) {
         sub={id ? [data.guest.inHouse ? "In house now" : null, data.guest.source === "jonas_import" ? "Imported from Jonas" : null].filter(Boolean).join(" · ") || undefined : undefined}
         actions={<>
           <a className="btn" href="#/guests">← All guests</a>
-          {id && can("reservation.create") && !data.guest.isDoNotRent && <button className="btn primary" onClick={() => startReservationFor(data.guest)}>＋ New reservation</button>}
+          {id && can("reservation.create") && !data.guest.isDoNotRent && <button className="btn primary" onClick={() => startReservationFor(data.guest)}><Plus size={16} /> New reservation</button>}
         </>} />
       {id && data.guest.isDoNotRent && <div className="form-error" style={{ marginBottom: 14 }}>⛔ Do not rent: {data.guest.doNotRentReason}</div>}
       {t && (
