@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
@@ -91,8 +92,17 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   const toggleDark = () => {
     const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
+    const root = document.documentElement;
+    // Switch every color at the same instant (no per-button fades), then cross-fade the whole screen once.
+    const apply = () => {
+      root.classList.add("theme-switching");
+      root.classList.toggle("dark", next);
+      flushSync(() => setDark(next));
+      void root.offsetWidth;
+      requestAnimationFrame(() => root.classList.remove("theme-switching"));
+    };
+    const vt = (document as any).startViewTransition;
+    if (vt && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) vt.call(document, apply); else apply();
     try { localStorage.setItem("onepms.theme", next ? "dark" : "light"); } catch { /* private mode */ }
   };
   const toast = useToast();

@@ -93,6 +93,9 @@ a { color: var(--primary); }
 .muted, small.muted { color: var(--text-secondary); }
 .hint { color: var(--text-secondary); font-size: 12px; }
 * { transition-duration: 150ms; }
+/* Light/dark switch: everything changes together, then one smooth cross-fade of the whole screen. */
+html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 280ms; animation-timing-function: ease-in-out; }
 
 /* ---------------------------------------------------------------- Layout */
 .sidebar {
