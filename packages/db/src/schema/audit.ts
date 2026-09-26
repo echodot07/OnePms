@@ -128,7 +128,14 @@ export const importBatches = pgTable("import_batches", {
   sourceTotals: jsonb("source_totals").notNull().default({}),
   importedTotals: jsonb("imported_totals"),
   status: text("status").notNull().default("staged"), // staged | validated | imported | rejected
+  headers: jsonb("headers").notNull().default([]),
+  /** OnePMS field → column name in the export. */
+  mapping: jsonb("mapping").notNull().default({}),
+  options: jsonb("options").notNull().default({}),
+  /** Where the untouched original file is kept. */
+  originalFile: text("original_file"),
   importedBy: uuid("imported_by").references(() => users.id),
+  importedAt: tstz("imported_at"),
   createdAt: createdAt(),
 });
 

@@ -12,6 +12,10 @@ import { ForcedMfaSetup } from "./pages/Mfa";
 import { Housekeeping } from "./pages/Housekeeping";
 import { Maintenance } from "./pages/Maintenance";
 import { Reports } from "./pages/Reports";
+import { Guests } from "./pages/Guests";
+import { Availability, RatesCalendar } from "./pages/Calendars";
+import { Import } from "./pages/Import";
+import { Bell } from "./pages/Bell";
 
 type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
 
@@ -19,15 +23,16 @@ const NAV: NavItem[] = [
   { id: "dashboard", label: "Dashboard", ico: "⌂" },
   { id: "rooms", label: "Room Rack", ico: "▦", ready: true },
   { id: "reservations", label: "Reservations", ico: "◫", ready: true, perm: "reservation.view" },
-  { id: "availability", label: "Availability", ico: "▥" },
-  { id: "rates", label: "Rates & Quote", ico: "$" },
+  { id: "availability", label: "Availability", ico: "▥", ready: true, perm: "rate.view" },
+  { id: "rates", label: "Rates & Restrictions", ico: "$", ready: true, perm: "rate.view" },
   { id: "channels", label: "Channel Manager", ico: "⇄" },
-  { id: "guests", label: "Guests", ico: "◎" },
+  { id: "guests", label: "Guests", ico: "◎", ready: true, perm: "guest.view" },
   { id: "folios", label: "Folios & Payments", ico: "▤", ready: true, perm: "folio.view" },
   { id: "housekeeping", label: "Housekeeping", ico: "◇", group: "Operations", ready: true, perm: "housekeeping.view" },
   { id: "maintenance", label: "Maintenance", ico: "⚙", ready: true, perm: "maintenance.view" },
   { id: "audit", label: "Night Audit", ico: "☾", ready: true, perm: "night_audit.run" },
   { id: "reports", label: "Reports", ico: "↗", group: "Management", ready: true, perm: "report.view" },
+  { id: "import", label: "Jonas Import", ico: "⇪", ready: true, perm: "data.import" },
   { id: "settings", label: "Settings", ico: "⚒", ready: true },
   { id: "history", label: "Change History", ico: "⟲", ready: true, perm: "audit_log.view" },
 ];
@@ -116,6 +121,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           </div>
           <div className="toptools">
             <span className="live-badge" title="Real database. SHR and Shift4 are not connected yet.">Live data · integrations off</span>
+            <Bell />
             <div style={{ position: "relative" }}>
               <button className="avatar" onClick={() => setProfileOpen((v) => !v)} aria-label="Account">{initials}</button>
               {profileOpen && (
@@ -137,6 +143,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "housekeeping" && can("housekeeping.view") && <Housekeeping />}
           {section === "maintenance" && can("maintenance.view") && <Maintenance />}
           {section === "reports" && can("report.view") && <Reports tab={sub} />}
+          {section === "guests" && can("guest.view") && <Guests sub={sub} />}
+          {section === "availability" && can("rate.view") && <Availability tab={sub} />}
+          {section === "rates" && can("rate.view") && <RatesCalendar />}
+          {section === "import" && can("data.import") && <Import sub={sub} />}
           {section === "settings" && <Settings tab={sub} />}
           {section === "history" && can("audit_log.view") && <History />}
           {item && !item.ready && <ComingSoon label={item.label} />}

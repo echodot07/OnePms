@@ -57,6 +57,20 @@
       "when": 1790381938125,
       "tag": "0007_housekeeping",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790392622449,
+      "tag": "0008_auto_close",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1790392780740,
+      "tag": "0009_jonas_import",
+      "breakpoints": true
     }
   ]
 }

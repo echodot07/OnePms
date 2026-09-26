@@ -178,6 +178,29 @@ export async function withTax(db: Db, propertyId: string, nights: { date: string
   });
 }
 
+/**
+ * Why a stay can't be sold under the restrictions calendar (empty = fine).
+ * Rows for "all rate codes" and for this rate code both count.
+ */
+export async function restrictionProblems(db: Db, propertyId: string, roomTypeId: string, ratePlanId: string | null, arrival: string, departure: string) {
+  const nights = nightsBetween(arrival, departure);
+  const dates = [...nights, departure];
+  const rows = await db.select().from(s.rateRestrictions).where(and(
+    eq(s.rateRestrictions.propertyId, propertyId), eq(s.rateRestrictions.roomTypeId, roomTypeId), inArray(s.rateRestrictions.stayDate, dates),
+    ratePlanId ? or(isNull(s.rateRestrictions.ratePlanId), eq(s.rateRestrictions.ratePlanId, ratePlanId)) : isNull(s.rateRestrictions.ratePlanId),
+  ));
+  const out: string[] = [];
+  const stop = rows.filter((r) => r.stopSell && nights.includes(r.stayDate)).map((r) => r.stayDate).sort();
+  if (stop.length) out.push(`Stop-sell on ${stop.join(", ")}`);
+  if (rows.some((r) => r.closedToArrival && r.stayDate === arrival)) out.push(`Closed to arrival on ${arrival}`);
+  if (rows.some((r) => r.closedToDeparture && r.stayDate === departure)) out.push(`Closed to departure on ${departure}`);
+  const min = Math.max(0, ...rows.filter((r) => r.stayDate === arrival && r.minStay).map((r) => r.minStay!));
+  if (min > nights.length) out.push(`Minimum stay is ${min} nights when arriving ${arrival}`);
+  const max = Math.min(Infinity, ...rows.filter((r) => r.stayDate === arrival && r.maxStay).map((r) => r.maxStay!));
+  if (max < nights.length) out.push(`Maximum stay is ${max} nights when arriving ${arrival}`);
+  return out;
+}
+
 export const totals = (q: NightQuote[]) => {
   const roomCents = q.reduce((a, n) => a + n.rateCents, 0);
   const taxCents = q.reduce((a, n) => a + n.taxCents, 0);

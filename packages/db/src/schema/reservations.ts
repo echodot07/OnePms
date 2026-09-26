@@ -101,6 +101,8 @@ export const reservations = pgTable(
     /** SHR / OTA references for matching modifications and cancellations. */
     crsConfirmation: text("crs_confirmation"),
     otaConfirmation: text("ota_confirmation"),
+    /** Confirmation number from Jonas Chorum, for imported reservations. */
+    legacyConfirmation: text("legacy_confirmation"),
     specialRequests: text("special_requests"),
     cancelledAt: tstz("cancelled_at"),
     cancellationReason: text("cancellation_reason"),
@@ -115,6 +117,7 @@ export const reservations = pgTable(
   (t) => [
     uniqueIndex("reservations_property_conf_uq").on(t.propertyId, t.confirmationNumber),
     uniqueIndex("reservations_crs_conf_uq").on(t.propertyId, t.crsConfirmation),
+    uniqueIndex("reservations_legacy_conf_uq").on(t.propertyId, t.legacyConfirmation),
     index("reservations_arrival_idx").on(t.propertyId, t.arrivalDate),
     index("reservations_departure_idx").on(t.propertyId, t.departureDate),
     index("reservations_status_idx").on(t.propertyId, t.status),

@@ -79,6 +79,17 @@ const detailPayload = (f: Form) => ({
 /** Set by "Copy reservation" and read once by the next new-reservation screen. */
 let copySource: Partial<Form> | null = null;
 
+/** Opens a new reservation with this guest already filled in (from the Guests page). */
+export function startReservationFor(g: any) {
+  copySource = {
+    guestId: g.id, firstName: g.firstName, lastName: g.lastName, phone: g.phone ?? "", email: g.email ?? "", address: g.address ?? "",
+    city: g.city ?? "", region: g.region ?? "", postalCode: g.postalCode ?? "", country: g.country ?? "US", phoneType: g.phoneType ?? "",
+    vipCode: g.vipCode ?? "", idType: g.idType ?? "", idLast4: g.idLast4 ?? null, emailOptOut: !!g.emailOptOut, communicationOptIn: !!g.communicationOptIn,
+    doNotShare: !!g.doNotShare, isPrivate: !!g.isPrivate, paymentType: g.defaultPaymentType ?? "",
+  };
+  window.location.hash = "#/reservations/new";
+}
+
 // ================================================================ Screen
 export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: boolean }) {
   const { me, can } = useMe();
@@ -91,6 +102,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const [panel, setPanel] = useState<null | "rates" | "log" | "folio">(null);
   const folio = useLoad<any>(id && can("folio.view") ? `/reservations/${id}/folio` : null);
   const [guestSearch, setGuestSearch] = useState(false);
+  const [overrideRestrictions, setOverrideRestrictions] = useState(false);
   const guestRef = useRef<HTMLDivElement>(null);
 
   // Load form
@@ -156,6 +168,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
           arrivalDate: f.arrivalDate, departureDate: f.departureDate, roomTypeId: f.roomTypeId, roomId: f.roomId || null,
           channel: f.walkIn ? "walk_in" : f.sourceCode === "PHONE" ? "phone" : "direct",
           ratePlanId: f.ratePlanId || null, rateOverrideCents: overrideCents, checkInNow: f.walkIn,
+          overrideRestrictions,
         });
         toast(f.walkIn ? `Walk-in checked in · ${res.confirmationNumber}` : `Saved · confirmation ${res.confirmationNumber}`);
         window.location.hash = close ? "#/reservations" : `#/reservations/${res.id}`;
@@ -364,7 +377,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
               <option value="">Room Type</option>
               {(avail.data?.types ?? []).map((t: any) => (
                 <option key={t.id} value={t.id} disabled={(t.available <= 0 && t.id !== saved?.roomTypeId) || f.adults + f.children > t.maxOccupancy}>
-                  {t.code} · {t.available} left{t.quote ? ` · ${dollars(t.quote.avgRateCents)}` : " · no rate"}
+                  {t.code} · {t.available} left{t.quote ? ` · ${dollars(t.quote.avgRateCents)}` : " · no rate"}{t.restrictions?.length ? " · ⛔ restricted" : ""}
                 </option>
               ))}
             </select>
@@ -384,6 +397,12 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
             </div>
           </L>
         </div>
+        {isNew && typeRow?.restrictions?.length > 0 && (
+          <div className="form-error" style={{ marginBottom: 10 }}>
+            ⛔ {typeRow.restrictions.join(" · ")}
+            {can("rate.override") && <label className="check" style={{ marginTop: 6 }}><input type="checkbox" checked={overrideRestrictions} onChange={(e) => setOverrideRestrictions(e.target.checked)} /> Book anyway (manager override)</label>}
+          </div>
+        )}
         <div className="res-grid stay">
           <div><button type="button" className="btn sm" onClick={autoAssign} disabled={!f.roomTypeId}>Auto Assign</button></div>
           <L label="Private Profile"><input type="checkbox" checked={f.isPrivate} onChange={(e) => set("isPrivate", e.target.checked)} /></L>

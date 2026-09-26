@@ -10,7 +10,7 @@ import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import { addDays, maxDate, minDate, nightsBetween } from "../domain/dates.js";
 import { applyDepositToFolio, captureDepositHold, folioBalance, getOrCreateFolio, openShiftFor, postNights, returnDepositNow } from "../domain/folio.js";
-import { adjustInventory, availability, nightlyRates, pickRatePlan, ratePlansWithPrices, totals, withTax } from "../domain/stay.js";
+import { adjustInventory, availability, nightlyRates, pickRatePlan, ratePlansWithPrices, restrictionProblems, totals, withTax } from "../domain/stay.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
 const Id = z.object({ id: z.uuid() });
@@ -59,10 +59,12 @@ const CreateBody = DetailFields.extend({
   ratePlanId: opt(z.uuid()),
   rateOverrideCents: opt(z.number().int().min(0).max(10_000_00)),
   checkInNow: z.boolean().optional(),
+  /** Book despite stop-sell / min stay / closed dates (managers only). */
+  overrideRestrictions: z.boolean().optional(),
 });
 
 const CONF_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const newConfirmation = () => "H" + [...randomBytes(7)].map((b) => CONF_ALPHABET[b % CONF_ALPHABET.length]).join("");
+export const newConfirmation = () => "H" + [...randomBytes(7)].map((b) => CONF_ALPHABET[b % CONF_ALPHABET.length]).join("");
 const pgCode = (e: any) => e?.cause?.code ?? e?.code;
 const last4 = (v: string | null | undefined) => (v ? v.replace(/[^0-9A-Za-z]/g, "").slice(-4) || null : v);
 
@@ -89,15 +91,16 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const rows = await Promise.all(types.map(async (t) => {
       const chosen = q.ratePlanId ? { plan: plans.find((p) => p.id === q.ratePlanId) ?? null, warning: null } : pickRatePlan(plans, nights.length, t.id);
       const plan = chosen.plan;
+      const restrictions = await restrictionProblems(db, auth.propertyId, t.id, plan?.id ?? null, q.arrival, q.departure);
       if (!plan || (plan.prices[t.id] == null && q.rateOverrideCents == null)) {
-        return { ...t, ratePlan: plan && { id: plan.id, code: plan.code, name: plan.name }, warning: chosen.warning, quote: null };
+        return { ...t, ratePlan: plan && { id: plan.id, code: plan.code, name: plan.name }, warning: chosen.warning, restrictions, quote: null };
       }
       const priced = q.rateOverrideCents != null
         ? nights.map((date) => ({ date, rateCents: q.rateOverrideCents! }))
         : await nightlyRates(db, auth.propertyId, t.id, nights, plan.id);
       const quote = await withTax(db, auth.propertyId, priced);
       const tot = totals(quote);
-      return { ...t, ratePlan: { id: plan.id, code: plan.code, name: plan.name }, warning: chosen.warning, quote: { ...tot, avgRateCents: Math.round(tot.roomCents / nights.length) } };
+      return { ...t, ratePlan: { id: plan.id, code: plan.code, name: plan.name }, warning: chosen.warning, restrictions, quote: { ...tot, avgRateCents: Math.round(tot.roomCents / nights.length) } };
     }));
     return { nights: nights.length, plans: plans.filter((p) => p.isActive).map((p) => ({ id: p.id, code: p.code, name: p.name, minNights: p.minNights, maxNights: p.maxNights })), types: rows };
   });
@@ -213,6 +216,10 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const rates = b.rateOverrideCents != null
       ? nights.map((date) => ({ date, rateCents: b.rateOverrideCents! }))
       : await nightlyRates(db, auth.propertyId, b.roomTypeId, nights, plan.id);
+
+    const problems = await restrictionProblems(db, auth.propertyId, b.roomTypeId, plan.id, b.arrivalDate, b.departureDate);
+    if (problems.length && !b.overrideRestrictions) throw new HttpError(409, `Not sellable: ${problems.join("; ")}. A manager can override.`);
+    if (problems.length && !auth.permissions.has("rate.override")) throw new HttpError(403, `Only a manager can override: ${problems.join("; ")}`);
 
     return db.transaction(async (tx) => {
       const guestId = await upsertGuest(tx, auth, b.guest, b.saveDefaultPayment ? b.paymentType ?? null : undefined);

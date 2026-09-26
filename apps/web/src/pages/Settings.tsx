@@ -85,7 +85,7 @@ function HotelTab() {
     const ok = await save("PATCH", "/property", {
       name: f.name, timezone: f.timezone, addressLine1: f.addressLine1 || null, city: f.city || null, region: f.region || null,
       postalCode: f.postalCode || null, checkInTime: f.checkInTime, checkOutTime: f.checkOutTime, nightAuditTime: f.nightAuditTime,
-      mfaRequired: f.mfaRequired, stayoverServiceDays: Number(f.stayoverServiceDays), overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
+      mfaRequired: f.mfaRequired, autoCloseEnabled: f.autoCloseEnabled, autoNoShow: f.autoNoShow, stayoverServiceDays: Number(f.stayoverServiceDays), overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
       securityDepositCents: cents, depositReturnPolicy: f.depositReturnPolicy, shrHotelCode: f.shrHotelCode || null,
     }, "Hotel settings saved");
     if (ok) { reload(); reloadMe(); }
@@ -125,6 +125,19 @@ function HotelTab() {
               <Field label="Extra rooms allowed per night"><input type="number" min={1} max={20} value={f.defaultOverbookLimit} onChange={set("defaultOverbookLimit")} /></Field>
             </div>
           )}
+        </div>
+      </Panel>
+
+      <Panel title="Automatic close day" sub={`Runs at ${f.nightAuditTime} hotel time (${f.timezone}). If something blocks it, managers get an alert and it tries again every 15 minutes.`}>
+        <div className="form-section">
+          <div className="switch-row">
+            <Switch label="Automatic close day" on={f.autoCloseEnabled} onChange={(v) => setF({ ...f, autoCloseEnabled: v })} />
+            <div><b>Close the day automatically {f.autoCloseEnabled ? "(on)" : "(off)"}</b><small>Off = someone presses Close day on the Night Audit page.</small></div>
+          </div>
+          <div className="switch-row" style={{ marginTop: 12 }}>
+            <Switch label="Automatic no-show" on={f.autoNoShow} onChange={(v) => setF({ ...f, autoNoShow: v })} />
+            <div><b>Mark arrivals that never came as no-show {f.autoNoShow ? "(on)" : "(off)"}</b><small>Only during the automatic run. No-shows aren't charged.</small></div>
+          </div>
         </div>
       </Panel>
 

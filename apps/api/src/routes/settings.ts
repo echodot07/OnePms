@@ -23,6 +23,8 @@ const PropertyPatch = z.object({
   overbookingEnabled: z.boolean(),
   mfaRequired: z.boolean(),
   stayoverServiceDays: z.number().int().min(1).max(30),
+  autoCloseEnabled: z.boolean(),
+  autoNoShow: z.boolean(),
   defaultOverbookLimit: z.number().int().min(0).max(20),
   securityDepositCents: z.number().int().min(0).max(1_000_000),
   depositReturnPolicy: z.enum(["after_checkout", "after_inspection", "manual"]),

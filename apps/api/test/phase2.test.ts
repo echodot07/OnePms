@@ -1,0 +1,238 @@
+import { before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { testHotel } from "./helpers.js";
+import { isDue, localNow, resetAutoCloseTimers, runAutoClose } from "../src/scheduler.js";
+import { mapStatus, parseCsv, parseDate, parseMoney, suggestMapping } from "../src/domain/importer.js";
+
+const BD = "2026-10-01";
+
+describe("guests page", async () => {
+  const { call, owner } = await testHotel(BD);
+  let types: Record<string, string> = {};
+  before(async () => { types = Object.fromEntries((await call("GET", "/api/room-types", undefined, owner)).body.map((t: any) => [t.code, t.id])); });
+
+  it("creates, searches, and shows stay history with totals", async () => {
+    const g = await call("POST", "/api/guests", { firstName: "Ana", lastName: "Lopez", email: "ana@example.com", phone: "314-555-0111", idNumber: "X99-887766" }, owner);
+    assert.equal(g.status, 200, JSON.stringify(g.body));
+    assert.equal(g.body.idLast4, "7766");
+    await call("POST", "/api/reservations", { guest: { id: g.body.id }, arrivalDate: BD, departureDate: "2026-10-03", roomTypeId: types.QBSK, adults: 1, children: 0, channel: "phone" }, owner);
+    const list = (await call("GET", "/api/guests?q=lopez", undefined, owner)).body;
+    assert.equal(list[0].lastName, "Lopez");
+    const p = (await call("GET", `/api/guests/${g.body.id}`, undefined, owner)).body;
+    assert.equal(p.reservations.length, 1);
+    assert.equal(p.totals.stays, 0, "a future booking isn't a stay yet");
+  });
+
+  it("do-not-rent needs a reason and blocks booking", async () => {
+    const g = (await call("GET", "/api/guests?q=lopez", undefined, owner)).body[0];
+    assert.equal((await call("PATCH", `/api/guests/${g.id}`, { isDoNotRent: true }, owner)).status, 400);
+    assert.equal((await call("PATCH", `/api/guests/${g.id}`, { isDoNotRent: true, doNotRentReason: "Damage" }, owner)).status, 200);
+    const r = await call("POST", "/api/reservations", { guest: { id: g.id }, arrivalDate: BD, departureDate: "2026-10-02", roomTypeId: types.QBSK, adults: 1, children: 0, channel: "phone" }, owner);
+    assert.equal(r.status, 409);
+    assert.equal((await call("GET", "/api/guests?filter=do_not_rent", undefined, owner)).body.length, 1);
+  });
+});
+
+describe("availability and rates calendars", async () => {
+  const { call, owner } = await testHotel(BD);
+  let types: Record<string, string> = {};
+  let bar = "";
+  before(async () => {
+    types = Object.fromEntries((await call("GET", "/api/room-types", undefined, owner)).body.map((t: any) => [t.code, t.id]));
+    bar = (await call("GET", "/api/rate-plans", undefined, owner)).body.find((p: any) => p.code === "BAR").id;
+  });
+  const book = (over: object = {}) => call("POST", "/api/reservations", {
+    guest: { firstName: "Cal", lastName: "Guest" }, arrivalDate: "2026-10-10", departureDate: "2026-10-12", roomTypeId: types.QBSK, adults: 1, children: 0, channel: "phone", ...over,
+  }, owner);
+
+  it("grid shows rooms left per type per night", async () => {
+    await book();
+    const g = (await call("GET", "/api/calendar/availability?from=2026-10-10&days=3", undefined, owner)).body;
+    const q = g.types.find((t: any) => t.code === "QBSK");
+    assert.deepEqual(q.days.map((d: any) => d.available), [46, 46, 47]);
+    assert.equal(q.days[0].barCents, 7500);
+  });
+
+  it("weekend price for Fri/Sat only; quote uses it", async () => {
+    // 2026-10-16 is a Friday.
+    const r = await call("PUT", "/api/calendar/rates", { ratePlanId: bar, roomTypeIds: [types.QBSK], from: "2026-10-12", to: "2026-10-18", weekdays: [5, 6], amountCents: 9500 }, owner);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.days, 2);
+    const q = (await call("GET", "/api/availability?arrival=2026-10-15&departure=2026-10-18", undefined, owner)).body.types.find((t: any) => t.code === "QBSK");
+    assert.equal(q.quote.roomCents, 7500 + 9500 + 9500);
+    const cal = (await call("GET", `/api/calendar/rates?from=2026-10-15&days=3&ratePlanId=${bar}`, undefined, owner)).body;
+    assert.deepEqual(cal.types.find((t: any) => t.code === "QBSK").days.map((d: any) => d.isOverride), [false, true, true]);
+    // Back to standard.
+    await call("PUT", "/api/calendar/rates", { ratePlanId: bar, roomTypeIds: [types.QBSK], from: "2026-10-16", to: "2026-10-17", amountCents: null }, owner);
+    const q2 = (await call("GET", "/api/availability?arrival=2026-10-15&departure=2026-10-18", undefined, owner)).body.types.find((t: any) => t.code === "QBSK");
+    assert.equal(q2.quote.roomCents, 22500);
+  });
+
+  it("stop-sell and min stay block booking unless a manager overrides", async () => {
+    await call("PUT", "/api/calendar/restrictions", { roomTypeIds: [types.QBSK], ratePlanId: null, from: "2026-10-20", to: "2026-10-20", minStay: 3, closedToArrival: false, closedToDeparture: false, stopSell: false }, owner);
+    await call("PUT", "/api/calendar/restrictions", { roomTypeIds: [types.DQBSK], ratePlanId: null, from: "2026-10-20", to: "2026-10-21", minStay: null, closedToArrival: false, closedToDeparture: false, stopSell: true }, owner);
+    const q = (await call("GET", "/api/availability?arrival=2026-10-20&departure=2026-10-22", undefined, owner)).body.types;
+    assert.match(q.find((t: any) => t.code === "QBSK").restrictions[0], /Minimum stay is 3/);
+    assert.match(q.find((t: any) => t.code === "DQBSK").restrictions[0], /Stop-sell/);
+    const blocked = await book({ arrivalDate: "2026-10-20", departureDate: "2026-10-22" });
+    assert.equal(blocked.status, 409);
+    assert.equal((await book({ arrivalDate: "2026-10-20", departureDate: "2026-10-22", overrideRestrictions: true })).status, 200);
+    assert.equal((await book({ arrivalDate: "2026-10-20", departureDate: "2026-10-23" })).status, 200, "3 nights is fine");
+    // Clearing
+    await call("PUT", "/api/calendar/restrictions", { roomTypeIds: [types.QBSK], ratePlanId: null, from: "2026-10-20", to: "2026-10-20", minStay: null, closedToArrival: false, closedToDeparture: false, stopSell: false }, owner);
+    assert.equal((await book({ arrivalDate: "2026-10-20", departureDate: "2026-10-21" })).status, 200);
+  });
+
+  it("room chart shows stays and unassigned bookings", async () => {
+    const c = (await call("GET", "/api/calendar/room-chart?from=2026-10-10&days=5", undefined, owner)).body;
+    assert.equal(c.rooms.length, 72);
+    assert.ok(c.unassigned.length >= 1);
+  });
+});
+
+describe("automatic close day", async () => {
+  const h = await testHotel(BD);
+  const { call, owner, db } = h;
+
+  it("knows when it's due (hotel time)", () => {
+    assert.deepEqual(localNow(new Date("2026-10-02T08:30:00Z"), "America/Chicago"), { date: "2026-10-02", time: "03:30" });
+    assert.equal(isDue(BD, { date: "2026-10-02", time: "02:59" }, "03:00"), false);
+    assert.equal(isDue(BD, { date: "2026-10-02", time: "03:00" }, "03:00"), true);
+    assert.equal(isDue(BD, { date: "2026-10-01", time: "23:00" }, "03:00"), false);
+    assert.equal(isDue(BD, { date: "2026-10-03", time: "01:00" }, "03:00"), true, "a whole day behind");
+  });
+
+  it("does nothing while switched off", async () => {
+    const r = await runAutoClose({ db }, new Date("2026-10-02T09:00:00Z"));
+    assert.deepEqual(r, []);
+  });
+
+  it("blocked → alert managers; fixed → closes on the next try", async () => {
+    await call("PATCH", "/api/property", { autoCloseEnabled: true }, owner);
+    const types = Object.fromEntries((await call("GET", "/api/room-types", undefined, owner)).body.map((t: any) => [t.code, t.id]));
+    const res = await call("POST", "/api/reservations", { guest: { firstName: "Late", lastName: "Arrival" }, arrivalDate: BD, departureDate: "2026-10-02", roomTypeId: types.QBSK, adults: 1, children: 0, channel: "phone" }, owner);
+    resetAutoCloseTimers();
+    let r = await runAutoClose({ db }, new Date("2026-10-02T09:00:00Z"));
+    assert.match(r[0]!.result, /blocked 2026-10-01/);
+    const n = (await call("GET", "/api/notifications", undefined, owner)).body;
+    assert.ok(n.rows.some((x: any) => /blocked/.test(x.title) && /Late Arrival/.test(x.body)));
+    // Retry waits 15 minutes.
+    r = await runAutoClose({ db }, new Date("2026-10-02T09:05:00Z"));
+    assert.match(r[0]!.result, /waiting/);
+    await call("POST", `/api/reservations/${res.body.id}/no-show`, {}, owner);
+    r = await runAutoClose({ db }, new Date("2026-10-02T09:20:00Z"));
+    assert.match(r[0]!.result, /closed 2026-10-01/);
+    assert.equal((await call("GET", "/api/me", undefined, owner)).body.businessDate, "2026-10-02");
+    const audit = (await call("GET", "/api/night-audit", undefined, owner)).body;
+    assert.equal(audit.history[0].status, "completed");
+    assert.equal(audit.history[0].mode, "automatic");
+  });
+
+  it("auto no-show setting lets it close by itself", async () => {
+    await call("PATCH", "/api/property", { autoNoShow: true }, owner);
+    const types = Object.fromEntries((await call("GET", "/api/room-types", undefined, owner)).body.map((t: any) => [t.code, t.id]));
+    const res = await call("POST", "/api/reservations", { guest: { firstName: "Never", lastName: "Came" }, arrivalDate: "2026-10-02", departureDate: "2026-10-03", roomTypeId: types.QBSK, adults: 1, children: 0, channel: "phone" }, owner);
+    resetAutoCloseTimers();
+    const r = await runAutoClose({ db }, new Date("2026-10-03T09:00:00Z"));
+    assert.match(r[0]!.result, /closed 2026-10-02/);
+    assert.equal((await call("GET", `/api/reservations/${res.body.id}`, undefined, owner)).body.reservation.status, "no_show");
+  });
+
+  it("runs only once per day", async () => {
+    resetAutoCloseTimers();
+    const r = await runAutoClose({ db }, new Date("2026-10-03T10:00:00Z"));
+    assert.deepEqual(r, []);
+  });
+});
+
+describe("Jonas import: parsing", () => {
+  it("reads quoted CSV with commas, quotes and line breaks", () => {
+    const { headers, rows } = parseCsv('﻿Conf #,Guest Name,Notes\r\n123,"Doe, Jane","Said ""hi""\nthen left"\r\n');
+    assert.deepEqual(headers, ["Conf #", "Guest Name", "Notes"]);
+    assert.equal(rows[0]!["Guest Name"], "Doe, Jane");
+    assert.equal(rows[0]!.Notes, 'Said "hi"\nthen left');
+  });
+  it("understands Jonas dates, money and statuses", () => {
+    assert.equal(parseDate("Friday 9/25/2026"), "2026-09-25");
+    assert.equal(parseDate("10/2/26"), "2026-10-02");
+    assert.equal(parseDate("2/30/2026"), null);
+    assert.equal(parseDate("25/09/2026", "DMY"), "2026-09-25");
+    assert.equal(parseMoney("$1,234.56"), 123456);
+    assert.equal(parseMoney("(12.00)"), -1200);
+    assert.equal(mapStatus("In House"), "checked_in");
+    assert.equal(mapStatus("Reserved"), "confirmed");
+    assert.equal(mapStatus("Cancelled"), "cancelled");
+  });
+  it("guesses column matches", () => {
+    const m = suggestMapping("reservations", ["Conf #", "Last Name", "First Name", "Arrival Date", "Departure Date", "Room Type", "Room", "Rate", "Balance"]);
+    assert.equal(m.confirmation, "Conf #");
+    assert.equal(m.arrival, "Arrival Date");
+    assert.equal(m.roomType, "Room Type");
+    assert.equal(m.room, "Room");
+  });
+});
+
+describe("Jonas import: end to end", async () => {
+  const { call, owner, pg } = await testHotel(BD);
+  const csv = [
+    "Conf #,Last Name,First Name,Email,Arrival,Departure,Room Type,Room,Status,Adults,Rate,Balance",
+    "J1001,Smith,John,john@example.com,10/1/2026,10/5/2026,QBSK,105,In House,1,$60.00,$120.00",
+    "J1002,Lee,Kim,,10/3/2026,10/10/2026,DQBSK,,Reserved,2,,",
+    "J1003,Old,Stay,,9/1/2026,9/3/2026,QBSK,,Checked Out,1,,",
+    "J1004,Bad,Type,,10/3/2026,10/4/2026,KING,,Reserved,1,,",
+    "J1005,Taken,Room,,10/1/2026,10/3/2026,QBSK,105,In House,1,$60.00,",
+  ].join("\r\n");
+  let id = "";
+
+  it("uploads, keeps the file and suggests matches", async () => {
+    const r = await call("POST", "/api/imports", { entity: "reservations", fileName: "jonas-res.csv", content: csv }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    id = r.body.id;
+    assert.equal(r.body.rows, 5);
+    assert.equal(r.body.mapping.confirmation, "Conf #");
+  });
+
+  it("check finds problems without creating anything", async () => {
+    const batch = (await call("GET", `/api/imports/${id}`, undefined, owner)).body;
+    const r = await call("POST", `/api/imports/${id}/check`, { mapping: batch.batch.mapping, dateOrder: "MDY" }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.counts, { mapped: 3, skipped: 1, error: 1 });
+    assert.equal(r.body.balanceCentsToImport, 12000);
+    assert.equal((await pg.query(`select count(*)::int n from reservations`)).rows[0].n, 0);
+  });
+
+  it("imports valid rows; a clash fails only that row; opening balance posted", async () => {
+    const r = await call("POST", `/api/imports/${id}/commit`, {}, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.imported, 2);
+    assert.equal(r.body.failed, 1, "J1005 wants room 105 too");
+    assert.equal(r.body.balanceCents, 12000);
+    const inHouse = (await call("GET", "/api/reservations?view=inhouse", undefined, owner)).body.rows;
+    assert.equal(inHouse.length, 1);
+    assert.equal(inHouse[0].roomNumber, "105");
+    const f = (await call("GET", `/api/reservations/${inHouse[0].id}/folio`, undefined, owner)).body;
+    assert.equal(f.balanceCents, 12000);
+    assert.equal(f.entries[0].transactionCode, "OPEN-BAL");
+    const d = (await call("GET", `/api/reservations/${inHouse[0].id}`, undefined, owner)).body;
+    assert.equal(d.reservation.legacyConfirmation, "J1001");
+    assert.equal(d.nights.length, 4, "future nights only... Oct 1–4 all ≥ business date");
+    assert.ok(d.nights.every((n: any) => n.rateCents === 6000));
+  });
+
+  it("can't be imported twice", async () => {
+    assert.equal((await call("POST", `/api/imports/${id}/commit`, {}, owner)).status, 409);
+    const again = await call("POST", "/api/imports", { entity: "reservations", fileName: "again.csv", content: csv }, owner);
+    const batch = (await call("GET", `/api/imports/${again.body.id}`, undefined, owner)).body;
+    const r = await call("POST", `/api/imports/${again.body.id}/check`, { mapping: batch.batch.mapping }, owner);
+    assert.equal(r.body.counts.mapped ?? 0, 1, "only J1005 (which failed) is still importable");
+  });
+
+  it("only the owner can import", async () => {
+    const roles = (await call("GET", "/api/roles", undefined, owner)).body;
+    assert.ok(!roles.find((x: any) => x.name === "Manager").permissions.includes("data.import"));
+    const fd = roles.find((x: any) => x.name === "Front Desk");
+    await call("POST", "/api/users", { email: "fd@example.com", displayName: "FD", roleId: fd.id, password: "front desk pass 9" }, owner);
+    const c = (await call("POST", "/api/auth/login", { email: "fd@example.com", password: "front desk pass 9" })).cookie!;
+    assert.equal((await call("GET", "/api/imports", undefined, c)).status, 403);
+  });
+});

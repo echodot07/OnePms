@@ -16,6 +16,9 @@ import { rateRoutes } from "./routes/rates.js";
 import { folioRoutes } from "./routes/folios.js";
 import { operationsRoutes } from "./routes/operations.js";
 import { reportRoutes } from "./routes/reports.js";
+import { calendarRoutes } from "./routes/calendar.js";
+import { notificationRoutes } from "./routes/notifications.js";
+import { importRoutes } from "./routes/imports.js";
 import { createProcessor, type PaymentProcessor } from "./integrations/shift4.js";
 import { SecretBox } from "./mfa.js";
 import { randomBytes } from "node:crypto";
@@ -31,6 +34,8 @@ export interface AppOptions {
   processor?: PaymentProcessor;
   /** 32-byte key that encrypts two-factor secrets. Tests get a random one. */
   secretKey?: Buffer;
+  /** Where original import files are kept (never in git). */
+  dataDir?: string;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -76,6 +81,7 @@ export async function buildApp(opts: AppOptions) {
   const ctx: Ctx = {
     db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies, processor: opts.processor ?? createProcessor(),
     secrets: new SecretBox(opts.secretKey ?? randomBytes(32)),
+    dataDir: opts.dataDir ?? null,
   };
   await app.register(authRoutes(ctx), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
@@ -88,6 +94,9 @@ export async function buildApp(opts: AppOptions) {
   await app.register(folioRoutes(ctx), { prefix: "/api" });
   await app.register(operationsRoutes(ctx), { prefix: "/api" });
   await app.register(reportRoutes(ctx), { prefix: "/api" });
+  await app.register(calendarRoutes(ctx), { prefix: "/api" });
+  await app.register(notificationRoutes(ctx), { prefix: "/api" });
+  await app.register(importRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
 
@@ -101,4 +110,4 @@ export async function buildApp(opts: AppOptions) {
   return app;
 }
 
-export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean; processor: PaymentProcessor; secrets: SecretBox };
+export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean; processor: PaymentProcessor; secrets: SecretBox; dataDir: string | null };

@@ -2,7 +2,7 @@
  * Starting data for Welcome Suites Hazelwood. Everything here is only a
  * starting point: the owner can change all of it in Settings after launch.
  */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as s from "./schema/index.js";
 
@@ -50,6 +50,7 @@ export const PERMISSIONS: [code: string, description: string, requiresApproval?:
   ["settings.tax", "Edit tax rules", true],
   ["settings.users", "Manage staff accounts and roles"],
   ["audit_log.view", "View the change history"],
+  ["data.import", "Import data from Jonas Chorum", true],
 ];
 
 const ALL = PERMISSIONS.map(([c]) => c);
@@ -58,7 +59,7 @@ const pick = (...prefixes: string[]) =>
 
 export const ROLES: Record<string, string[]> = {
   Owner: ALL,
-  Manager: ALL.filter((c) => c !== "settings.users"),
+  Manager: ALL.filter((c) => c !== "settings.users" && c !== "data.import"),
   "Front Desk": [
     "dashboard.view",
     ...pick("reservation"),
@@ -126,6 +127,7 @@ export const GL_ACCOUNTS: [code: string, name: string, type: string][] = [
   ["1010", "Cash on hand", "asset"], ["1020", "Card clearing (Shift4)", "asset"], ["1030", "Checks to deposit", "asset"],
   ["1200", "Guest ledger", "asset"], ["2100", "Lodging taxes payable", "liability"], ["2200", "Security deposits held", "liability"],
   ["4000", "Room revenue", "revenue"], ["4100", "Other revenue (fees)", "revenue"],
+  ["3900", "Conversion clearing (Jonas opening balances)", "equity"],
 ];
 
 /**
@@ -145,6 +147,7 @@ export const TRANSACTION_CODES: { code: string; name: string; credit: string; ca
   { code: "PMT-CARD", name: "Card payment", credit: "1020", category: "payment" },
   { code: "PMT-CHECK", name: "Check payment", credit: "1030", category: "payment" },
   { code: "DEP-APPLY", name: "Deposit applied", credit: "2200", category: "deposit" },
+  { code: "OPEN-BAL", name: "Opening balance from Jonas", credit: "3900", category: "conversion" },
 ];
 
 export const LOOKUP_LISTS: Record<string, string> = {
@@ -196,6 +199,12 @@ export async function seed(db: AnyDb) {
  */
 export async function ensureDefaults(db: AnyDb, propertyId: string) {
   await db.transaction(async (tx) => {
+    // New permissions added in later versions; the Owner role always gets them all.
+    await tx.insert(s.permissions).values(PERMISSIONS.map(([code, description, requiresApproval]) => ({ code, description, requiresApproval: !!requiresApproval }))).onConflictDoNothing();
+    const [prop] = await tx.select({ org: s.properties.organizationId }).from(s.properties).where(eq(s.properties.id, propertyId));
+    const [owner] = await tx.select().from(s.roles).where(and(eq(s.roles.organizationId, prop!.org), eq(s.roles.name, "Owner")));
+    if (owner) await tx.insert(s.rolePermissions).values(PERMISSIONS.map(([code]) => ({ roleId: owner.id, permissionCode: code }))).onConflictDoNothing();
+
     const plans = await tx.select().from(s.ratePlans).where(eq(s.ratePlans.propertyId, propertyId));
     const types = await tx.select().from(s.roomTypes).where(eq(s.roomTypes.propertyId, propertyId));
     const hasTiers = plans.some((p) => p.autoSelect);
