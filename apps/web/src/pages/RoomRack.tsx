@@ -123,7 +123,7 @@ function RoomSheet({ room, onChanged }: { room: RackRoom; onChanged: () => void 
   return (
     <>
       <div className="sheet-top">
-        <span className="pill" style={{ background: "color-mix(in srgb, " + l.color + " 15%, white)" }}>{l.label}</span>
+        <span className="pill" style={{ background: "color-mix(in srgb, " + l.color + " 15%, var(--surface))" }}>{l.label}</span>
       </div>
       <h2>Room {room.number}</h2>
       <p className="muted" style={{ marginTop: 0 }}>{room.roomTypeName} ({room.roomTypeCode}){room.floor ? ` · Floor ${room.floor}` : ""}</p>

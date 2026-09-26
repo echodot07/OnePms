@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Printer } from "lucide-react";
+import { Download, Printer } from "lucide-react";
 import { dollars, longDate } from "../api";
 import { Loading, PageHead, useLoad, useMe } from "../ui";
 
@@ -12,7 +12,7 @@ const TABS = [
 ];
 
 const addDays = (d: string, n: number) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
-const Csv = ({ href }: { href: string }) => <a className="btn" href={`/api${href}${href.includes("?") ? "&" : "?"}format=csv`} download>⬇ Download CSV</a>;
+const Csv = ({ href }: { href: string }) => <a className="btn" href={`/api${href}${href.includes("?") ? "&" : "?"}format=csv`} download><Download size={16} /> Download CSV</a>;
 
 function Kpi({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return <div className="kpi"><div className="label">{label}</div><div className="value">{value}</div>{sub && <div className="delta neutral">{sub}</div>}</div>;

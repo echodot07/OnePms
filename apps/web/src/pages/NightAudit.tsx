@@ -1,3 +1,4 @@
+import { Moon } from "lucide-react";
 import { useState } from "react";
 import { api, dollars, longDate } from "../api";
 import { Loading, PageHead, useLoad, useMe, useToast } from "../ui";
@@ -28,7 +29,7 @@ export function NightAudit() {
   return (
     <>
       <PageHead eyebrow="Operations" title="Night Audit" sub={`Business date ${longDate(data.businessDate)}`}
-        actions={<button className="btn primary" disabled={!ready || busy} onClick={close}>☾ Close day</button>} />
+        actions={<button className="btn primary" disabled={!ready || busy} onClick={close}><Moon size={16} /> Close day</button>} />
       <div className="info-box" style={{ marginBottom: 18 }}>
         Close day posts room and tax for the <b>{data.inHouse}</b> in-house guest{data.inHouse === 1 ? "" : "s"}, writes the accounting journal,
         batches today's card payments (simulated), then moves to the next business date. Running it twice can't double-charge anyone.

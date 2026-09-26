@@ -71,8 +71,8 @@ function Grid({ from, days }: { from: string; days: number }) {
         </tbody>
       </table></div>
       <div className="panel-body legend">
-        <span><i className="dot" style={{ background: "#e5f6ef" }} />Plenty</span><span><i className="dot" style={{ background: "#fff0df" }} />2 or fewer</span>
-        <span><i className="dot" style={{ background: "#fee9ec" }} />Sold out</span><span>STOP = stop-sell · CTA/CTD = closed to arrival/departure · min = minimum stay</span>
+        <span><i className="dot" style={{ background: "var(--success-light)", border: "1px solid var(--success)" }} />Plenty</span><span><i className="dot" style={{ background: "var(--warning-light)", border: "1px solid var(--warning)" }} />2 or fewer</span>
+        <span><i className="dot" style={{ background: "var(--danger-light)", border: "1px solid var(--danger)" }} />Sold out</span><span>STOP = stop-sell · CTA/CTD = closed to arrival/departure · min = minimum stay</span>
       </div>
     </div>
   );
