@@ -133,41 +133,48 @@ function ReservationSearch({ query }: { query: string | null }) {
 }
 
 // ---------------------------------------------------------------- Results grid
-type Col = { key: string; label: string; show: boolean; val: (r: any) => string | number | null; cell?: (r: any) => ReactNode; right?: boolean };
+type Col = { key: string; label: string; show: boolean; val: (r: any) => string | number | null; cell?: (r: any) => ReactNode; right?: boolean; wrap?: boolean };
 
 function Results({ data, error, reload, showCols, setShowCols, opts }: { data: any; error: string | null; reload: () => void; showCols: boolean; setShowCols: (v: boolean) => void; opts: any }) {
   const sourceLabel = (c: string | null) => (c ? opts?.source?.find((x: any) => x.code === c)?.label ?? c : "");
   const COLS: Col[] = useMemo(() => [
     { key: "conf", label: "Confirmation", show: true, val: (r) => r.confirmationNumber,
       cell: (r) => <><b>{r.legacyConfirmation ? `PMS ${r.legacyConfirmation}` : r.confirmationNumber}</b>{r.crsConfirmation && <small className="muted" style={{ display: "block" }}>SHR {r.crsConfirmation}</small>}{r.legacyConfirmation && <small className="muted" style={{ display: "block" }}>{r.confirmationNumber}</small>}</> },
-    { key: "last", label: "Last Name", show: true, val: (r) => r.lastName, cell: (r) => <>{r.lastName}{r.sharers && <small className="muted" style={{ display: "block" }}>+ {r.sharers}</small>}</> },
-    { key: "first", label: "First Name", show: true, val: (r) => r.firstName },
-    { key: "vip", label: "Priority", show: true, val: (r) => r.vip ?? "" },
-    { key: "arr", label: "Arrival", show: true, val: (r) => r.arrivalDate, cell: (r) => shortDate(r.arrivalDate) },
-    { key: "dep", label: "Departure", show: true, val: (r) => r.departureDate, cell: (r) => shortDate(r.departureDate) },
+    { key: "guest", label: "Guest", show: true, wrap: true, val: (r) => `${r.lastName}, ${r.firstName}`,
+      cell: (r) => <><b>{r.lastName}</b>, {r.firstName}{r.sharers && <small className="muted" style={{ display: "block" }}>+ {r.sharers}</small>}</> },
+    { key: "last", label: "Last Name", show: false, val: (r) => r.lastName },
+    { key: "first", label: "First Name", show: false, val: (r) => r.firstName },
+    { key: "vip", label: "Priority", show: false, val: (r) => r.vip ?? "" },
+    { key: "stay", label: "Stay", show: true, val: (r) => r.arrivalDate,
+      cell: (r) => <>{shortDate(r.arrivalDate)}<small className="muted" style={{ display: "block" }}>to {shortDate(r.departureDate)} · {nightsOf(r.arrivalDate, r.departureDate)}n</small></> },
+    { key: "arr", label: "Arrival", show: false, val: (r) => r.arrivalDate, cell: (r) => shortDate(r.arrivalDate) },
+    { key: "dep", label: "Departure", show: false, val: (r) => r.departureDate, cell: (r) => shortDate(r.departureDate) },
     { key: "nights", label: "Nights", show: false, val: (r) => nightsOf(r.arrivalDate, r.departureDate), right: true },
-    { key: "due", label: "Pay Due", show: true, val: (r) => r.payDue ?? "", cell: (r) => shortDate(r.payDue) },
-    { key: "hold", label: "Hold", show: true, val: (r) => r.holdType ?? "" },
-    { key: "payby", label: "Pay By", show: true, val: (r) => r.paymentType ?? "" },
-    { key: "room", label: "Room", show: true, val: (r) => r.roomNumber ?? "", cell: (r) => r.roomNumber ?? <span className="pill orange">None</span> },
-    { key: "type", label: "Room Type", show: true, val: (r) => r.roomTypeCode ?? "" },
+    { key: "pay", label: "Payment", show: true, val: (r) => r.payDue ?? "",
+      cell: (r) => <>{r.paymentType ?? "—"}{r.payDue && <small className="muted" style={{ display: "block" }}>due {shortDate(r.payDue)}</small>}</> },
+    { key: "due", label: "Pay Due", show: false, val: (r) => r.payDue ?? "", cell: (r) => shortDate(r.payDue) },
+    { key: "hold", label: "Hold", show: false, val: (r) => r.holdType ?? "" },
+    { key: "payby", label: "Pay By", show: false, val: (r) => r.paymentType ?? "" },
+    { key: "room", label: "Room", show: true, val: (r) => r.roomNumber ?? "",
+      cell: (r) => <>{r.roomNumber ?? <span className="pill orange">None</span>}<small className="muted" style={{ display: "block" }}>{r.roomTypeCode}</small></> },
+    { key: "type", label: "Room Type", show: false, val: (r) => r.roomTypeCode ?? "" },
     { key: "status", label: "Status", show: true, val: (r) => STATUS[r.status]?.label ?? r.status, cell: (r) => <span className={`pill ${STATUS[r.status]?.cls ?? ""}`}>{STATUS[r.status]?.label ?? r.status}</span> },
-    { key: "folio", label: "Folio #", show: true, val: (r) => r.jonasFolio ?? r.folioNumber ?? "", cell: (r) => <>{r.folioNumber}{r.jonasFolio && <small className="muted" style={{ display: "block" }}>Jonas {r.jonasFolio}</small>}</> },
+    { key: "folio", label: "Folio #", show: false, val: (r) => r.jonasFolio ?? r.folioNumber ?? "", cell: (r) => <>{r.folioNumber}{r.jonasFolio && <small className="muted" style={{ display: "block" }}>Jonas {r.jonasFolio}</small>}</> },
+    { key: "rate", label: "Rate", show: true, val: (r) => r.ratePlanCode ?? "", cell: (r) => <>{r.ratePlanCode}{r.rateCents != null && <small className="muted" style={{ display: "block" }}>{dollars(r.rateCents)}</small>}{r.taxExempt && <small className="amt-credit" style={{ display: "block" }}>Tax exempt</small>}</> },
     { key: "bal", label: "Balance", show: true, right: true, val: (r) => r.balanceCents, cell: (r) => <span className={r.balanceCents > 0 ? "amt-due" : r.balanceCents < 0 ? "amt-credit" : ""}>{dollars(r.balanceCents)}</span> },
-    { key: "source", label: "Corporate Profile", show: true, val: (r) => sourceLabel(r.source) },
-    { key: "company", label: "Company", show: false, val: (r) => r.company ?? "" },
-    { key: "group", label: "Group Code", show: true, val: (r) => r.groupCode ?? "" },
-    { key: "rate", label: "Rate", show: true, val: (r) => r.ratePlanCode ?? "", cell: (r) => <>{r.ratePlanCode}{r.rateCents != null && <small className="muted" style={{ display: "block" }}>{dollars(r.rateCents)}</small>}</> },
-    { key: "plate", label: "License Plate #", show: true, val: (r) => r.licensePlate ?? "" },
-    { key: "exempt", label: "Exempt", show: true, val: (r) => (r.taxExempt ? "TRUE" : "FALSE"), cell: (r) => (r.taxExempt ? <span className="pill green">Yes</span> : "") },
+    { key: "source", label: "Source", show: true, wrap: true, val: (r) => sourceLabel(r.source) },
+    { key: "company", label: "Company", show: false, wrap: true, val: (r) => r.company ?? "" },
+    { key: "group", label: "Group Code", show: false, val: (r) => r.groupCode ?? "" },
+    { key: "plate", label: "License Plate #", show: false, val: (r) => r.licensePlate ?? "" },
+    { key: "exempt", label: "Exempt", show: false, val: (r) => (r.taxExempt ? "TRUE" : "FALSE"), cell: (r) => (r.taxExempt ? <span className="pill green">Yes</span> : "") },
     { key: "guests", label: "Adults / Children", show: false, val: (r) => `${r.adults} / ${r.children}` },
   ], [opts]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [hidden, setHidden] = useState<Set<string>>(() => new Set(load("resSearch.hidden", COLS.filter((c) => !c.show).map((c) => c.key).join(",")).split(",").filter(Boolean)));
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set(load("resSearch.hidden2", COLS.filter((c) => !c.show).map((c) => c.key).join(",")).split(",").filter(Boolean)));
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const [preAssign, setPreAssign] = useState(false);
   const { can } = useMe();
   const cols = COLS.filter((c) => !hidden.has(c.key));
-  const toggle = (k: string) => { const n = new Set(hidden); n.has(k) ? n.delete(k) : n.add(k); setHidden(n); save("resSearch.hidden", [...n].join(",")); };
+  const toggle = (k: string) => { const n = new Set(hidden); n.has(k) ? n.delete(k) : n.add(k); setHidden(n); save("resSearch.hidden2", [...n].join(",")); };
 
   const rows = useMemo(() => {
     if (!data || !sort) return data?.rows ?? [];
@@ -180,7 +187,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
 
   const exportCsv = () => {
     const safe = (v: unknown) => { const t = String(v ?? ""); const x = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
-    const money = (c: Col, r: any) => (c.key === "bal" ? (r.balanceCents / 100).toFixed(2) : c.key === "rate" ? `${r.ratePlanCode ?? ""}${r.rateCents != null ? ` ${(r.rateCents / 100).toFixed(2)}` : ""}` : c.key === "conf" ? [r.confirmationNumber, r.legacyConfirmation && `PMS ${r.legacyConfirmation}`, r.crsConfirmation && `SHR ${r.crsConfirmation}`].filter(Boolean).join(" / ") : c.val(r));
+    const money = (c: Col, r: any) => (c.key === "bal" ? (r.balanceCents / 100).toFixed(2) : c.key === "rate" ? `${r.ratePlanCode ?? ""}${r.rateCents != null ? ` ${(r.rateCents / 100).toFixed(2)}` : ""}` : c.key === "pay" ? [r.paymentType, r.payDue && `due ${r.payDue}`].filter(Boolean).join(" ") : c.key === "stay" ? `${r.arrivalDate} to ${r.departureDate}` : c.key === "room" ? [r.roomNumber, r.roomTypeCode].filter(Boolean).join(" ") : c.key === "conf" ? [r.confirmationNumber, r.legacyConfirmation && `PMS ${r.legacyConfirmation}`, r.crsConfirmation && `SHR ${r.crsConfirmation}`].filter(Boolean).join(" / ") : c.val(r));
     const csv = [cols.map((c) => safe(c.label)).join(","), ...rows.map((r: any) => cols.map((c) => safe(money(c, r))).join(","))].join("\r\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
@@ -210,7 +217,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
           ))}</tr></thead>
           <tbody>{rows.map((r: any) => (
             <tr key={r.id} className="clickable" onClick={() => { window.location.hash = `#/reservations/${r.id}`; }}>
-              {cols.map((c) => <td key={c.key} style={c.right ? { textAlign: "right" } : undefined}>{c.cell ? c.cell(r) : c.val(r)}</td>)}
+              {cols.map((c) => <td key={c.key} className={c.wrap ? "wrap" : undefined} style={c.right ? { textAlign: "right" } : undefined}>{c.cell ? c.cell(r) : c.val(r)}</td>)}
             </tr>
           ))}</tbody>
         </table></div>
