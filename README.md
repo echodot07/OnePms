@@ -54,7 +54,10 @@ npm test             # database safety rules + API tests (in-memory Postgres)
 - ✅ Two-factor sign-in (authenticator app + backup codes); owner can require it for all staff
 - ✅ Housekeeping board, maintenance work orders, dated out-of-order blocks that come off inventory
 - ✅ Reports: manager's, revenue by day, tax, payments, guest ledger; CSV export
-- ⏸️ On hold (owner, 2026-09-25): Guests page, Availability and Rates calendar screens, automatic nightly close, Jonas data import, real SHR and Shift4
+- ✅ Guests page, Availability grid + room chart, Rates & Restrictions calendar (enforced when booking)
+- ✅ Automatic close day at the night-audit time (owner switch), alerts when blocked
+- ✅ Jonas CSV import (guests, upcoming and in-house reservations with opening balances)
+- ⏸️ Waiting for vendor credentials: real SHR and Shift4
 - ⏳ Not yet: passkeys, production hosting
 
 Production needs `ONEPMS_SECRET_KEY` (32 random bytes, base64) for encrypting two-factor secrets. Locally it's created in `data/secret.key`, which must never be committed or lost.
