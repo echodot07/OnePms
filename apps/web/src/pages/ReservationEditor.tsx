@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, dollars } from "../api";
 import { Loading, useLoad, useMe, useToast } from "../ui";
 import { FolioPanel } from "./FolioPanel";
+import { RatesTaxes } from "./RatesTaxes";
 
 // ---------------------------------------------------------------- Form model
 interface Form {
@@ -274,7 +275,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
       : inHouse ? { label: "Check Out", run: checkOut, disabled: !can("reservation.checkout"), title: "" } : null;
   const more = [
     { label: "Staff note", run: () => { const t = window.prompt("Staff note"); if (t?.trim()) action("notes", { text: t }, "Note added"); }, disabled: false, danger: false },
-    { label: "Print registration card", run: () => printRegCard(f, r, active, me, shownTotals), disabled: false, danger: false },
+    { label: "Print registration card", run: () => printRegCard(f, r, active, me, d?.confidentialRate ? null : shownTotals), disabled: false, danger: false },
     { label: "Copy reservation", run: copy, disabled: false, danger: false },
     { label: "Undo check-in", run: () => window.confirm("Undo this check-in?") && action("undo-check-in", {}, "Check-in undone"), disabled: !inHouse || r?.arrivalDate !== me.businessDate || !can("reservation.checkin"), danger: false },
     { label: "Flag as no-show", run: () => window.confirm("Mark as no-show? The room is released.") && action("no-show", {}, "Marked no-show"), disabled: status !== "confirmed" || !r || r.arrivalDate > me.businessDate || !can("reservation.no_show"), danger: true },
@@ -337,7 +338,8 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
         ))}
       </div>
 
-      {panel === "rates" && <RatesPanel nights={!isNew && !dirty ? d.nights : null} quote={typeRow} onClose={() => setPanel(null)} />}
+      {panel === "rates" && (isNew ? <RatesPanel nights={null} quote={typeRow} onClose={() => setPanel(null)} />
+        : <RatesTaxes id={id!} onChanged={() => { detail.reload(); folio.reload(); }} onTaxExempt={() => { setPanel(null); setTimeout(() => document.getElementById("tax-exempt")?.scrollIntoView({ behavior: "smooth" }), 50); }} />)}
       {panel === "log" && d && <LogPanel events={d.events} onClose={() => setPanel(null)} />}
       {panel === "folio" && <FolioPanel data={folio.data} onChanged={() => { folio.reload(); detail.reload(); }} />}
 
@@ -481,7 +483,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
           </Card>
 
           {/* ---------------------------------------------------------------- Tax exempt */}
-          <Card title="Tax exempt" note={f.taxExempt ? "On" : undefined}>
+          <Card title="Tax exempt" note={f.taxExempt ? "On" : undefined} id="tax-exempt">
             <div className="rx-grid">
               <F label="No room tax on this stay" hint={can("rate.override") ? "Manager decision. Nights past 30 are tax-free anyway." : "Only a manager can change this"}>
                 <label className="rx-check"><input type="checkbox" checked={f.taxExempt} disabled={!can("rate.override")} onChange={(e) => set("taxExempt", e.target.checked)} /> Tax exempt</label>
@@ -527,9 +529,9 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
 }
 
 // ---------------------------------------------------------------- Layout helpers
-function Card({ title, note, action, children }: { title: string; note?: string | undefined; action?: ReactNode; children: ReactNode }) {
+function Card({ title, note, action, children, id }: { title: string; note?: string | undefined; action?: ReactNode; children: ReactNode; id?: string }) {
   return (
-    <section className="rx-card">
+    <section className="rx-card" id={id}>
       <div className="rx-card-head"><h2>{title}{note && <span className="pill green">{note}</span>}</h2>{action}</div>
       {children}
     </section>
@@ -626,7 +628,7 @@ function printRegCard(f: Form, r: any, active: any, me: any, totals: any) {
 <table><tr><td><b>Guest</b>${esc(f.lastName)}, ${esc(f.firstName)}</td><td><b>Phone</b>${esc(f.phone)}</td><td><b>Email</b>${esc(f.email)}</td></tr>
 <tr><td colspan="3"><b>Address</b>${esc(f.address)} ${esc(f.city)} ${esc(f.region)} ${esc(f.postalCode)}</td></tr>
 <tr><td><b>Arrival</b>${esc(f.arrivalDate)}</td><td><b>Departure</b>${esc(f.departureDate)}</td><td><b>Room</b>${esc(active?.roomNumber)} ${esc(active?.roomTypeCode)}</td></tr>
-<tr><td><b>Guests</b>${f.adults} adults, ${f.children + f.childrenUnder} children</td><td><b>Vehicle</b>${f.hasNoVehicle ? "None" : `${esc(f.licensePlate)} ${esc(f.plateRegion)} ${esc(f.vehicleDescription)}`}</td><td><b>Estimated total</b>${totals ? esc(dollars(totals.totalCents)) : ""}</td></tr>
+<tr><td><b>Guests</b>${f.adults} adults, ${f.children + f.childrenUnder} children</td><td><b>Vehicle</b>${f.hasNoVehicle ? "None" : `${esc(f.licensePlate)} ${esc(f.plateRegion)} ${esc(f.vehicleDescription)}`}</td><td><b>Estimated total</b>${totals ? esc(dollars(totals.totalCents)) : "Confidential"}</td></tr>
 ${f.otherNames.length ? `<tr><td colspan="3"><b>Other guests</b>${f.otherNames.map((o) => `${esc(o.firstName)} ${esc(o.lastName)}`).join(", ")}</td></tr>` : ""}</table>
 <p>I agree to pay all charges incurred during my stay. Check-out time is subject to hotel policy.</p>
 <div class="sig">Guest signature</div><script>window.print()</script>`);

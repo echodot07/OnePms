@@ -167,6 +167,14 @@ export const reservationNightlyRates = pgTable(
     stayDate: date("stay_date", { mode: "string" }).notNull(),
     amountCents: cents("amount_cents").notNull(),
     overrideApprovalId: uuid("override_approval_id"),
+    /** Rate code for this night when it differs from the room row's (set on the Rates & Taxes tab). */
+    ratePlanId: uuid("rate_plan_id").references(() => ratePlans.id),
+    /** Free night: $0, no tax. */
+    isComplimentary: boolean("is_complimentary").notNull().default(false),
+    /** Amount typed in by a manager instead of the rate code's price. */
+    isOverride: boolean("is_override").notNull().default(false),
+    /** Hide the rate on guest paperwork (e.g. company-paid stays). */
+    isConfidential: boolean("is_confidential").notNull().default(false),
   },
   (t) => [uniqueIndex("reservation_nightly_rates_uq").on(t.reservationRoomId, t.stayDate)],
 );

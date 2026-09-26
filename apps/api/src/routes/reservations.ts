@@ -190,7 +190,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
     const liveRates = rates.filter((r) => rooms.find((x) => x.id === r.reservationRoomId && x.state !== "cancelled"))
       .filter((r) => r.stayDate >= res.arrivalDate && r.stayDate < res.departureDate);
     const nights = await withTax(db, auth.propertyId, liveRates.map((r) => ({ date: r.stayDate, rateCents: r.amountCents })), 0, res);
-    return { reservation: res, guest, rooms, nights, totals: totals(nights), events, otherNames, businessDate: await today(auth) };
+    return { reservation: res, guest, rooms, nights, totals: totals(nights), events, otherNames, businessDate: await today(auth), confidentialRate: liveRates.some((r) => r.isConfidential) };
   });
 
   // ---------------------------------------------------------------- Create
@@ -614,6 +614,106 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
   });
 
   /**
+   * Rates & Taxes tab: every night with its rate code, amount, tax and
+   * flags, grouped into periods of identical nights (like Jonas).
+   * Nights already charged are locked.
+   */
+  app.get("/reservations/:id/rate-periods", { preHandler: can("reservation.view") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const [res] = await db.select().from(s.reservations).where(and(eq(s.reservations.id, id), eq(s.reservations.propertyId, auth.propertyId)));
+    if (!res) throw new HttpError(404, "Reservation not found");
+    const bd = await today(auth);
+    const rows = await db.select({ n: s.reservationNightlyRates, rrPlan: s.reservationRooms.ratePlanId, state: s.reservationRooms.state, room: s.rooms.number })
+      .from(s.reservationNightlyRates)
+      .innerJoin(s.reservationRooms, eq(s.reservationRooms.id, s.reservationNightlyRates.reservationRoomId))
+      .leftJoin(s.rooms, eq(s.rooms.id, s.reservationRooms.roomId))
+      .where(and(eq(s.reservationRooms.reservationId, id), ne(s.reservationRooms.state, "cancelled"),
+        gte(s.reservationNightlyRates.stayDate, res.arrivalDate), sql`${s.reservationNightlyRates.stayDate} < ${res.departureDate}`))
+      .orderBy(asc(s.reservationNightlyRates.stayDate));
+    const plans = await db.select({ id: s.ratePlans.id, code: s.ratePlans.code, name: s.ratePlans.name, isActive: s.ratePlans.isActive }).from(s.ratePlans).where(eq(s.ratePlans.propertyId, auth.propertyId));
+    const posted = new Set((await db.select({ k: s.folioEntries.postingKey }).from(s.folioEntries)
+      .innerJoin(s.folios, eq(s.folios.id, s.folioEntries.folioId))
+      .where(and(eq(s.folios.reservationId, id), eq(s.folioEntries.kind, "room")))).map((x) => x.k));
+    const nights = [];
+    for (const r of rows) {
+      const [t] = await withTax(db, auth.propertyId, [{ date: r.n.stayDate, rateCents: r.n.amountCents }], nightsBetween(res.arrivalDate, r.n.stayDate).length, res);
+      const planId = r.n.ratePlanId ?? r.rrPlan;
+      nights.push({
+        date: r.n.stayDate, amountCents: r.n.amountCents, taxCents: t!.taxCents, exemptReason: t!.exemptReason,
+        ratePlanId: planId, ratePlanCode: plans.find((p) => p.id === planId)?.code ?? "",
+        complimentary: r.n.isComplimentary, override: r.n.isOverride, confidential: r.n.isConfidential,
+        room: r.room, locked: posted.has(`room:${id}:${r.n.stayDate}`) || r.state !== "active" || (res.status === "checked_in" && r.n.stayDate < bd),
+      });
+    }
+    // Consecutive nights that look the same become one period.
+    const same = (a: any, b: any) => ["amountCents", "taxCents", "exemptReason", "ratePlanId", "complimentary", "override", "confidential", "room", "locked"].every((k) => a[k] === b[k]);
+    const periods: any[] = [];
+    for (const x of nights) {
+      const last = periods.at(-1);
+      if (last && same(last, x) && addDays(last.endDate, 1) === x.date) { last.endDate = x.date; last.nights++; }
+      else periods.push({ ...x, startDate: x.date, endDate: x.date, nights: 1 });
+    }
+    return {
+      businessDate: bd, arrivalDate: res.arrivalDate, departureDate: res.departureDate, status: res.status,
+      taxExempt: res.taxExempt, taxExemptReason: res.taxExemptReason,
+      plans: plans.filter((p) => p.isActive).map(({ id: pid, code, name }) => ({ id: pid, code, name })),
+      periods: periods.map(({ date: _d, ...p }) => p),
+      totals: { roomCents: nights.reduce((a, x) => a + x.amountCents, 0), taxCents: nights.reduce((a, x) => a + x.taxCents, 0) },
+    };
+  });
+
+  /**
+   * Auto-Fill Rates / edit a period: for each night from startDate through
+   * endDate (inclusive) not charged yet, set the rate code (its price), a typed
+   * amount, complimentary or confidential.
+   */
+  app.post("/reservations/:id/rate-periods", { preHandler: can("reservation.modify") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const b = z.object({
+      startDate: IsoDate, endDate: IsoDate,
+      ratePlanId: z.uuid().optional(), amountCents: z.number().int().min(0).max(10_000_00).optional(),
+      complimentary: z.boolean().optional(), confidential: z.boolean().optional(),
+    }).refine((x) => x.ratePlanId || x.amountCents != null || x.complimentary !== undefined || x.confidential !== undefined, "nothing to change").parse(req.body);
+    if (b.endDate < b.startDate) throw new HttpError(400, "End date is before start date");
+    if ((b.amountCents != null || b.complimentary !== undefined) && !auth.permissions.has("rate.override")) throw new HttpError(403, "Only a manager can type in a rate or make nights complimentary");
+    const bd = await today(auth);
+    return db.transaction(async (tx) => {
+      const { res, room } = await lockRes(tx, auth, id);
+      if (res.status !== "confirmed" && res.status !== "checked_in") throw new HttpError(409, `This reservation is ${res.status.replace("_", " ")}`);
+      const folio = await getOrCreateFolio(tx, auth.propertyId, id);
+      const posted = new Set((await tx.select({ k: s.folioEntries.postingKey }).from(s.folioEntries).where(and(eq(s.folioEntries.folioId, folio.id), eq(s.folioEntries.kind, "room")))).map((x) => x.k));
+      const current = await tx.select().from(s.reservationNightlyRates).where(and(eq(s.reservationNightlyRates.reservationRoomId, room.id),
+        gte(s.reservationNightlyRates.stayDate, b.startDate), lte(s.reservationNightlyRates.stayDate, b.endDate))).orderBy(asc(s.reservationNightlyRates.stayDate));
+      const editable = current.filter((n) => !posted.has(`room:${id}:${n.stayDate}`) && !(res.status === "checked_in" && n.stayDate < bd));
+      if (!editable.length) throw new HttpError(409, "No nights in those dates can change (already charged, or outside the stay)");
+
+      const plan = b.ratePlanId ? (await tx.select().from(s.ratePlans).where(and(eq(s.ratePlans.id, b.ratePlanId), eq(s.ratePlans.propertyId, auth.propertyId), eq(s.ratePlans.isActive, true))))[0] : null;
+      if (b.ratePlanId && !plan) throw new HttpError(400, "Unknown rate code");
+      const planPrices = plan && b.amountCents == null ? await nightlyRates(tx, auth.propertyId, room.roomTypeId, editable.map((n) => n.stayDate), plan.id) : [];
+      for (const n of editable) {
+        const comp = b.complimentary ?? n.isComplimentary;
+        const typed = b.amountCents != null;
+        const amountCents = comp ? 0 : typed ? b.amountCents! : plan ? planPrices.find((p) => p.date === n.stayDate)!.rateCents
+          : n.isComplimentary && b.complimentary === false ? (await nightlyRates(tx, auth.propertyId, room.roomTypeId, [n.stayDate], n.ratePlanId ?? room.ratePlanId))[0]!.rateCents : n.amountCents;
+        await tx.update(s.reservationNightlyRates).set({
+          amountCents, ratePlanId: plan?.id ?? n.ratePlanId, isComplimentary: comp,
+          // Un-comping goes back to the rate code's price, so it's no longer an override.
+          isOverride: comp || typed ? true : plan || (n.isComplimentary && b.complimentary === false) ? false : n.isOverride,
+          isConfidential: b.confidential ?? n.isConfidential,
+        }).where(eq(s.reservationNightlyRates.id, n.id));
+      }
+      // Hand-set nights must not be re-priced by the length-of-stay rule later.
+      await tx.update(s.reservations).set({ ratePlanLocked: true, version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
+      const change = { from: editable[0]!.stayDate, through: editable.at(-1)!.stayDate, nights: editable.length, rateCode: plan?.code ?? null, amountCents: b.amountCents ?? null, complimentary: b.complimentary ?? null, confidential: b.confidential ?? null };
+      await event(tx, id, auth, "rates_changed", null, null, change);
+      await writeAudit(tx, audit(auth, req, "reservation.rates_changed", id, change));
+      return { ok: true, changed: editable.length, skipped: current.length - editable.length };
+    });
+  });
+
+  /**
    * Move to another room, or (before check-in) just change the room type.
    * In-house guests keep their history in the old room.
    */
@@ -671,7 +771,12 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
         if (pgCode(e) === "23P01") throw new HttpError(409, `Room ${target?.number} is booked on some of those nights`);
         throw e;
       }
-      await tx.insert(s.reservationNightlyRates).values(newRates.map((r) => ({ reservationRoomId: nr!.id, stayDate: r.date, amountCents: r.rateCents })));
+      await tx.insert(s.reservationNightlyRates).values(newRates.map((r) => {
+        // Kept rates keep their per-night settings (rate code, comp, override, confidential).
+        const old = b.keepRate || !typeChanges ? oldRates.find((o) => o.stayDate === r.date) : undefined;
+        return { reservationRoomId: nr!.id, stayDate: r.date, amountCents: r.rateCents,
+          ...(old ? { ratePlanId: old.ratePlanId, isComplimentary: old.isComplimentary, isOverride: old.isOverride, isConfidential: old.isConfidential } : {}) };
+      }));
       if (res.status === "checked_in" && room.roomId) await setRoomDirty(tx, auth, room.roomId, `Guest moved to ${target!.number}`);
       await tx.update(s.reservations).set({ version: res.version + 1, updatedAt: new Date() }).where(eq(s.reservations.id, id));
       const details = { from: room.roomNumber ?? "unassigned", to: target?.number ?? newType.code, reason: b.reason ?? null, keepRate: b.keepRate };

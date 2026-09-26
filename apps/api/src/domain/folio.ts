@@ -87,6 +87,7 @@ export async function postNights(tx: Db, actor: Actor, reservationId: string, up
 
     const [q] = await withTax(tx, actor.propertyId, [{ date: rate.stayDate, rateCents: rate.amountCents }], nightNumber - 1, res);
     for (const t of q!.taxes) {
+      if (!t.cents) continue; // complimentary night: nothing to post
       const code = await ensureTaxCode(tx, actor.propertyId, t.code, t.name);
       const entry = await post(tx, {
         propertyId: actor.propertyId, folioId: folio.id, kind: "tax", transactionCode: code, description: `${t.name} (${rate.stayDate})`,

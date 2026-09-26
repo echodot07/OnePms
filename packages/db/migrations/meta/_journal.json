@@ -78,6 +78,13 @@
       "when": 1790397933101,
       "tag": "0010_manual_tax_exempt",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1790398243943,
+      "tag": "0011_nightly_rate_flags",
+      "breakpoints": true
     }
   ]
 }

@@ -47,6 +47,7 @@ const LABELS: Record<string, string> = {
   "import.committed": "Jonas data imported",
   "reservation.modified": "Reservation edited",
   "reservation.rate_changed": "Rate changed",
+  "reservation.rates_changed": "Nightly rates changed",
   "reservation.tax_exempt_changed": "Tax exempt changed",
   "reservation.check_in_undone": "Check-in undone",
   "maintenance.created": "Work order created",
