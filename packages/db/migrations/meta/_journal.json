@@ -50,6 +50,13 @@
       "when": 1790381604986,
       "tag": "0006_two_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1790381938125,
+      "tag": "0007_housekeeping",
+      "breakpoints": true
     }
   ]
 }

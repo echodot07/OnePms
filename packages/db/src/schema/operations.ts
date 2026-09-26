@@ -7,6 +7,7 @@ import {
   pgEnum,
   pgTable,
   text,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { createdAt, id, tstz, updatedAt } from "./common.js";
@@ -40,7 +41,11 @@ export const housekeepingTasks = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("housekeeping_tasks_date_idx").on(t.propertyId, t.taskDate, t.status)],
+  (t) => [
+    index("housekeeping_tasks_date_idx").on(t.propertyId, t.taskDate, t.status),
+    // "Generate today's list" can run many times without duplicates.
+    uniqueIndex("housekeeping_tasks_room_day_type_uq").on(t.roomId, t.taskDate, t.taskType),
+  ],
 );
 
 export const inspections = pgTable("inspections", {

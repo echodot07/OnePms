@@ -26,6 +26,36 @@ async function overbookLimit(tx: Db, propertyId: string) {
 export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: string, from: string, to: string, delta: 1 | -1) {
   const nights = nightsBetween(from, to);
   if (!nights.length) return;
+  const { rows, limit } = await lockNights(tx, propertyId, roomTypeId, nights);
+
+  if (delta > 0) {
+    const full = rows.find((r) => r.sold + 1 > r.physicalRooms - r.outOfOrder + limit);
+    if (full) throw new HttpError(409, `Sold out: no rooms of this type left on ${full.stayDate}.`);
+  }
+
+  await tx.update(s.roomTypeInventory)
+    .set({ sold: sql`${s.roomTypeInventory.sold} + ${delta}`, updatedAt: new Date() })
+    .where(and(eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)));
+}
+
+/**
+ * Out-of-order rooms can't be sold. Blocking fails if a night is already
+ * fully booked (someone would lose their room).
+ */
+export async function adjustOutOfOrder(tx: Db, propertyId: string, roomTypeId: string, from: string, to: string, delta: 1 | -1) {
+  const nights = nightsBetween(from, to);
+  if (!nights.length) return;
+  const { rows, limit } = await lockNights(tx, propertyId, roomTypeId, nights);
+  if (delta > 0) {
+    const full = rows.find((r) => r.sold > r.physicalRooms - (r.outOfOrder + 1) + limit);
+    if (full) throw new HttpError(409, `Can't take the room out: this room type is fully booked on ${full.stayDate}. Move a booking or pick other dates.`);
+  }
+  await tx.update(s.roomTypeInventory)
+    .set({ outOfOrder: sql`greatest(0, ${s.roomTypeInventory.outOfOrder} + ${delta})`, updatedAt: new Date() })
+    .where(and(eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)));
+}
+
+async function lockNights(tx: Db, propertyId: string, roomTypeId: string, nights: string[]) {
   const physical = await sellableRooms(tx, roomTypeId);
   const limit = await overbookLimit(tx, propertyId);
 
@@ -45,15 +75,7 @@ export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: st
   const rows = await tx.select().from(s.roomTypeInventory)
     .where(and(eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)))
     .orderBy(asc(s.roomTypeInventory.stayDate)).for("update");
-
-  if (delta > 0) {
-    const full = rows.find((r) => r.sold + 1 > r.physicalRooms - r.outOfOrder + limit);
-    if (full) throw new HttpError(409, `Sold out: no rooms of this type left on ${full.stayDate}.`);
-  }
-
-  await tx.update(s.roomTypeInventory)
-    .set({ sold: sql`${s.roomTypeInventory.sold} + ${delta}`, updatedAt: new Date() })
-    .where(and(eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)));
+  return { rows, limit };
 }
 
 /** Rooms of each type still available for every night of a stay. */

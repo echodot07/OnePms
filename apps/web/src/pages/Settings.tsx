@@ -85,7 +85,7 @@ function HotelTab() {
     const ok = await save("PATCH", "/property", {
       name: f.name, timezone: f.timezone, addressLine1: f.addressLine1 || null, city: f.city || null, region: f.region || null,
       postalCode: f.postalCode || null, checkInTime: f.checkInTime, checkOutTime: f.checkOutTime, nightAuditTime: f.nightAuditTime,
-      mfaRequired: f.mfaRequired, overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
+      mfaRequired: f.mfaRequired, stayoverServiceDays: Number(f.stayoverServiceDays), overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
       securityDepositCents: cents, depositReturnPolicy: f.depositReturnPolicy, shrHotelCode: f.shrHotelCode || null,
     }, "Hotel settings saved");
     if (ok) { reload(); reloadMe(); }
@@ -110,6 +110,7 @@ function HotelTab() {
           <Field label="Check-in"><input type="time" value={f.checkInTime} onChange={set("checkInTime")} required /></Field>
           <Field label="Check-out"><input type="time" value={f.checkOutTime} onChange={set("checkOutTime")} required /></Field>
           <Field label="Night audit runs at"><input type="time" value={f.nightAuditTime} onChange={set("nightAuditTime")} required /></Field>
+          <Field label="Stayover cleaning every … nights"><input type="number" min={1} max={30} value={f.stayoverServiceDays} onChange={set("stayoverServiceDays")} required /></Field>
         </div></div>
       </Panel>
 

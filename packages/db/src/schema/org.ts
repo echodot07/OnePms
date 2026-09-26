@@ -40,6 +40,8 @@ export const properties = pgTable(
     nightAuditTime: text("night_audit_time").default("03:00"),
     /** Owner switch. Off = inventory never oversells, whatever the per-night limit says. */
     overbookingEnabled: boolean("overbooking_enabled").notNull().default(false),
+    /** In-house rooms get a stayover clean every N nights (extended stay). */
+    stayoverServiceDays: integer("stayover_service_days").notNull().default(7),
     /** Owner switch: every staff member must use two-factor sign-in. */
     mfaRequired: boolean("mfa_required").notNull().default(false),
     defaultOverbookLimit: integer("default_overbook_limit").notNull().default(0),

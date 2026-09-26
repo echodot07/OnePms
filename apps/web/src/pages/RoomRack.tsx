@@ -12,6 +12,8 @@ interface RackRoom {
   roomTypeCode: string;
   roomTypeName: string;
   stay: { reservationId: string; status: string; guestName: string; confirmationNumber: string; departureDate: string } | null;
+  outOfOrderUntil: string | null;
+  outOfOrderReason: string | null;
 }
 
 type Look = { key: string; label: string; color: string };
@@ -92,9 +94,11 @@ export function RoomRack() {
 }
 
 function RoomSheet({ room, onChanged }: { room: RackRoom; onChanged: () => void }) {
-  const { can } = useMe();
+  const { me, can } = useMe();
   const toast = useToast();
   const [reason, setReason] = useState("");
+  const tomorrow = (() => { const t = new Date(me.businessDate + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); })();
+  const [until, setUntil] = useState(tomorrow);
   const [busy, setBusy] = useState(false);
   const history = useLoad<any[]>(`/rooms/${room.id}/history`, [room.housekeepingStatus, room.serviceStatus]);
 
@@ -142,16 +146,20 @@ function RoomSheet({ room, onChanged }: { room: RackRoom; onChanged: () => void 
       </div>
 
       <h3 className="sheet-h">Service</h3>
+      {ooo && room.outOfOrderUntil && <div className="info-box">Out of order until <b>{room.outOfOrderUntil}</b>{room.outOfOrderReason && <> · {room.outOfOrderReason}</>}</div>}
       {can("room.block") ? (
         ooo ? (
-          <button className="btn block" disabled={busy} onClick={() => change({ serviceStatus: "in_service" }, `Room ${room.number} back in service`)}>
-            Put back in service
+          <button className="btn block" disabled={busy} onClick={() => change({ serviceStatus: "in_service" }, `Room ${room.number} back in service (marked dirty)`)}>
+            Put back in service now
           </button>
         ) : (
           <>
             <Field label="Reason"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. AC not cooling" /></Field>
-            <button className="btn block danger" style={{ marginTop: 8 }} disabled={busy || !reason.trim()}
-              onClick={() => change({ serviceStatus: "out_of_order", reason }, `Room ${room.number} out of order`)}>
+            <Field label="Back in service on" hint="The room can't be sold until then. For repairs, a Maintenance work order tracks the fix too.">
+              <input type="date" value={until} min={tomorrow} onChange={(e) => setUntil(e.target.value)} />
+            </Field>
+            <button className="btn block danger" style={{ marginTop: 8 }} disabled={busy || !reason.trim() || !until}
+              onClick={() => change({ serviceStatus: "out_of_order", reason, until }, `Room ${room.number} out of order until ${until}`)}>
               Take out of order
             </button>
           </>

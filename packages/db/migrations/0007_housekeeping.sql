@@ -1,0 +1,2 @@
+ALTER TABLE "properties" ADD COLUMN "stayover_service_days" integer DEFAULT 7 NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "housekeeping_tasks_room_day_type_uq" ON "housekeeping_tasks" USING btree ("room_id","task_date","task_type");

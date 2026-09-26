@@ -14,6 +14,7 @@ import { guestRoutes } from "./routes/guests.js";
 import { nightAuditRoutes } from "./routes/nightAudit.js";
 import { rateRoutes } from "./routes/rates.js";
 import { folioRoutes } from "./routes/folios.js";
+import { operationsRoutes } from "./routes/operations.js";
 import { createProcessor, type PaymentProcessor } from "./integrations/shift4.js";
 import { SecretBox } from "./mfa.js";
 import { randomBytes } from "node:crypto";
@@ -84,6 +85,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(nightAuditRoutes(ctx), { prefix: "/api" });
   await app.register(rateRoutes(ctx), { prefix: "/api" });
   await app.register(folioRoutes(ctx), { prefix: "/api" });
+  await app.register(operationsRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
 

@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
-import { and, asc, desc, eq, getTableColumns, gt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, isNull, lte, sql } from "drizzle-orm";
+import { blockRoom, releaseBlock, setRoomHk } from "../domain/rooms.js";
 import { z } from "zod";
 import * as s from "@onepms/db";
 import type { Ctx } from "../app.js";
@@ -26,8 +27,10 @@ const RoomBody = z.object({
 
 const StatusBody = z.object({
   housekeepingStatus: z.enum(s.housekeepingStatus.enumValues).optional(),
-  serviceStatus: z.enum(s.roomServiceStatus.enumValues).optional(),
+  serviceStatus: z.enum(["in_service", "out_of_order"]).optional(),
   reason: z.string().trim().max(500).optional(),
+  /** Out of order until (not including) this date. */
+  until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 }).refine((b) => b.housekeepingStatus || b.serviceStatus, "nothing to change");
 
 const Id = z.object({ id: z.uuid() });
@@ -104,6 +107,14 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, id), eq(s.rooms.propertyId, auth.propertyId)));
       if (!before) throw new HttpError(404, "Room not found");
+      // Room counts per type feed inventory, so type changes wait until the room has no bookings or blocks.
+      if ((body.roomTypeId && body.roomTypeId !== before.roomTypeId) || body.isActive === false) {
+        const [busy] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.reservationRooms)
+          .innerJoin(s.reservations, eq(s.reservations.id, s.reservationRooms.reservationId))
+          .where(and(eq(s.reservationRooms.roomId, id), eq(s.reservationRooms.state, "active"), sql`${s.reservations.status} in ('confirmed','checked_in')`));
+        const [blocked] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.roomBlocks).where(and(eq(s.roomBlocks.roomId, id), isNull(s.roomBlocks.releasedAt)));
+        if (busy!.n || blocked!.n) throw new HttpError(409, `Room ${before.number} has ${busy!.n ? "bookings" : "an out-of-order block"}. Move them first, then change the room.`);
+      }
       const [row] = await tx.update(s.rooms).set({ ...body, updatedAt: new Date() }).where(eq(s.rooms.id, id)).returning();
       await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "room.updated", subjectType: "room", subjectId: id, before, after: row, ipAddress: req.ip });
       return row;
@@ -117,18 +128,24 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const body = StatusBody.parse(req.body);
     if (body.housekeepingStatus && !auth.permissions.has("housekeeping.update")) throw new HttpError(403, "You can't change cleaning status");
     if (body.serviceStatus && !auth.permissions.has("room.block")) throw new HttpError(403, "You can't take rooms out of order");
-    if (body.serviceStatus && body.serviceStatus !== "in_service" && !body.reason) throw new HttpError(400, "Give a reason for taking the room out of order");
+    if (body.serviceStatus === "out_of_order" && (!body.reason || !body.until)) throw new HttpError(400, "Give a reason and the date it will be back");
+    const [p] = await db.select({ tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
+    const bd = await businessDate(ctx, auth.propertyId, p!.tz);
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, id), eq(s.rooms.propertyId, auth.propertyId)));
       if (!before) throw new HttpError(404, "Room not found");
-      const set: Partial<typeof s.rooms.$inferInsert> = { updatedAt: new Date() };
-      if (body.housekeepingStatus) set.housekeepingStatus = body.housekeepingStatus;
-      if (body.serviceStatus) set.serviceStatus = body.serviceStatus;
-      const [row] = await tx.update(s.rooms).set(set).where(eq(s.rooms.id, id)).returning();
-      await tx.insert(s.roomStatusHistory).values({
-        roomId: id, housekeepingStatus: body.housekeepingStatus ?? null, serviceStatus: body.serviceStatus ?? null,
-        changedBy: auth.user.id, reason: body.reason ?? null,
-      });
+      if (body.housekeepingStatus) await setRoomHk(tx, id, body.housekeepingStatus, auth.user.id, body.reason ?? null);
+      if (body.serviceStatus === "out_of_order") {
+        await blockRoom(tx, { propertyId: auth.propertyId, roomId: id, start: bd, end: body.until!, reason: body.reason!, userId: auth.user.id, businessDate: bd });
+      } else if (body.serviceStatus === "in_service") {
+        const blocks = await tx.select().from(s.roomBlocks).where(and(eq(s.roomBlocks.roomId, id), isNull(s.roomBlocks.releasedAt), lte(s.roomBlocks.startDate, bd)));
+        for (const b of blocks) await releaseBlock(tx, b.id, bd, auth.user.id, body.reason ?? "Back in service");
+        if (!blocks.length && before.serviceStatus !== "in_service") {
+          await tx.update(s.rooms).set({ serviceStatus: "in_service", updatedAt: new Date() }).where(eq(s.rooms.id, id));
+          await tx.insert(s.roomStatusHistory).values({ roomId: id, serviceStatus: "in_service", changedBy: auth.user.id, reason: body.reason ?? "Back in service" });
+        }
+      }
+      const [row] = await tx.select().from(s.rooms).where(eq(s.rooms.id, id));
       await writeAudit(tx, {
         propertyId: auth.propertyId, actorUserId: auth.user.id, action: "room.status_changed", subjectType: "room", subjectId: id,
         before: { housekeepingStatus: before.housekeepingStatus, serviceStatus: before.serviceStatus }, after: body, ipAddress: req.ip,
@@ -158,6 +175,8 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       id: s.rooms.id, number: s.rooms.number, floor: s.rooms.floor, notes: s.rooms.notes,
       housekeepingStatus: s.rooms.housekeepingStatus, serviceStatus: s.rooms.serviceStatus,
       roomTypeCode: s.roomTypes.code, roomTypeName: s.roomTypes.name,
+      outOfOrderUntil: sql<string | null>`(select min(b.end_date)::text from room_blocks b where b.room_id = ${s.rooms.id} and b.released_at is null and b.start_date <= ${today} and b.end_date > ${today})`,
+      outOfOrderReason: sql<string | null>`(select b.reason from room_blocks b where b.room_id = ${s.rooms.id} and b.released_at is null and b.start_date <= ${today} and b.end_date > ${today} limit 1)`,
     }).from(s.rooms).innerJoin(s.roomTypes, eq(s.roomTypes.id, s.rooms.roomTypeId))
       .where(and(eq(s.rooms.propertyId, auth.propertyId), eq(s.rooms.isActive, true)))
       .orderBy(...byRoomNumber);

@@ -121,6 +121,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
         eq(s.rooms.propertyId, auth.propertyId), eq(s.rooms.isActive, true),
         q.roomTypeId ? eq(s.rooms.roomTypeId, q.roomTypeId) : sql`true`,
         sql`${s.rooms.id} not in ${busy}`,
+        sql`not exists (select 1 from room_blocks b where b.room_id = ${s.rooms.id} and b.released_at is null and b.start_date < ${q.to} and b.end_date > ${q.from})`,
       )).orderBy(sql`length(${s.rooms.number})`, asc(s.rooms.number));
   });
 

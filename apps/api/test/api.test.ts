@@ -147,7 +147,7 @@ describe("rooms", () => {
     const rooms = (await call("GET", "/api/rooms", undefined, owner)).body;
     const r307 = rooms.find((r: any) => r.number === "307");
     assert.equal((await call("PATCH", `/api/rooms/${r307.id}/status`, { serviceStatus: "out_of_order" }, owner)).status, 400);
-    assert.equal((await call("PATCH", `/api/rooms/${r307.id}/status`, { serviceStatus: "out_of_order", reason: "AC broken" }, owner)).status, 200);
+    assert.equal((await call("PATCH", `/api/rooms/${r307.id}/status`, { serviceStatus: "out_of_order", reason: "AC broken", until: "2099-01-02" }, owner)).status, 200);
     const h = (await call("GET", `/api/rooms/${r307.id}/history`, undefined, owner)).body;
     assert.equal(h[0].reason, "AC broken");
   });

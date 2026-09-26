@@ -19,6 +19,7 @@ import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import { addDays } from "../domain/dates.js";
 import { postNights } from "../domain/folio.js";
+import { syncBlocks } from "../domain/rooms.js";
 
 export const nightAuditRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   const { db } = ctx;
@@ -107,6 +108,7 @@ export const nightAuditRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =>
       });
       const next = addDays(bd, 1);
       await tx.update(s.businessDates).set({ currentDate: next, updatedAt: new Date() }).where(eq(s.businessDates.propertyId, auth.propertyId));
+      await syncBlocks(tx, auth.propertyId, next);
       await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "night_audit.day_closed", subjectType: "business_date", subjectId: bd, after: { closed: bd, newBusinessDate: next, ...summary }, ipAddress: req.ip });
       return { closed: bd, businessDate: next, summary };
     });
