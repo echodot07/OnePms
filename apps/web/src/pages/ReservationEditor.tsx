@@ -103,6 +103,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const folio = useLoad<any>(id && can("folio.view") ? `/reservations/${id}/folio` : null);
   const [guestSearch, setGuestSearch] = useState(false);
   const [overrideRestrictions, setOverrideRestrictions] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const guestRef = useRef<HTMLDivElement>(null);
 
   // Load form
@@ -253,272 +254,277 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
     setGuestSearch(false);
   };
 
-  const tb =(label: string, icon: string, onClick: () => void, opts: { disabled?: boolean; primary?: boolean; soon?: boolean; title?: string } = {}) => (
-    <button type="button" className={`tb ${opts.primary ? "primary" : ""} ${opts.soon ? "soon" : ""}`} disabled={busy || opts.disabled || opts.soon}
-      title={opts.soon ? "Coming soon" : opts.title} onClick={onClick}>
-      <span className="tb-ico">{icon}</span>{label}
-    </button>
-  );
-
   const canCheckIn = status === "confirmed" && r?.arrivalDate === me.businessDate && !!active?.roomId;
+  const checkOut = () => {
+    if (dirty) return toast("Save your changes first", "error");
+    const early = r.departureDate > me.businessDate;
+    if (early && !window.confirm(`Departure is ${r.departureDate}. Check out early today? Unused nights are released.`)) return;
+    action("check-out", {}, `${f.firstName} checked out. Room ${active?.roomNumber} marked dirty.`);
+  };
+
+  // One main action; everything else lives under "More".
+  const primary = isNew
+    ? { label: f.walkIn ? "Save & Check In" : "Save Reservation", run: () => save(true), disabled: !editable, title: "" }
+    : status === "confirmed"
+      ? { label: "Check In", run: checkIn, disabled: !canCheckIn || !can("reservation.checkin"), title: !active?.roomId ? "Assign a room first" : r?.arrivalDate !== me.businessDate ? `Arrival is ${r?.arrivalDate}` : "" }
+      : inHouse ? { label: "Check Out", run: checkOut, disabled: !can("reservation.checkout"), title: "" } : null;
+  const more = [
+    { label: "Staff note", run: () => { const t = window.prompt("Staff note"); if (t?.trim()) action("notes", { text: t }, "Note added"); }, disabled: false, danger: false },
+    { label: "Print registration card", run: () => printRegCard(f, r, active, me, shownTotals), disabled: false, danger: false },
+    { label: "Copy reservation", run: copy, disabled: false, danger: false },
+    { label: "Undo check-in", run: () => window.confirm("Undo this check-in?") && action("undo-check-in", {}, "Check-in undone"), disabled: !inHouse || r?.arrivalDate !== me.businessDate || !can("reservation.checkin"), danger: false },
+    { label: "Flag as no-show", run: () => window.confirm("Mark as no-show? The room is released.") && action("no-show", {}, "Marked no-show"), disabled: status !== "confirmed" || !r || r.arrivalDate > me.businessDate || !can("reservation.no_show"), danger: true },
+    { label: "Cancel booking", run: () => { const reason = window.prompt("Reason for cancelling?"); if (reason?.trim()) action("cancel", { reason }, "Reservation cancelled"); }, disabled: status !== "confirmed" || !can("reservation.cancel"), danger: true },
+  ];
+  const STATUS_LABEL: Record<string, [string, string]> = {
+    confirmed: ["Reserved", ""], checked_in: ["In house", "green"], checked_out: ["Checked out", ""], cancelled: ["Cancelled", "red"], no_show: ["No-show", "orange"],
+  };
+  const bal = folio.data?.balanceCents ?? 0;
+  const dep = folio.data?.deposit;
+  const payBy = lookups.data.values.find((v) => v.list === "payment_type" && v.code === f.paymentType)?.label;
+  const tabs: [typeof panel, string, boolean][] = [[null, "Details", true], ["folio", "Folio", !isNew && can("folio.view")], ["rates", "Rates & taxes", true], ["log", "Change log", !isNew]];
 
   return (
-    <div className="res-screen">
-      {/* ---------------------------------------------------------------- Toolbar */}
-      <div className="res-toolbar">
-        <div className="tb-group">
-          <div className="tb-row">
-            {tb(isNew && f.walkIn ? "Save & Check In" : "Save & Close", "✔", () => save(true), { primary: true, disabled: !editable })}
-            <div className="tb-stack">
-              {tb("Save", "✓", () => save(false), { disabled: !editable })}
-              {tb("Reload", "⟳", () => (!dirty || window.confirm("Discard unsaved changes?")) && (id ? detail.reload() : setF(blank(me.businessDate, walkIn))))}
-              {tb("Undo Check In", "↶", () => window.confirm("Undo this check-in?") && action("undo-check-in", {}, "Check-in undone"), { disabled: !inHouse || r?.arrivalDate !== me.businessDate || !can("reservation.checkin") })}
-            </div>
-            {!inHouse ? tb("Check In", "🛎", checkIn, { disabled: !canCheckIn || !can("reservation.checkin"), title: !active?.roomId ? "Assign a room first" : r?.arrivalDate !== me.businessDate ? `Arrival is ${r?.arrivalDate}` : "" })
-              : tb("Check Out", "🚪", () => {
-                if (dirty) return toast("Save your changes first", "error");
-                const early = r.departureDate > me.businessDate;
-                if (early && !window.confirm(`Departure is ${r.departureDate}. Check out early today? Unused nights are released.`)) return;
-                action("check-out", {}, `${f.firstName} checked out. Room ${active?.roomNumber} marked dirty.`);
-              }, { disabled: !can("reservation.checkout") })}
-            <div className="tb-stack">
-              {tb("Copy Reservation", "⧉", copy, { disabled: isNew })}
-              {tb("Cancel Booking", "✕", () => {
-                const reason = window.prompt("Reason for cancelling?");
-                if (reason?.trim()) action("cancel", { reason }, "Reservation cancelled");
-              }, { disabled: status !== "confirmed" || !can("reservation.cancel") })}
-              {tb("Flag as No-Show", "⚑", () => window.confirm("Mark as no-show? The room is released.") && action("no-show", {}, "Marked no-show"),
-                { disabled: status !== "confirmed" || !r || r.arrivalDate > me.businessDate || !can("reservation.no_show") })}
-            </div>
-            {tb("Staff Notes", "💬", () => { const t = window.prompt("Staff note"); if (t?.trim()) action("notes", { text: t }, "Note added"); }, { disabled: isNew })}
+    <div className="rx">
+      {/* ---------------------------------------------------------------- Header */}
+      <div className="rx-head">
+        <div className="rx-title">
+          <a className="rx-back" href="#/reservations">← Reservations</a>
+          <h1>{isNew ? (f.walkIn ? "New walk-in" : "New reservation") : `${f.firstName} ${f.lastName}`}</h1>
+          <div className="rx-sub">
+            {!isNew && <span className={`pill ${STATUS_LABEL[status]?.[1] ?? ""}`}>{STATUS_LABEL[status]?.[0] ?? status}</span>}
+            {r && <span>Conf. <b>{r.confirmationNumber}</b></span>}
+            {r?.legacyConfirmation && <span>Jonas <b>{r.legacyConfirmation}</b></span>}
+            {active?.roomNumber && <span>Room <b>{active.roomNumber}</b></span>}
+            {dirty && <span className="pill orange">Unsaved changes</span>}
           </div>
-          <div className="tb-caption">Actions</div>
         </div>
-        <div className="tb-group">
-          <div className="tb-row">
-            {tb("Guest Info", "ⓘ", () => guestRef.current?.scrollIntoView({ behavior: "smooth" }))}
-            {tb("Folio", "💲", () => setPanel(panel === "folio" ? null : "folio"), { disabled: isNew || !can("folio.view") })}
-            {tb("Rates & Taxes", "▦", () => setPanel(panel === "rates" ? null : "rates"))}
-            {tb("Guest Profile", "👤", () => guestRef.current?.scrollIntoView({ behavior: "smooth" }))}
-            {tb("Change Log", "🕘", () => setPanel(panel === "log" ? null : "log"), { disabled: isNew })}
-            {tb("Add/Edit Task", "☰", () => {}, { soon: true })}
-            {tb("Credit Cards", "💳", () => setPanel("folio"), { disabled: isNew || !can("folio.view") })}
-          </div>
-          <div className="tb-caption">Show</div>
-        </div>
-        <div className="tb-group">
-          <div className="tb-row">{tb("Print Guest Forms", "🖨", () => printRegCard(f, r, active, me, shownTotals), { disabled: isNew })}</div>
-          <div className="tb-caption">Print</div>
+        <div className="rx-actions">
+          {isNew && <a className="btn" href="#/reservations">Cancel</a>}
+          {!isNew && (
+            <div className="rx-more">
+              <button type="button" className="btn" onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>More ▾</button>
+              {moreOpen && (
+                <div className="menu-pop rx-menu" onMouseLeave={() => setMoreOpen(false)}>
+                  {more.map((m) => <button key={m.label} type="button" className={m.danger ? "danger" : ""} disabled={busy || m.disabled} onClick={() => { setMoreOpen(false); m.run(); }}>{m.label}</button>)}
+                </div>
+              )}
+            </div>
+          )}
+          {!isNew && editable && <button type="button" className="btn" disabled={busy || !dirty} onClick={() => save(false)}>{busy ? "Saving…" : "Save"}</button>}
+          {primary && <button type="button" className="btn primary" disabled={busy || primary.disabled} title={primary.title} onClick={primary.run}>{primary.label}</button>}
         </div>
       </div>
 
-      <div className="res-tab">{isNew ? (f.walkIn ? "New Walk-in" : "New Reservation") : `${f.lastName}, ${f.firstName}`}
-        {!isNew && <span className={`pill ${status === "checked_in" ? "green" : status === "cancelled" ? "red" : status === "no_show" ? "orange" : ""}`}>{status.replace("_", " ")}</span>}
-        {dirty && <span className="pill orange">Unsaved changes</span>}
+      {/* ---------------------------------------------------------------- Numbers */}
+      <div className="rx-stats">
+        <Stat label="Stay total" value={shownTotals ? dollars(shownTotals.totalCents) : "—"}
+          sub={shownTotals ? `${nights} night${nights === 1 ? "" : "s"} · room ${dollars(shownTotals.roomCents)} + tax ${dollars(shownTotals.taxCents)}` : "Pick dates and a room type"} />
+        {!isNew && <Stat label="Balance" value={folio.data ? dollars(bal) : "—"} tone={bal > 0 ? "due" : bal < 0 ? "credit" : ""} sub={folio.data ? `Folio ${folio.data.folio.folioNumber}` : ""} />}
+        {!isNew && <Stat label="Deposit" value={dep ? (dep.heldCents > 0 ? dollars(dep.heldCents) : "None") : "—"} sub={dep ? (dep.heldCents > 0 ? (dep.authorizeOnly ? "Card hold" : "Held") : "Optional") : ""} />}
+        {!isNew && <Stat label="Card authorized" value={dollars(folio.data?.authorizedCents ?? 0)} />}
+        <Stat label="Pay by" value={payBy ?? "—"} />
       </div>
 
-      {/* ---------------------------------------------------------------- Summary bar */}
-      <div className="res-summary">
-        <span>Confirmation #: <b>{r?.confirmationNumber ?? ""}</b></span>
-        <span>Folio: <b>{folio.data?.folio.folioNumber ?? "—"}</b></span>
-        <span>Credit Card Authorization: <b>{dollars(folio.data?.authorizedCents ?? 0)}</b></span>
-        <span>Folio Balance: <b className={folio.data?.balanceCents > 0 ? "text-due" : ""}>{dollars(folio.data?.balanceCents ?? 0)}</b></span>
-        <span>Deposit: <b>{folio.data ? (folio.data.deposit.heldCents > 0 ? `${dollars(folio.data.deposit.heldCents)} held` : folio.data.deposit.status.replace(/_/g, " ")) : "—"}</b></span>
-        <span>Pay By: <b>{lookups.data.values.find((v) => v.list === "payment_type" && v.code === f.paymentType)?.label ?? ""}</b></span>
-      </div>
-      <div className="res-summary alt">
-        <b>Total Stay</b>
-        <span>Room: <b>{shownTotals ? dollars(shownTotals.roomCents) : ""}</b></span>
-        <span>Room Tax: <b>{shownTotals ? dollars(shownTotals.taxCents) : ""}</b></span>
-        <span>Total Room + Room Tax: <b>{shownTotals ? dollars(shownTotals.totalCents) : ""}</b></span>
-        <span>Special Requests/Packages/Fees: <b>$0.00</b></span>
-        <span>Special Requests/Packages/Fees Taxes: <b>$0.00</b></span>
-        <span>Total Stay Cost: <b>{shownTotals ? dollars(shownTotals.totalCents) : ""}</b></span>
+      <div className="rx-tabs" role="tablist">
+        {tabs.filter(([, , show]) => show).map(([key, label]) => (
+          <button key={label} type="button" role="tab" aria-selected={panel === key} className={panel === key ? "active" : ""} onClick={() => setPanel(key)}>{label}</button>
+        ))}
       </div>
 
       {panel === "rates" && <RatesPanel nights={!isNew && !dirty ? d.nights : null} quote={typeRow} onClose={() => setPanel(null)} />}
       {panel === "log" && d && <LogPanel events={d.events} onClose={() => setPanel(null)} />}
       {panel === "folio" && <FolioPanel data={folio.data} onChanged={() => { folio.reload(); detail.reload(); }} />}
 
-      <fieldset disabled={!editable || busy} className="res-form">
-        {/* ---------------------------------------------------------------- Stay */}
-        <div className="res-grid stay">
-          <L label="Arrival Date"><input type="date" value={f.arrivalDate} min={isNew ? me.businessDate : undefined} disabled={inHouse || (isNew && f.walkIn)}
-            onChange={(e) => { const a = e.target.value; setF((p) => p && ({ ...p, arrivalDate: a, departureDate: addDays(a, Math.max(1, nights)) })); }} />
-            <small className="date-name">{niceDate(f.arrivalDate)}</small></L>
-          <L label="Nights"><input type="number" min={1} max={365} value={nights || ""} className="req"
-            onChange={(e) => { const x = Math.max(1, Number(e.target.value) || 1); set("departureDate", addDays(f.arrivalDate, x)); }} /></L>
-          <L label="Departure Date"><input type="date" className="req" value={f.departureDate} min={addDays(inHouse ? me.businessDate : f.arrivalDate, inHouse ? 1 : 1)}
-            onChange={(e) => set("departureDate", e.target.value)} /><small className="date-name">{validDates ? niceDate(f.departureDate) : "Must be after arrival"}</small></L>
-          <L label="Walk In"><input type="checkbox" checked={f.walkIn} disabled={!isNew}
-            onChange={(e) => setF((p) => p && ({ ...p, walkIn: e.target.checked, arrivalDate: e.target.checked ? me.businessDate : p.arrivalDate, departureDate: e.target.checked && p.arrivalDate !== me.businessDate ? addDays(me.businessDate, 1) : p.departureDate, sourceCode: e.target.checked ? "WALKIN" : p.sourceCode }))} /></L>
-          <L label="Adults"><input type="number" min={1} max={12} value={f.adults} onChange={(e) => set("adults", Number(e.target.value))} /></L>
-          <L label="Child Over"><input type="number" min={0} max={12} value={f.children} onChange={(e) => set("children", Number(e.target.value))} /></L>
-          <L label="Child Under"><input type="number" min={0} max={12} value={f.childrenUnder} onChange={(e) => set("childrenUnder", Number(e.target.value))} /></L>
-          <L label="Group"><select disabled title="Groups come later"><option>—</option></select></L>
-        </div>
-        <div className="res-grid stay">
-          <L label="Next Payment Due Date"><input type="date" value={f.nextPaymentDue} onChange={(e) => set("nextPaymentDue", e.target.value)} /></L>
-          <L label="Rate Code" wide>
-            <select className="req" value={f.ratePlanId} onChange={(e) => set("ratePlanId", e.target.value)}>
-              <option value="">Auto by stay length{typeRow?.ratePlan ? ` → ${typeRow.ratePlan.code} - ${typeRow.ratePlan.name}` : ""}</option>
-              {(avail.data?.plans ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.code} - {p.name} ({p.minNights}{p.maxNights ? `–${p.maxNights}` : "+"} nights)</option>)}
-            </select>
-            {typeRow?.warning && !f.ratePlanId && <small className="warn">{typeRow.warning}</small>}
-          </L>
-          <L label="Rate">
-            <input type="number" min={0} step="0.01" value={f.rateOverride} disabled={!can("rate.override")}
-              placeholder={typeRow?.quote ? (typeRow.quote.avgRateCents / 100).toFixed(2) : "0.00"} onChange={(e) => set("rateOverride", e.target.value)}
-              title={can("rate.override") ? "Leave empty for the standard rate" : "Only managers can change the rate"} />
-            <small className="date-name">{f.rateOverride ? "Custom rate per night" : "Standard rate"}</small>
-          </L>
-          <L label="Room Type">
-            <select className="req" value={f.roomTypeId} disabled={inHouse} onChange={(e) => setF((p) => p && ({ ...p, roomTypeId: e.target.value, roomId: "" }))}>
-              <option value="">Room Type</option>
-              {(avail.data?.types ?? []).map((t: any) => (
-                <option key={t.id} value={t.id} disabled={(t.available <= 0 && t.id !== saved?.roomTypeId) || f.adults + f.children > t.maxOccupancy}>
-                  {t.code} · {t.available} left{t.quote ? ` · ${dollars(t.quote.avgRateCents)}` : " · no rate"}{t.restrictions?.length ? " · ⛔ restricted" : ""}
-                </option>
-              ))}
-            </select>
-          </L>
-          <L label="Room Number">
-            <div className="with-btn">
-              <select className="req" value={f.roomId} onChange={(e) => set("roomId", e.target.value)}>
-                <option value="">{inHouse ? "Current room" : "Room Number"}</option>
-                {saved?.roomId && active?.roomNumber && <option value={saved.roomId}>{active.roomNumber} (current)</option>}
-                {(rooms.data ?? []).filter((x) => x.id !== saved?.roomId).map((x) => (
-                  <option key={x.id} value={x.id} disabled={x.serviceStatus !== "in_service" && (inHouse || f.walkIn)}>
-                    {x.number} · {x.serviceStatus !== "in_service" ? "out of order" : x.housekeepingStatus}
-                  </option>
-                ))}
-              </select>
-              {f.roomId && !inHouse && <button type="button" className="x-btn" onClick={() => set("roomId", "")} title="Clear">✕</button>}
-            </div>
-          </L>
-        </div>
-        {isNew && typeRow?.restrictions?.length > 0 && (
-          <div className="form-error" style={{ marginBottom: 10 }}>
-            ⛔ {typeRow.restrictions.join(" · ")}
-            {can("rate.override") && <label className="check" style={{ marginTop: 6 }}><input type="checkbox" checked={overrideRestrictions} onChange={(e) => setOverrideRestrictions(e.target.checked)} /> Book anyway (manager override)</label>}
-          </div>
-        )}
-        <div className="res-grid stay">
-          <div><button type="button" className="btn sm" onClick={autoAssign} disabled={!f.roomTypeId}>Auto Assign</button></div>
-          <L label="Private Profile"><input type="checkbox" checked={f.isPrivate} onChange={(e) => set("isPrivate", e.target.checked)} /></L>
-        </div>
+      {panel === null && (
+        <fieldset disabled={!editable || busy} className="rx-form">
+          {!editable && !isNew && <div className="info-box">This reservation is {STATUS_LABEL[status]?.[0].toLowerCase() ?? status}, so it can't be changed. Use More → Staff note to add a note.</div>}
 
-        {/* ---------------------------------------------------------------- Guest info */}
-        <h2 className="res-h" ref={guestRef}>Guest Info {f.guestId && <small className="muted">returning guest</small>}</h2>
-        <div className="res-two">
-          <div className="res-grid labels">
-            <R label="Last Name">
-              <div className="with-btn">
-                <input className="req" value={f.lastName} placeholder="Last Name" onChange={(e) => set("lastName", e.target.value)} />
-                <button type="button" className="dots" title="Find returning guest" onClick={() => setGuestSearch(true)}>•••</button>
-                {f.guestId && <button type="button" className="x-btn" title="New guest instead" onClick={() => setF((p) => p && ({ ...p, guestId: null, idLast4: null }))}>✕</button>}
+          {/* ---------------------------------------------------------------- Stay */}
+          <Card title="Stay">
+            <div className="rx-grid">
+              <F label="Arrival" hint={niceDate(f.arrivalDate)}>
+                <input type="date" value={f.arrivalDate} min={isNew ? me.businessDate : undefined} disabled={inHouse || (isNew && f.walkIn)}
+                  onChange={(e) => { const a = e.target.value; setF((p) => p && ({ ...p, arrivalDate: a, departureDate: addDays(a, Math.max(1, nights)) })); }} />
+              </F>
+              <F label="Departure" hint={validDates ? niceDate(f.departureDate) : "Must be after arrival"}>
+                <input type="date" value={f.departureDate} min={addDays(inHouse ? me.businessDate : f.arrivalDate, 1)} onChange={(e) => set("departureDate", e.target.value)} />
+              </F>
+              <F label="Nights">
+                <input type="number" min={1} max={365} value={nights || ""} onChange={(e) => { const x = Math.max(1, Number(e.target.value) || 1); set("departureDate", addDays(f.arrivalDate, x)); }} />
+              </F>
+              <F label="Walk-in">
+                <label className="rx-check"><input type="checkbox" checked={f.walkIn} disabled={!isNew}
+                  onChange={(e) => setF((p) => p && ({ ...p, walkIn: e.target.checked, arrivalDate: e.target.checked ? me.businessDate : p.arrivalDate, departureDate: e.target.checked && p.arrivalDate !== me.businessDate ? addDays(me.businessDate, 1) : p.departureDate, sourceCode: e.target.checked ? "WALKIN" : p.sourceCode }))} />
+                  Check in now</label>
+              </F>
+
+              <F label="Adults"><input type="number" min={1} max={12} value={f.adults} onChange={(e) => set("adults", Number(e.target.value))} /></F>
+              <F label="Children (count toward room)"><input type="number" min={0} max={12} value={f.children} onChange={(e) => set("children", Number(e.target.value))} /></F>
+              <F label="Children (under age)"><input type="number" min={0} max={12} value={f.childrenUnder} onChange={(e) => set("childrenUnder", Number(e.target.value))} /></F>
+              <F label="Expected arrival time"><input type="time" value={f.eta} onChange={(e) => set("eta", e.target.value)} /></F>
+
+              <F label="Room type">
+                <select value={f.roomTypeId} disabled={inHouse} onChange={(e) => setF((p) => p && ({ ...p, roomTypeId: e.target.value, roomId: "" }))}>
+                  <option value="">Choose…</option>
+                  {(avail.data?.types ?? []).map((t: any) => (
+                    <option key={t.id} value={t.id} disabled={(t.available <= 0 && t.id !== saved?.roomTypeId) || f.adults + f.children > t.maxOccupancy}>
+                      {t.code} · {t.available} left{t.quote ? ` · ${dollars(t.quote.avgRateCents)}` : " · no rate"}{t.restrictions?.length ? " · restricted" : ""}
+                    </option>
+                  ))}
+                </select>
+              </F>
+              <F label="Room">
+                <div className="rx-inline">
+                  <select value={f.roomId} onChange={(e) => set("roomId", e.target.value)}>
+                    <option value="">{inHouse ? "Current room" : "Not assigned"}</option>
+                    {saved?.roomId && active?.roomNumber && <option value={saved.roomId}>{active.roomNumber} (current)</option>}
+                    {(rooms.data ?? []).filter((x) => x.id !== saved?.roomId).map((x) => (
+                      <option key={x.id} value={x.id} disabled={x.serviceStatus !== "in_service" && (inHouse || f.walkIn)}>
+                        {x.number} · {x.serviceStatus !== "in_service" ? "out of order" : x.housekeepingStatus.replace("_", " ")}
+                      </option>
+                    ))}
+                  </select>
+                  {!inHouse && <button type="button" className="btn sm" onClick={autoAssign} disabled={!f.roomTypeId} title="Pick the best free room">Auto</button>}
+                </div>
+              </F>
+              <F label="Rate code" hint={typeRow?.warning && !f.ratePlanId ? typeRow.warning : undefined} warn>
+                <select value={f.ratePlanId} onChange={(e) => set("ratePlanId", e.target.value)}>
+                  <option value="">Automatic{typeRow?.ratePlan ? ` (${typeRow.ratePlan.code})` : ""}</option>
+                  {(avail.data?.plans ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
+                </select>
+              </F>
+              <F label="Nightly rate" hint={!can("rate.override") ? "Only managers can change it" : f.rateOverride ? "Custom rate" : "Standard rate"}>
+                <input type="number" min={0} step="0.01" value={f.rateOverride} disabled={!can("rate.override")}
+                  placeholder={typeRow?.quote ? (typeRow.quote.avgRateCents / 100).toFixed(2) : "0.00"} onChange={(e) => set("rateOverride", e.target.value)} />
+              </F>
+
+              <F label="Next payment due"><input type="date" value={f.nextPaymentDue} onChange={(e) => set("nextPaymentDue", e.target.value)} /></F>
+            </div>
+            {isNew && typeRow?.restrictions?.length > 0 && (
+              <div className="form-error" style={{ marginTop: 12 }}>
+                {typeRow.restrictions.join(" · ")}
+                {can("rate.override") && <label className="rx-check" style={{ marginTop: 6 }}><input type="checkbox" checked={overrideRestrictions} onChange={(e) => setOverrideRestrictions(e.target.checked)} /> Book anyway (manager override)</label>}
               </div>
-            </R>
+            )}
+          </Card>
+
+          {/* ---------------------------------------------------------------- Guest */}
+          <Card title="Guest" note={f.guestId ? "Returning guest" : undefined}
+            action={<div className="action-row">
+              <button type="button" className="btn sm" onClick={() => setGuestSearch(true)}>Find returning guest</button>
+              {f.guestId && <button type="button" className="btn sm" onClick={() => setF((p) => p && ({ ...p, guestId: null, idLast4: null }))}>Use a new guest</button>}
+            </div>}>
             {guestSearch && <GuestSearch initial={f.lastName} onPick={pickGuest} onClose={() => setGuestSearch(false)} />}
-            <R label="First Name"><input className="req" value={f.firstName} placeholder="First Name" onChange={(e) => set("firstName", e.target.value)} /></R>
-            <R label="Address"><textarea value={f.address} placeholder="Address" onChange={(e) => set("address", e.target.value)} /></R>
-            <R label="City" inline={<><span>State/Prov</span><input value={f.region} maxLength={50} onChange={(e) => set("region", e.target.value)} /></>}>
-              <input value={f.city} placeholder="City" onChange={(e) => set("city", e.target.value)} />
-            </R>
-            <R label="Postal Code" inline={<><span>Country</span><select value={f.country} onChange={(e) => set("country", e.target.value)}>
-              <option value="US">United States</option><option value="CA">Canada</option><option value="MX">Mexico</option><option value="">Other</option></select></>}>
-              <input value={f.postalCode} placeholder="Postal Code" onChange={(e) => set("postalCode", e.target.value)} />
-            </R>
-            <R label="Telephone" inline={<><span>Email</span><input type="email" value={f.email} placeholder="Email" onChange={(e) => set("email", e.target.value)} /></>}>
-              <div className="with-btn"><input type="tel" value={f.phone} placeholder="Telephone" onChange={(e) => set("phone", e.target.value)} />
-                <select className="narrow" value={f.phoneType} onChange={(e) => set("phoneType", e.target.value)}>{options("phone_type", f.phoneType)}</select></div>
-            </R>
-            <R label="VIP Code" inline={<><label className="chk"><input type="checkbox" checked={f.emailOptOut} onChange={(e) => set("emailOptOut", e.target.checked)} /> Opt Out</label>
-              <select value={f.optOutReason} disabled={!f.emailOptOut} onChange={(e) => set("optOutReason", e.target.value)}>{options("opt_out_reason", f.optOutReason)}</select></>}>
-              <select value={f.vipCode} onChange={(e) => set("vipCode", e.target.value)}>{options("vip", f.vipCode)}</select>
-            </R>
-            <R label="">
-              <div className="chk-row">
-                <label className="chk"><input type="checkbox" checked={f.communicationOptIn} onChange={(e) => set("communicationOptIn", e.target.checked)} /> Communication Opt-In</label>
-                <label className="chk"><input type="checkbox" checked={f.doNotShare} onChange={(e) => set("doNotShare", e.target.checked)} /> Do Not Share</label>
-              </div>
-            </R>
-          </div>
-          <div className="res-grid labels">
-            <R label="Res Source" inline={<><span>Market</span><select value={f.marketCode} onChange={(e) => set("marketCode", e.target.value)}>{options("market", f.marketCode)}</select></>}>
-              <select value={f.sourceCode} onChange={(e) => set("sourceCode", e.target.value)}>{options("source", f.sourceCode)}</select>
-            </R>
-            <R label="Packages"><input disabled placeholder="Coming with Folios" /></R>
-            <R label="Special Requests"><input value={f.specialRequests} placeholder="e.g. ground floor, extra towels" onChange={(e) => set("specialRequests", e.target.value)} /></R>
-            <R label="ID Number">
-              <div className="with-btn">
-                <select className="narrow wide-ish" value={f.idType} onChange={(e) => set("idType", e.target.value)}>{options("id_type", f.idType)}</select>
-                <input value={f.idNumber} placeholder={f.idLast4 ? `On file: ••••${f.idLast4}` : "ID Number"} onChange={(e) => set("idNumber", e.target.value)}
-                  title="Only the last 4 characters are stored" autoComplete="off" />
-              </div>
-            </R>
-            <R label="Guest has no Vehicle" inline={<><span>License Plate #</span><input value={f.licensePlate} disabled={f.hasNoVehicle} placeholder="License" onChange={(e) => set("licensePlate", e.target.value.toUpperCase())} />
-              <span>Auto State/Prov</span><input className="tiny" value={f.plateRegion} disabled={f.hasNoVehicle} placeholder="St" maxLength={10} onChange={(e) => set("plateRegion", e.target.value.toUpperCase())} /></>}>
-              <input type="checkbox" checked={f.hasNoVehicle} onChange={(e) => set("hasNoVehicle", e.target.checked)} />
-            </R>
-            <R label="Auto Description"><input value={f.vehicleDescription} disabled={f.hasNoVehicle} placeholder="Auto Description" onChange={(e) => set("vehicleDescription", e.target.value)} /></R>
-            <R label="ETA"><input type="time" value={f.eta} onChange={(e) => set("eta", e.target.value)} /></R>
-          </div>
-        </div>
-        <div className="res-grid labels">
-          <R label="Reservation Comments"><textarea rows={3} value={f.comments} placeholder="Comments (staff only)" onChange={(e) => set("comments", e.target.value)} /></R>
-        </div>
+            <div className="rx-grid" ref={guestRef}>
+              <F label="Last name *"><input value={f.lastName} onChange={(e) => set("lastName", e.target.value)} autoComplete="off" /></F>
+              <F label="First name *"><input value={f.firstName} onChange={(e) => set("firstName", e.target.value)} autoComplete="off" /></F>
+              <F label="Phone">
+                <div className="rx-inline">
+                  <input type="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} />
+                  <select className="rx-narrow" value={f.phoneType} onChange={(e) => set("phoneType", e.target.value)} aria-label="Phone type">{options("phone_type", f.phoneType)}</select>
+                </div>
+              </F>
+              <F label="Email"><input type="email" value={f.email} onChange={(e) => set("email", e.target.value)} /></F>
 
-        {/* ---------------------------------------------------------------- Billing */}
-        <h2 className="res-h">Billing</h2>
-        <div className="res-grid labels">
-          <R label="Hold Type" inline={<><span>Payment Type</span><select value={f.paymentType} onChange={(e) => set("paymentType", e.target.value)}>{options("payment_type", f.paymentType)}</select></>}>
-            <select className="req" value={f.guaranteeType} onChange={(e) => set("guaranteeType", e.target.value)}>{options("hold_type", f.guaranteeType)}</select>
-          </R>
-          <R label="Billing Reference" inline={<label className="chk"><input type="checkbox" checked={f.saveDefaultPayment} onChange={(e) => set("saveDefaultPayment", e.target.checked)} /> Save as Default Payment Type on Guest Profile</label>}>
-            <input value={f.billingReference} placeholder="Billing Reference #" onChange={(e) => set("billingReference", e.target.value)} />
-          </R>
-        </div>
+              <F label="Address" span={2}><input value={f.address} onChange={(e) => set("address", e.target.value)} /></F>
+              <F label="City"><input value={f.city} onChange={(e) => set("city", e.target.value)} /></F>
+              <F label="State / Province"><input value={f.region} maxLength={50} onChange={(e) => set("region", e.target.value)} /></F>
 
-        {/* ---------------------------------------------------------------- Profiles */}
-        <h2 className="res-h">Profiles</h2>
-        <div className="res-grid labels">
-          <R label="Travel Agent" inline={<><span>Booker</span><input value={f.booker} placeholder="Booker" onChange={(e) => set("booker", e.target.value)} /></>}>
-            <input value={f.travelAgent} placeholder="Travel Agent" onChange={(e) => set("travelAgent", e.target.value)} />
-          </R>
-          <R label="Corporate Profile"><input value={f.corporateName} placeholder="Company name" onChange={(e) => set("corporateName", e.target.value)} /></R>
-        </div>
-
-        {/* ---------------------------------------------------------------- Other names */}
-        <h2 className="res-h">Other Names - Guests</h2>
-        <div className="other-names">
-          {f.otherNames.map((o, i) => (
-            <div key={i} className="with-btn">
-              <input placeholder="First name" value={o.firstName} onChange={(e) => set("otherNames", f.otherNames.map((x, j) => (j === i ? { ...x, firstName: e.target.value } : x)))} />
-              <input placeholder="Last name" value={o.lastName} onChange={(e) => set("otherNames", f.otherNames.map((x, j) => (j === i ? { ...x, lastName: e.target.value } : x)))} />
-              <button type="button" className="x-btn" onClick={() => set("otherNames", f.otherNames.filter((_, j) => j !== i))}>✕</button>
+              <F label="Postal code"><input value={f.postalCode} onChange={(e) => set("postalCode", e.target.value)} /></F>
+              <F label="Country">
+                <select value={f.country} onChange={(e) => set("country", e.target.value)}>
+                  <option value="US">United States</option><option value="CA">Canada</option><option value="MX">Mexico</option><option value="">Other</option>
+                </select>
+              </F>
+              <F label="ID" hint={f.idLast4 ? `On file: ••••${f.idLast4}` : "Only the last 4 are kept"}>
+                <div className="rx-inline">
+                  <select className="rx-narrow" value={f.idType} onChange={(e) => set("idType", e.target.value)} aria-label="ID type">{options("id_type", f.idType)}</select>
+                  <input value={f.idNumber} placeholder="Number" onChange={(e) => set("idNumber", e.target.value)} autoComplete="off" />
+                </div>
+              </F>
+              <F label="VIP"><select value={f.vipCode} onChange={(e) => set("vipCode", e.target.value)}>{options("vip", f.vipCode)}</select></F>
             </div>
-          ))}
-          <button type="button" className="btn sm" onClick={() => set("otherNames", [...f.otherNames, { firstName: "", lastName: f.lastName }])}>＋ Add name</button>
-        </div>
-      </fieldset>
-      {!editable && !isNew && <p className="muted" style={{ padding: "0 4px" }}>This reservation is {status.replace("_", " ")}, so it can't be changed. Use Staff Notes to add a note.</p>}
+            <div className="rx-checks">
+              <label className="rx-check"><input type="checkbox" checked={f.emailOptOut} onChange={(e) => set("emailOptOut", e.target.checked)} /> No emails</label>
+              {f.emailOptOut && <select className="rx-narrow wide" value={f.optOutReason} onChange={(e) => set("optOutReason", e.target.value)} aria-label="Opt-out reason">{options("opt_out_reason", f.optOutReason)}</select>}
+              <label className="rx-check"><input type="checkbox" checked={f.communicationOptIn} onChange={(e) => set("communicationOptIn", e.target.checked)} /> Marketing OK</label>
+              <label className="rx-check"><input type="checkbox" checked={f.doNotShare} onChange={(e) => set("doNotShare", e.target.checked)} /> Do not share</label>
+              <label className="rx-check"><input type="checkbox" checked={f.isPrivate} onChange={(e) => set("isPrivate", e.target.checked)} /> Private profile</label>
+            </div>
+          </Card>
+
+          {/* ---------------------------------------------------------------- Booking & billing */}
+          <Card title="Booking & billing">
+            <div className="rx-grid">
+              <F label="Source"><select value={f.sourceCode} onChange={(e) => set("sourceCode", e.target.value)}>{options("source", f.sourceCode)}</select></F>
+              <F label="Market"><select value={f.marketCode} onChange={(e) => set("marketCode", e.target.value)}>{options("market", f.marketCode)}</select></F>
+              <F label="Hold type"><select value={f.guaranteeType} onChange={(e) => set("guaranteeType", e.target.value)}>{options("hold_type", f.guaranteeType)}</select></F>
+              <F label="Pay by"><select value={f.paymentType} onChange={(e) => set("paymentType", e.target.value)}>{options("payment_type", f.paymentType)}</select></F>
+
+              <F label="Billing reference"><input value={f.billingReference} onChange={(e) => set("billingReference", e.target.value)} /></F>
+              <F label="Company"><input value={f.corporateName} onChange={(e) => set("corporateName", e.target.value)} /></F>
+              <F label="Travel agent"><input value={f.travelAgent} onChange={(e) => set("travelAgent", e.target.value)} /></F>
+              <F label="Booked by"><input value={f.booker} onChange={(e) => set("booker", e.target.value)} /></F>
+
+              <F label="Special requests" span={2}><textarea rows={2} value={f.specialRequests} placeholder="e.g. ground floor, extra towels" onChange={(e) => set("specialRequests", e.target.value)} /></F>
+              <F label="Staff comments" span={2}><textarea rows={2} value={f.comments} placeholder="Only staff see this" onChange={(e) => set("comments", e.target.value)} /></F>
+            </div>
+            <div className="rx-checks">
+              <label className="rx-check"><input type="checkbox" checked={f.saveDefaultPayment} onChange={(e) => set("saveDefaultPayment", e.target.checked)} /> Save "Pay by" on the guest's profile</label>
+            </div>
+          </Card>
+
+          {/* ---------------------------------------------------------------- Vehicle + other guests */}
+          <div className="rx-two">
+            <Card title="Vehicle">
+              <div className="rx-grid cols-2">
+                <F label="License plate"><input value={f.licensePlate} disabled={f.hasNoVehicle} onChange={(e) => set("licensePlate", e.target.value.toUpperCase())} /></F>
+                <F label="Plate state"><input value={f.plateRegion} disabled={f.hasNoVehicle} maxLength={10} onChange={(e) => set("plateRegion", e.target.value.toUpperCase())} /></F>
+                <F label="Make / model / color" span={2}><input value={f.vehicleDescription} disabled={f.hasNoVehicle} onChange={(e) => set("vehicleDescription", e.target.value)} /></F>
+              </div>
+              <div className="rx-checks">
+                <label className="rx-check"><input type="checkbox" checked={f.hasNoVehicle} onChange={(e) => set("hasNoVehicle", e.target.checked)} /> Guest has no vehicle</label>
+              </div>
+            </Card>
+            <Card title="Other guests in the room">
+              {!f.otherNames.length && <p className="muted" style={{ margin: "0 0 10px" }}>Only the main guest.</p>}
+              {f.otherNames.map((o, i) => (
+                <div key={i} className="rx-inline" style={{ marginBottom: 8 }}>
+                  <input placeholder="First name" value={o.firstName} onChange={(e) => set("otherNames", f.otherNames.map((x, j) => (j === i ? { ...x, firstName: e.target.value } : x)))} />
+                  <input placeholder="Last name" value={o.lastName} onChange={(e) => set("otherNames", f.otherNames.map((x, j) => (j === i ? { ...x, lastName: e.target.value } : x)))} />
+                  <button type="button" className="btn sm" onClick={() => set("otherNames", f.otherNames.filter((_, j) => j !== i))} aria-label="Remove">✕</button>
+                </div>
+              ))}
+              <button type="button" className="btn sm" onClick={() => set("otherNames", [...f.otherNames, { firstName: "", lastName: f.lastName }])}>＋ Add a guest</button>
+            </Card>
+          </div>
+        </fieldset>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Layout helpers
-function L({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
-  return <label className={`res-field ${wide ? "wide" : ""}`}><span className="res-label">{label}</span>{children}</label>;
-}
-function R({ label, children, inline }: { label: string; children: ReactNode; inline?: ReactNode }) {
+function Card({ title, note, action, children }: { title: string; note?: string | undefined; action?: ReactNode; children: ReactNode }) {
   return (
-    <div className="res-row">
-      <span className="res-label right">{label}</span>
-      <div className="res-row-main">{children}</div>
-      {inline && <div className="res-row-inline">{inline}</div>}
+    <section className="rx-card">
+      <div className="rx-card-head"><h2>{title}{note && <span className="pill green">{note}</span>}</h2>{action}</div>
+      {children}
+    </section>
+  );
+}
+function F({ label, children, hint, span, warn }: { label: string; children: ReactNode; hint?: string | undefined; span?: number; warn?: boolean }) {
+  return (
+    <div className="rx-field" style={span ? { gridColumn: `span ${span}` } : undefined}>
+      <label>{label}</label>
+      {children}
+      {hint && <small className={warn ? "warn" : ""}>{hint}</small>}
     </div>
   );
+}
+function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
+  return <div className={`rx-stat ${tone ?? ""}`}><span>{label}</span><b>{value}</b>{sub && <small>{sub}</small>}</div>;
 }
 
 function GuestSearch({ initial, onPick, onClose }: { initial: string; onPick: (g: any) => void; onClose: () => void }) {
