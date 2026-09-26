@@ -52,16 +52,16 @@ function Tiles({ t, date }: { t: any; date: string }) {
   const line = (label: string, v: string | number) => <div className="dash-line"><span>{label}</span><b>{v}</b></div>;
   return (
     <div className="dash-tiles">
-      <a className="dash-tile t-arr" href={searchLink({ arrivalFrom: date, arrivalTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><ArrowRightToLine /></span><div><h3>Arrivals</h3><div className="dash-num">{t.arrivals.due}</div></div></div>
+      <a className="dash-tile t-arr" href={searchLink({ arrivalFrom: date, arrivalTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><h3>Arrivals</h3><span className="dash-ico"><ArrowRightToLine /></span></div><div className="dash-num">{t.arrivals.due}</div>
         {line("Transient", t.arrivals.transient)}{line("Group", t.arrivals.group)}{line("Checked in today", t.arrivals.done)}</a>
-      <a className="dash-tile t-dep" href={searchLink({ departureFrom: date, departureTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><ArrowLeftFromLine /></span><div><h3>Departures</h3><div className="dash-num">{t.departures.due}</div></div></div>
+      <a className="dash-tile t-dep" href={searchLink({ departureFrom: date, departureTo: date, status: "not_cancelled" })} title="Search these reservations"><div className="dash-top"><h3>Departures</h3><span className="dash-ico"><ArrowLeftFromLine /></span></div><div className="dash-num">{t.departures.due}</div>
         {line("Transient", t.departures.transient)}{line("Group", t.departures.group)}{line("Checked out today", t.departures.done)}</a>
-      <a className="dash-tile t-stay" href={searchLink({ arrivalTo: addDays(date, -1), departureFrom: next, status: "live" })} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><BedDouble /></span><div><h3>Stayovers</h3><div className="dash-num">{t.stayovers.count}</div></div></div>
+      <a className="dash-tile t-stay" href={searchLink({ arrivalTo: addDays(date, -1), departureFrom: next, status: "live" })} title="Search these reservations"><div className="dash-top"><h3>Stayovers</h3><span className="dash-ico"><BedDouble /></span></div><div className="dash-num">{t.stayovers.count}</div>
         {line("Transient", t.stayovers.transient)}{line("Group", t.stayovers.group)}</a>
-      <a className="dash-tile t-occ" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><Percent /></span><div><h3>Occupancy</h3><div className="dash-num">{t.occupancy.percent.toFixed(2)}%</div></div></div>
-        {line("Left to sell / Sold", `${t.occupancy.leftToSell} / ${t.occupancy.sold}`)}{line("Out of order", t.occupancy.outOfOrder)}{line("Adults / Children", `${t.occupancy.adults} / ${t.occupancy.children}`)}</a>
-      <a className="dash-tile t-rate" href={staying} title="Search these reservations"><div className="dash-top"><span className="dash-ico"><DollarSign /></span><div><h3>Tonight's Rate</h3><div className="dash-num">{t.revenue.barCents == null ? "—" : dollars(t.revenue.barCents)}</div></div></div>
-        {line("ADR", dollars(t.revenue.adrCents))}{line("RevPAR", dollars(t.revenue.revparCents))}{line("Projected Rev", dollars(t.revenue.projectedCents))}</a>
+      <a className="dash-tile t-occ" href={staying} title="Search these reservations"><div className="dash-top"><h3>Occupancy</h3><span className="dash-ico"><Percent /></span></div><div className="dash-num">{t.occupancy.percent.toFixed(2)}%</div>
+        {line("Sold", t.occupancy.sold)}{line("Left to sell", t.occupancy.leftToSell)}{line("Out of order", t.occupancy.outOfOrder)}{line("Adults / Children", `${t.occupancy.adults} / ${t.occupancy.children}`)}</a>
+      <a className="dash-tile t-rate" href={staying} title="Search these reservations"><div className="dash-top"><h3>Tonight's Rate</h3><span className="dash-ico"><DollarSign /></span></div><div className="dash-num">{t.revenue.barCents == null ? "—" : dollars(t.revenue.barCents)}</div>
+        {line("ADR", dollars(t.revenue.adrCents))}{line("RevPAR", dollars(t.revenue.revparCents))}{line("Projected", dollars(t.revenue.projectedCents))}</a>
     </div>
   );
 }
