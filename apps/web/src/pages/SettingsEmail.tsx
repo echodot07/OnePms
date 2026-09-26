@@ -8,7 +8,7 @@ import { api } from "../api";
 import { Field, Loading, Switch, useDialog, useLoad, useToast } from "../ui";
 
 const PROVIDERS = [
-  { id: "gmail", label: "Gmail / Google Workspace", host: "smtp.gmail.com", port: 465, secure: true, help: "Turn on 2-Step Verification, then make an app password at myaccount.google.com/apppasswords and paste it below." },
+  { id: "gmail", label: "Gmail / Google Workspace", host: "smtp.gmail.com", port: 465, secure: true, help: "Username = your whole Gmail address (name@gmail.com). Turn on 2-Step Verification, then make an app password at myaccount.google.com/apppasswords and paste the 16 letters below (spaces are fine). Use the same address as the From address." },
   { id: "outlook", label: "Outlook / Microsoft 365", host: "smtp.office365.com", port: 587, secure: false, help: "Use your full email address as the username. If sign-in is refused, ask your IT admin to allow SMTP for this mailbox, or use an app password." },
   { id: "other", label: "Other", host: "", port: 587, secure: false, help: "Your email provider lists these as 'SMTP' or 'outgoing mail' settings." },
 ];
@@ -96,7 +96,7 @@ export function EmailTab() {
                 <option value="ssl">SSL (usually port 465)</option><option value="starttls">STARTTLS (usually port 587)</option>
               </select>
             </Field>
-            <Field label="Username"><input value={f.smtpUser ?? ""} onChange={set("smtpUser")} autoComplete="off" placeholder="night-audit@yourhotel.com" /></Field>
+            <Field label="Username (full email address)"><input type="email" value={f.smtpUser ?? ""} onChange={set("smtpUser")} autoComplete="off" placeholder="night-audit@gmail.com" /></Field>
             <Field label="Password">
               <input type="password" value={f.smtpPassword} onChange={set("smtpPassword")} autoComplete="new-password" placeholder={f.passwordSaved ? "Saved · leave blank to keep" : "App password"} />
             </Field>

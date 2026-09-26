@@ -58,6 +58,12 @@ export const emailRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const recipients = [...new Set(b.auditReportRecipients)];
     if (b.auditReportEnabled && !recipients.length) throw new HttpError(400, "Add at least one email address to send the report to");
     if (b.auditReportEnabled && !b.smtpHost) throw new HttpError(400, "Add the email server (SMTP) before switching the report on");
+    // Gmail and Microsoft sign in with the whole address, and show app passwords with spaces ("abcd efgh ijkl mnop").
+    const bigProvider = /(^|\.)(gmail\.com|googlemail\.com|office365\.com|outlook\.com)$/i.test(b.smtpHost ?? "");
+    if (bigProvider && b.smtpUser && !b.smtpUser.includes("@")) {
+      throw new HttpError(400, `The username must be the full email address (for example ${b.fromAddress ?? "name@gmail.com"}), not just "${b.smtpUser}"`);
+    }
+    if (bigProvider && b.smtpPassword) b.smtpPassword = b.smtpPassword.replace(/\s+/g, "");
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(s.emailSettings).where(eq(s.emailSettings.propertyId, auth.propertyId));
       const values = {

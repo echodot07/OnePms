@@ -38,6 +38,19 @@ describe("email settings", () => {
     assert.equal((await call("PUT", "/api/settings/email", { ...SETTINGS, auditReportRecipients: ["not-an-email"] }, owner)).status, 400);
   });
 
+  it("Gmail needs the full address as username; app-password spaces are removed", async () => {
+    const gmail = { ...SETTINGS, smtpHost: "smtp.gmail.com", smtpPort: 465, smtpSecure: true, fromAddress: "hotel@gmail.com" };
+    const bad = await call("PUT", "/api/settings/email", { ...gmail, smtpUser: "welcomesuites" }, owner);
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /full email address \(for example hotel@gmail\.com\)/);
+    assert.equal((await call("PUT", "/api/settings/email", { ...gmail, smtpUser: "hotel@gmail.com", smtpPassword: "abcd efgh ijkl mnop" }, owner)).status, 200);
+    const cfg = (await call("POST", "/api/settings/email/test", { to: ["me@example.com"] }, owner));
+    assert.equal(cfg.status, 200, JSON.stringify(cfg.body));
+    assert.equal(outbox.at(-1)!.cfg.password, "abcdefghijklmnop");
+    assert.equal(outbox.at(-1)!.cfg.user, "hotel@gmail.com");
+    outbox.length = 0;
+  });
+
   it("saves; the password is encrypted and never sent back", async () => {
     assert.equal((await call("PUT", "/api/settings/email", SETTINGS, owner)).status, 200);
     const got = (await call("GET", "/api/settings/email", undefined, owner)).body;

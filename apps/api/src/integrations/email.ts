@@ -32,7 +32,7 @@ export const smtpSender: MailSender = {
 export function explainMailError(e: unknown) {
   const err = e as { code?: string; responseCode?: number; message?: string };
   const m = String(err?.message ?? e);
-  if (err?.code === "EAUTH" || err?.responseCode === 535) return "The email username or password was refused. For Gmail or Outlook use an app password, not your normal password.";
+  if (err?.code === "EAUTH" || err?.responseCode === 535) return "The email username or password was refused. The username must be the full email address, and for Gmail or Outlook the password must be an app password (not your normal password).";
   if (err?.code === "ESOCKET" || err?.code === "ECONNECTION" || err?.code === "ETIMEDOUT" || /ECONNREFUSED|ENOTFOUND|timeout/i.test(m))
     return `Couldn't reach the email server (${m}). Check the server name and port.`;
   if (err?.responseCode && err.responseCode >= 500) return `The email server refused the message: ${m}`;
