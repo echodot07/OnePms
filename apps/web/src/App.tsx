@@ -11,6 +11,7 @@ import { Payments } from "./pages/Payments";
 import { ForcedMfaSetup } from "./pages/Mfa";
 import { Housekeeping } from "./pages/Housekeeping";
 import { Maintenance } from "./pages/Maintenance";
+import { Reports } from "./pages/Reports";
 
 type NavItem = { id: string; label: string; ico: string; perm?: string; ready?: boolean; group?: string };
 
@@ -26,7 +27,7 @@ const NAV: NavItem[] = [
   { id: "housekeeping", label: "Housekeeping", ico: "◇", group: "Operations", ready: true, perm: "housekeeping.view" },
   { id: "maintenance", label: "Maintenance", ico: "⚙", ready: true, perm: "maintenance.view" },
   { id: "audit", label: "Night Audit", ico: "☾", ready: true, perm: "night_audit.run" },
-  { id: "reports", label: "Reports", ico: "↗", group: "Management" },
+  { id: "reports", label: "Reports", ico: "↗", group: "Management", ready: true, perm: "report.view" },
   { id: "settings", label: "Settings", ico: "⚒", ready: true },
   { id: "history", label: "Change History", ico: "⟲", ready: true, perm: "audit_log.view" },
 ];
@@ -135,6 +136,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "folios" && can("folio.view") && <Payments />}
           {section === "housekeeping" && can("housekeeping.view") && <Housekeeping />}
           {section === "maintenance" && can("maintenance.view") && <Maintenance />}
+          {section === "reports" && can("report.view") && <Reports tab={sub} />}
           {section === "settings" && <Settings tab={sub} />}
           {section === "history" && can("audit_log.view") && <History />}
           {item && !item.ready && <ComingSoon label={item.label} />}
