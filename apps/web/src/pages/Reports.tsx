@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { Download, Printer } from "lucide-react";
-import { dollars, longDate } from "../api";
-import { Loading, PageHead, useLoad, useMe } from "../ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Download, Mail, Printer } from "lucide-react";
+import { api, dollars, longDate } from "../api";
+import { Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 
 const TABS = [
   { id: "manager", label: "Manager's report", perm: "report.view" },
+  { id: "night-audit", label: "Night audit report", perm: "report.financial" },
   { id: "revenue", label: "Revenue by day", perm: "report.financial" },
   { id: "tax", label: "Tax", perm: "report.financial" },
   { id: "payments", label: "Payments", perm: "report.financial" },
@@ -41,10 +42,54 @@ export function Reports({ tab }: { tab: string | undefined }) {
         </div>
       )}
       {active.id === "manager" && <Manager />}
+      {active.id === "night-audit" && <NightAuditReport />}
       {active.id === "revenue" && <Revenue from={from} to={to} />}
       {active.id === "tax" && <Tax from={from} to={to} />}
       {active.id === "payments" && <PaymentsReport from={from} to={to} />}
       {active.id === "ledger" && <Ledger />}
+    </>
+  );
+}
+
+/** The report emailed after Close day (Jonas Managers Report + Department Audit), for any closed day. */
+function NightAuditReport() {
+  const { me, can } = useMe();
+  const toast = useToast();
+  const dialog = useDialog();
+  const last = addDays(me.businessDate, -1);
+  const [date, setDate] = useState(last);
+  const [html, setHtml] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    let live = true;
+    setHtml(null); setErr(null);
+    fetch(`/api/reports/night-audit?date=${date}&format=html`, { credentials: "same-origin" })
+      .then(async (r) => { const t = await r.text(); if (!live) return; if (r.ok) setHtml(t); else { try { setErr(JSON.parse(t).error); } catch { setErr(t); } } })
+      .catch((e) => live && setErr(String(e)));
+    return () => { live = false; };
+  }, [date]);
+  const fit = () => { const d = frame.current?.contentDocument; if (d && frame.current) frame.current.style.height = `${d.documentElement.scrollHeight + 8}px`; };
+  const email = async () => {
+    if (!(await dialog.confirm({ title: `Email the ${date} report now?`, message: "It goes to the addresses in Settings → Email.", ok: "Send email" }))) return;
+    setBusy(true);
+    try { const r = await api<any>("POST", `/night-audit/${date}/email`, {}); toast(`Report sent to ${r.to.join(", ")}`); }
+    catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  const base = `/api/reports/night-audit?date=${date}`;
+  return (
+    <>
+      <div className="filterbar">
+        <div className="field sm"><label>Business date</label><input type="date" value={date} max={last} onChange={(e) => e.target.value && setDate(e.target.value)} /></div>
+        <button className="btn" disabled={!html} onClick={() => frame.current?.contentWindow?.print()}><Printer size={16} /> Print / PDF</button>
+        <a className="btn" href={`${base}&format=csv-manager`} download><Download size={16} /> Managers CSV</a>
+        <a className="btn" href={`${base}&format=csv-department`} download><Download size={16} /> Department CSV</a>
+        {can("night_audit.run") && <button className="btn primary" disabled={busy || !html} onClick={email}><Mail size={16} /> Email it now</button>}
+      </div>
+      {err ? <div className="info-box">{err}</div> : !html ? <Loading error={null} /> : (
+        <iframe ref={frame} title="Night audit report" srcDoc={html} onLoad={fit} className="report-frame" />
+      )}
     </>
   );
 }

@@ -85,6 +85,13 @@
       "when": 1790398243943,
       "tag": "0011_nightly_rate_flags",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1790405184955,
+      "tag": "0012_night_audit_email",
+      "breakpoints": true
     }
   ]
 }

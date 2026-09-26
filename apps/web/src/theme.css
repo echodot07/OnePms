@@ -448,4 +448,5 @@ html.dark .brandmark, html.dark .avatar { color: #fff; }
 .subnav a.subnav-link:hover { color: var(--text-primary); background: none; }
 .subnav a.subnav-link.active { color: var(--primary); border-bottom-color: var(--primary); background: none; }
 .field label, .form-section h3 { text-transform: none; letter-spacing: 0; }
-.form-section h3 { font-size: 16px; font-weight: 600; }
+.form-section h3 { font-size: 16px; font-weight: 600; }/* Night audit report preview (the emailed document, shown as-is) */
+.report-frame { width: 100%; min-height: 640px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: #f6f8fb; display: block; }

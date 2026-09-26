@@ -8,6 +8,7 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import * as s from "@onepms/db";
 import type { Db } from "@onepms/db";
 import { AuditBlocked, closeDay } from "./domain/nightAudit.js";
+import { deliverPending, queueAuditReport } from "./domain/reportMail.js";
 import { businessDate } from "./routes/auth.js";
 import type { Ctx } from "./app.js";
 
@@ -55,6 +56,7 @@ export async function runAutoClose(ctx: Pick<Ctx, "db"> & Partial<Ctx>, now = ne
       try {
         const r = await closeDay(db, p.id, bd, { userId: null, system: "auto_close" }, { autoNoShow: p.autoNoShow });
         out.push({ propertyId: p.id, result: `closed ${bd}` });
+        await queueAuditReport(db, p.id, bd);
         await notify(db, p.id, `Day ${bd} closed automatically`,
           `Occupancy ${r.summary.occupancyPercent}% · room revenue $${(r.summary.roomRevenueCents / 100).toFixed(2)}${r.summary.autoNoShows ? ` · ${r.summary.autoNoShows} no-shows` : ""}`, "info");
       } catch (e) {
@@ -83,7 +85,9 @@ export function startScheduler(ctx: Ctx, log: { error: (o: unknown, m?: string) 
   const tick = async () => {
     if (running) return;
     running = true;
-    try { await runAutoClose(ctx); } catch (e) { log.error(e, "auto close failed"); } finally { running = false; }
+    try { await runAutoClose(ctx); } catch (e) { log.error(e, "auto close failed"); }
+    // Night audit report emails: new ones, and retries of failed ones.
+    try { await deliverPending(ctx); } catch (e) { log.error(e, "report email failed"); } finally { running = false; }
   };
   const timer = setInterval(tick, 60_000);
   timer.unref();

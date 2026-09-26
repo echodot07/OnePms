@@ -7,3 +7,4 @@ export * from "./finance.js";
 export * from "./operations.js";
 export * from "./crs.js";
 export * from "./audit.js";
+export * from "./email.js";

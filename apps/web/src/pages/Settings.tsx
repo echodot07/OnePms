@@ -4,6 +4,7 @@ import { api } from "../api";
 import { Field, Loading, PageHead, Sheet, Switch, useDialog, useLoad, useMe, useToast } from "../ui";
 import { ListsTab, RatesTab } from "./SettingsRates";
 import { MfaSetup } from "./Mfa";
+import { EmailTab } from "./SettingsEmail";
 
 const TABS = [
   { id: "hotel", label: "Hotel", perm: "settings.property" },
@@ -14,6 +15,7 @@ const TABS = [
   { id: "staff", label: "Staff", perm: "settings.users" },
   { id: "roles", label: "Roles & permissions", perm: "settings.users" },
   { id: "lists", label: "Lists", perm: "settings.property" },
+  { id: "email", label: "Email", perm: "settings.property" },
   { id: "account", label: "My account" },
 ];
 
@@ -30,6 +32,7 @@ export function Settings({ tab }: { tab: string | undefined }) {
       {active.id === "hotel" && <HotelTab />}
       {active.id === "rates" && <RatesTab />}
       {active.id === "lists" && <ListsTab />}
+      {active.id === "email" && <EmailTab />}
       {active.id === "taxes" && <TaxesTab />}
       {active.id === "room-types" && <RoomTypesTab />}
       {active.id === "rooms" && <RoomsTab />}

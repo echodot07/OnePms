@@ -15,10 +15,12 @@
     "@onepms/db": "*",
     "drizzle-orm": "^0.44.0",
     "fastify": "^5.0.0",
+    "nodemailer": "^10.0.10",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.4",
+    "@types/nodemailer": "^8.0.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.0"
   }
