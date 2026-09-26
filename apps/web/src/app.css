@@ -301,3 +301,4 @@ a.dash-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0,
 .rs-table td { white-space: nowrap; }
 @media (max-width: 1200px) { .rs-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 800px) { .rs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rs-quick { margin-left: 0; } }
+.btn.walkin-btn { background: #0a63c9; border-color: #0a63c9; color: #fff; font-weight: 700; }

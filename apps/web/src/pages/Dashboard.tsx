@@ -14,7 +14,7 @@ const matches = (q: string, x: any) => !q || `${x.lastName} ${x.firstName} ${x.r
 
 /** Front-desk home, laid out like the Jonas dashboard. */
 export function Dashboard() {
-  const { me } = useMe();
+  const { me, can } = useMe();
   const [date, setDate] = useState(me.businessDate);
   const { data, error, reload } = useLoad<any>(`/dashboard?date=${date}`);
   const [checkout, setCheckout] = useState<any>(null);
@@ -28,6 +28,10 @@ export function Dashboard() {
         <button className="btn sm" onClick={reload} title="Refresh">⟳</button>
         {date !== me.businessDate && <button className="btn sm" onClick={() => setDate(me.businessDate)}>Back to today</button>}
         <span className="muted" style={{ marginLeft: "auto" }}>Business date {me.businessDate}</span>
+        {can("reservation.create") && <>
+          <a className="btn walkin-btn" href="#/reservations/walkin">🚶 Walk-in</a>
+          <a className="btn" href="#/reservations/new">＋ New Reservation</a>
+        </>}
       </div>
       {!data ? <Loading error={error} /> : <>
         <Tiles t={data.tiles} date={data.date} />
