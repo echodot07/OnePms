@@ -138,7 +138,9 @@ async function writeJournal(tx: Db, propertyId: string, bd: string) {
   const deps = await tx.select({ kind: s.depositTransactions.kind, amount: s.depositTransactions.amountCents, method: s.paymentTransactions.method })
     .from(s.depositTransactions).innerJoin(s.paymentTransactions, eq(s.paymentTransactions.id, s.depositTransactions.paymentTransactionId))
     .innerJoin(s.securityDeposits, eq(s.securityDeposits.id, s.depositTransactions.securityDepositId))
-    .where(and(eq(s.securityDeposits.propertyId, propertyId), eq(s.depositTransactions.businessDate, bd), inArray(s.depositTransactions.kind, ["hold", "return"])));
+    .where(and(eq(s.securityDeposits.propertyId, propertyId), eq(s.depositTransactions.businessDate, bd), inArray(s.depositTransactions.kind, ["hold", "return"]),
+      // Card holds (authorize-only) and their release move no money.
+      inArray(s.paymentTransactions.type, ["sale", "cash", "refund"])));
   for (const d of deps) {
     // hold (+): debit cash/card, credit deposits held. return (−): the opposite.
     add(moneyAcct(d.method), d.amount);

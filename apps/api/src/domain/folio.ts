@@ -254,9 +254,11 @@ export async function returnDepositNow(
   const hp = dep.holdPayment;
   const shift = hp.method === "cash" ? await requireShift() : null;
   const amount = dep.heldCents;
+  // An authorize-only deposit was never charged: release the hold instead of refunding.
+  const isHold = hp.type === "authorization";
   return runPayment(db, processor, actor, {
-    folioId: null, type: "refund", method: hp.method as "card" | "cash", purpose: "deposit", amountCents: amount, idempotencyKey: key, businessDate,
-    cardBrand: hp.cardBrand, cardLast4: hp.cardLast4, parent: hp, cashShiftId: shift?.id ?? null, reason: "Deposit returned", folioEntry: null,
+    folioId: null, type: isHold ? "void" : "refund", method: hp.method as "card" | "cash", purpose: "deposit", amountCents: amount, idempotencyKey: key, businessDate,
+    cardBrand: hp.cardBrand, cardLast4: hp.cardLast4, parent: hp, cashShiftId: shift?.id ?? null, reason: isHold ? "Deposit hold released" : "Deposit returned", folioEntry: null,
   }, async (tx, t) => {
     await tx.insert(s.depositTransactions).values({ securityDepositId: dep.deposit.id, kind: "return", amountCents: -amount, businessDate, paymentTransactionId: t.id, idempotencyKey: `depret:${key}`, createdBy: actor.userId });
     await tx.update(s.securityDeposits).set({ status: "returned" }).where(eq(s.securityDeposits.id, dep.deposit.id));
@@ -264,11 +266,31 @@ export async function returnDepositNow(
   });
 }
 
-/** Uses the deposit to pay what the guest owes on the folio. Returns the amount applied. */
+/**
+ * Authorize-only deposit: charge (capture) just what the guest owes, from
+ * the hold. The rest of the hold is released afterwards by returnDepositNow.
+ */
+export async function captureDepositHold(db: Db, processor: PaymentProcessor, actor: Actor, reservationId: string, folioId: string, businessDate: string) {
+  const dep = await depositFor(db, reservationId);
+  const balance = await folioBalance(db, folioId);
+  if (!dep || dep.heldCents <= 0 || balance <= 0 || dep.holdPayment?.type !== "authorization") return null;
+  const hp = dep.holdPayment;
+  const amount = Math.min(dep.heldCents, balance);
+  return runPayment(db, processor, actor, {
+    folioId, type: "capture", method: "card", purpose: "folio", amountCents: amount, idempotencyKey: `depcap:${reservationId}:${hp.id}`, businessDate,
+    cardBrand: hp.cardBrand, cardLast4: hp.cardLast4, parent: hp,
+    folioEntry: { kind: "payment", code: "PMT-CARD", description: `Deposit hold charged ${cardLabel(hp.cardBrand, hp.cardLast4)}`, signedCents: -amount },
+  }, async (tx, t) => {
+    await tx.insert(s.depositTransactions).values({ securityDepositId: dep.deposit.id, kind: "apply_to_folio", amountCents: -amount, businessDate, paymentTransactionId: t.id, idempotencyKey: `depcap:${t.id}`, createdBy: actor.userId });
+    await tx.update(s.securityDeposits).set({ status: amount === dep.heldCents ? "applied" : "partially_returned" }).where(eq(s.securityDeposits.id, dep.deposit.id));
+  });
+}
+
+/** Uses a charged (card sale or cash) deposit to pay what the guest owes. Returns the amount applied. */
 export async function applyDepositToFolio(tx: Db, actor: Actor, reservationId: string, folioId: string, businessDate: string) {
   const dep = await depositFor(tx, reservationId);
   const balance = await folioBalance(tx, folioId);
-  if (!dep || dep.heldCents <= 0 || balance <= 0) return 0;
+  if (!dep || dep.heldCents <= 0 || balance <= 0 || dep.holdPayment?.type === "authorization") return 0;
   const amount = Math.min(dep.heldCents, balance);
   const entry = await post(tx, {
     propertyId: actor.propertyId, folioId, kind: "payment", transactionCode: "DEP-APPLY", description: "Security deposit applied",

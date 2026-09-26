@@ -79,7 +79,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       deposit: {
         requiredCents: prop!.securityDepositCents, policy: prop!.depositReturnPolicy,
         heldCents: dep?.heldCents ?? 0, status: dep?.deposit.status ?? "not_collected",
-        method: dep?.holdPayment?.method ?? null, card: dep?.holdPayment ? cardLabel(dep.holdPayment.cardBrand, dep.holdPayment.cardLast4) : null,
+        method: dep?.holdPayment?.method ?? null, authorizeOnly: dep?.holdPayment?.type === "authorization", card: dep?.holdPayment ? cardLabel(dep.holdPayment.cardBrand, dep.holdPayment.cardLast4) : null,
         transactions: dep?.transactions ?? [],
       },
       chargeCodes: codes,
@@ -209,6 +209,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const bd = await bdOf(auth);
     const [orig] = await db.select().from(s.paymentTransactions).where(and(eq(s.paymentTransactions.id, id), eq(s.paymentTransactions.propertyId, auth.propertyId)));
     if (!orig || orig.method !== "card" || orig.status !== "approved" || !["sale", "capture", "authorization"].includes(orig.type)) throw new HttpError(400, "Only approved card payments or authorizations can be voided");
+    if (orig.purpose === "deposit") throw new HttpError(400, "Use Return deposit for deposits");
     if (orig.businessDate !== bd) throw new HttpError(409, "Only today's card payments can be voided. Use Refund instead.");
     const left = orig.type === "authorization" ? (await openAuthorizations(db, orig.folioId!)).find((a) => a.auth.id === id)?.remainingCents ?? 0 : await refundableCents(db, id);
     if (left !== orig.amountCents) throw new HttpError(409, "Part of this payment was already refunded or captured. Use Refund instead.");
@@ -228,6 +229,8 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const { id } = Id.parse(req.params);
     const b = z.discriminatedUnion("method", [
       z.object({ method: z.literal("card"), idempotencyKey: Key, amountCents: Money.optional(), ...Card }),
+      /** Hold only: nothing is charged unless the guest owes money at checkout. */
+      z.object({ method: z.literal("card_auth"), idempotencyKey: Key, amountCents: Money.optional(), ...Card }),
       z.object({ method: z.literal("cash"), idempotencyKey: Key, amountCents: Money.optional() }),
     ]).parse(req.body);
     const { res } = await folioOfReservation(auth, id);
@@ -239,9 +242,11 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const shift = b.method === "cash" ? await cashShiftOrFail(auth) : null;
     const bd = await bdOf(auth);
     const dep = existing?.deposit ?? (await db.insert(s.securityDeposits).values({ propertyId: auth.propertyId, reservationId: id, requiredCents: amount }).returning())[0]!;
+    const isCard = b.method === "card" || b.method === "card_auth";
     const txn = await runPayment(db, processor, actor(auth), {
-      folioId: null, type: b.method === "card" ? "sale" : "cash", method: b.method, purpose: "deposit", amountCents: amount, idempotencyKey: b.idempotencyKey,
-      businessDate: bd, cardBrand: b.method === "card" ? b.cardBrand : null, cardLast4: b.method === "card" ? b.cardLast4 : null, cashShiftId: shift?.id ?? null, folioEntry: null,
+      folioId: null, type: b.method === "card" ? "sale" : b.method === "card_auth" ? "authorization" : "cash",
+      method: isCard ? "card" : "cash", purpose: "deposit", amountCents: amount, idempotencyKey: b.idempotencyKey,
+      businessDate: bd, cardBrand: isCard ? b.cardBrand : null, cardLast4: isCard ? b.cardLast4 : null, cashShiftId: shift?.id ?? null, folioEntry: null,
     }, async (tx, t) => {
       await tx.insert(s.depositTransactions).values({ securityDepositId: dep.id, kind: "hold", amountCents: amount, businessDate: bd, paymentTransactionId: t.id, idempotencyKey: `dep:${b.idempotencyKey}`, createdBy: auth.user.id });
       await tx.update(s.securityDeposits).set({ status: "held" }).where(eq(s.securityDeposits.id, dep.id));

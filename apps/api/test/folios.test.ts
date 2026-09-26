@@ -91,6 +91,40 @@ describe("folio, deposit and night posting", () => {
   });
 });
 
+describe("authorize-only deposit", () => {
+  it("holds $100 without charging; at checkout charges only what's owed and releases the rest", async () => {
+    const bd = (await call("GET", "/api/me", undefined, owner)).body.businessDate;
+    const res = await walkIn("110", "2026-10-20", bd);
+    const r = await call("POST", `/api/reservations/${res}/deposit`, { method: "card_auth", cardBrand: "AMEX", cardLast4: "1005", idempotencyKey: key() }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    let f = await folio(res);
+    assert.equal(f.deposit.heldCents, 10000);
+    assert.equal(f.deposit.authorizeOnly, true);
+    assert.equal(f.balanceCents, 0, "a hold is not a payment");
+    // Same-day stay pays one night: $91.68.
+    const out = await call("POST", `/api/reservations/${res}/check-out`, {}, owner);
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    f = await folio(res);
+    assert.equal(f.balanceCents, 0);
+    assert.deepEqual(f.deposit.transactions.map((t: any) => [t.kind, t.amountCents]), [["hold", 10000], ["apply_to_folio", -9168], ["return", -832]]);
+    assert.deepEqual(f.payments.map((p: any) => `${p.type}:${p.amountCents}`).sort(), ["authorization:10000", "capture:9168", "void:832"]);
+  });
+
+  it("if the guest owes more than the hold, the hold is charged and the rest is still due", async () => {
+    const bd = (await call("GET", "/api/me", undefined, owner)).body.businessDate;
+    const res = await walkIn("111", "2026-10-20", bd);
+    await call("POST", `/api/reservations/${res}/deposit`, { method: "card_auth", cardBrand: "VISA", cardLast4: "4242", idempotencyKey: key() }, owner);
+    let f = await folio(res);
+    await call("POST", `/api/folios/${f.folio.id}/charges`, { code: "LATE", amountCents: 3000, idempotencyKey: key() }, owner);
+    const out = await call("POST", `/api/reservations/${res}/check-out`, {}, owner);
+    assert.equal(out.status, 409);
+    assert.match(out.body.error, /Balance due: \$21\.68/);
+    f = await folio(res);
+    await pay(f.folio.id, { ...card, amountCents: 2168 });
+    assert.equal((await call("POST", `/api/reservations/${res}/check-out`, {}, owner)).status, 200);
+  });
+});
+
 describe("payments", () => {
   let res: string;
   let f: any;

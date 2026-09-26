@@ -45,9 +45,9 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
         <div><span>Payments & credits</span><b>{dollars(data.creditsCents)}</b></div>
         <div className={data.balanceCents > 0 ? "due" : data.balanceCents < 0 ? "credit" : "zero"}><span>{data.balanceCents < 0 ? "Credit" : "Balance due"}</span><b>{dollars(Math.abs(data.balanceCents))}</b></div>
         <div><span>Card authorized</span><b>{dollars(data.authorizedCents)}</b></div>
-        <div className={dep.heldCents > 0 ? "" : "warn-box"}>
+        <div>
           <span>Deposit ({dep.policy.replace(/_/g, " ")})</span>
-          <b>{dep.heldCents > 0 ? `${dollars(dep.heldCents)} held · ${dep.method === "card" ? dep.card : "cash"}` : dep.status === "not_collected" ? `${dollars(dep.requiredCents)} not collected` : dep.status}</b>
+          <b>{dep.heldCents > 0 ? `${dollars(dep.heldCents)} ${dep.authorizeOnly ? "authorized" : "held"} · ${dep.method === "card" ? dep.card : "cash"}` : dep.status === "not_collected" ? `${dollars(dep.requiredCents)} not collected (optional)` : dep.status.replace(/_/g, " ")}</b>
           {dep.heldCents <= 0 && dep.status === "not_collected" && ["confirmed", "checked_in"].includes(data.reservationStatus) && can("payment.take") &&
             <button className="btn sm" onClick={() => setDialog({ kind: "deposit" })}>Collect</button>}
           {dep.heldCents > 0 && data.reservationStatus !== "checked_in" && can("folio.refund") &&
@@ -205,18 +205,21 @@ function CardForm({ title, amountDefault, busy, onSave, onCancel }: { title: str
 }
 
 function DepositForm({ amount, shiftOpen, busy, onSave, onCancel }: { amount: number; shiftOpen: boolean; busy: boolean; onSave: (b: object) => void; onCancel: () => void }) {
-  const [method, setMethod] = useState<"card" | "cash">("card");
+  const [method, setMethod] = useState<"card_auth" | "card" | "cash">("card_auth");
   const [brand, setBrand] = useState("VISA");
   const [last4, setLast4] = useState("");
+  const labels = { card_auth: "Card, authorize only", card: "Card, charge now", cash: "Cash" } as const;
   return (
-    <form className="sheet-form" onSubmit={(e) => { e.preventDefault(); onSave(method === "card" ? { method, cardBrand: brand, cardLast4: last4 } : { method }); }}>
+    <form className="sheet-form" onSubmit={(e) => { e.preventDefault(); onSave(method === "cash" ? { method } : { method, cardBrand: brand, cardLast4: last4 }); }}>
       <b>Collect {dollars(amount)} security deposit</b>
-      <div className="seg" style={{ gridTemplateColumns: "repeat(2, 1fr)", maxWidth: 240 }}>
-        {(["card", "cash"] as const).map((m) => <button type="button" key={m} className={method === m ? "active" : ""} onClick={() => setMethod(m)}>{m === "card" ? "Card" : "Cash"}</button>)}
+      <div className="seg" style={{ gridTemplateColumns: "repeat(3, 1fr)", maxWidth: 480 }}>
+        {(["card_auth", "card", "cash"] as const).map((m) => <button type="button" key={m} className={method === m ? "active" : ""} onClick={() => setMethod(m)}>{labels[m]}</button>)}
       </div>
+      <p className="hint">{method === "card_auth" ? "Places a hold on the card. Nothing is charged unless the guest owes money at check-out; the rest of the hold is released."
+        : method === "card" ? "Charges the card now. Anything not used is refunded at check-out." : "Cash goes in your drawer. Anything not used is paid back at check-out."}</p>
       {method === "cash" && !shiftOpen && <div className="form-error">Open your cash drawer first.</div>}
-      {method === "card" && <Row><CardFields brand={brand} setBrand={setBrand} last4={last4} setLast4={setLast4} /></Row>}
-      <Buttons busy={busy} label="Collect deposit" onCancel={onCancel} />
+      {method !== "cash" && <Row><CardFields brand={brand} setBrand={setBrand} last4={last4} setLast4={setLast4} /></Row>}
+      <Buttons busy={busy} label={method === "card_auth" ? "Authorize deposit" : "Collect deposit"} onCancel={onCancel} />
     </form>
   );
 }

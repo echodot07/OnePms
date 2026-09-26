@@ -9,7 +9,7 @@ import { HttpError, can, requireAuth, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import { addDays, maxDate, minDate, nightsBetween } from "../domain/dates.js";
-import { applyDepositToFolio, folioBalance, getOrCreateFolio, openShiftFor, postNights, returnDepositNow } from "../domain/folio.js";
+import { applyDepositToFolio, captureDepositHold, folioBalance, getOrCreateFolio, openShiftFor, postNights, returnDepositNow } from "../domain/folio.js";
 import { adjustInventory, availability, nightlyRates, pickRatePlan, ratePlansWithPrices, totals, withTax } from "../domain/stay.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
@@ -333,6 +333,9 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       return { folio, policy: prop!.policy };
     });
 
+    // Authorize-only deposit: charge just what's owed from the card hold.
+    const cap = await captureDepositHold(db, ctx.processor, actor, id, prep.folio.id, bd);
+    if (cap && cap.status === "declined") throw new HttpError(402, "The deposit card was declined. Take another payment.");
     const balance = await folioBalance(db, prep.folio.id);
     if (balance > 0) throw new HttpError(409, `Balance due: $${(balance / 100).toFixed(2)}. Take a payment before checking out.`);
     if (balance < 0) throw new HttpError(409, `The guest has a credit of $${(-balance / 100).toFixed(2)}. Refund it before checking out.`);
