@@ -13,6 +13,9 @@ const PROVIDERS = [
   { id: "other", label: "Other", host: "", port: 587, secure: false, help: "Your email provider lists these as 'SMTP' or 'outgoing mail' settings." },
 ];
 
+/** Google/Microsoft app passwords: 16 letters, often shown in groups of 4. */
+const looksLikeAppPassword = (v: string | null | undefined) => !!v && !v.includes("@") && /^[a-z]{4}\s?[a-z]{4}\s?[a-z]{4}\s?[a-z]{4}$/i.test(v.trim());
+
 const STATUS: Record<string, [string, string]> = {
   sent: ["Sent", "green"], failed: ["Failed", "red"], not_configured: ["Not set up", "orange"], pending: ["Waiting", ""], sending: ["Sending", "blue"],
 };
@@ -96,13 +99,21 @@ export function EmailTab() {
                 <option value="ssl">SSL (usually port 465)</option><option value="starttls">STARTTLS (usually port 587)</option>
               </select>
             </Field>
-            <Field label="Username (full email address)"><input type="email" value={f.smtpUser ?? ""} onChange={set("smtpUser")} autoComplete="off" placeholder="night-audit@gmail.com" /></Field>
+            <Field label="Username (full email address)">
+              <input type="email" value={f.smtpUser ?? ""} onChange={set("smtpUser")} autoComplete="off" placeholder={f.fromAddress || "night-audit@gmail.com"} />
+            </Field>
             <Field label="Password">
               <input type="password" value={f.smtpPassword} onChange={set("smtpPassword")} autoComplete="new-password" placeholder={f.passwordSaved ? "Saved · leave blank to keep" : "App password"} />
             </Field>
             <Field label="From address"><input type="email" value={f.fromAddress ?? ""} onChange={set("fromAddress")} placeholder={f.smtpUser || "night-audit@yourhotel.com"} /></Field>
             <Field label="From name"><input value={f.fromName ?? ""} onChange={set("fromName")} placeholder="Welcome Suites Hazelwood" /></Field>
           </div>
+          {looksLikeAppPassword(f.smtpUser) && (
+            <div className="form-error" style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <span style={{ flex: 1 }}>That looks like the app password. It goes in <b>Password</b>. The username is the full email address.</span>
+              <button type="button" className="btn sm" onClick={() => setF({ ...f, smtpPassword: f.smtpUser, smtpUser: f.fromAddress || "" })}>Move to Password</button>
+            </div>
+          )}
           <div className="info-box" style={{ marginTop: 14 }}><b>{provider.label}:</b> {provider.help} The password is stored encrypted and never shown again.</div>
         </div>
         <div className="form-section" style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
