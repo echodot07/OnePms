@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { api } from "../api";
-import { Field, Loading, PageHead, Sheet, Switch, useLoad, useMe, useToast } from "../ui";
+import { Field, Loading, PageHead, Sheet, Switch, useDialog, useLoad, useMe, useToast } from "../ui";
 import { ListsTab, RatesTab } from "./SettingsRates";
 import { MfaSetup } from "./Mfa";
 
@@ -406,6 +406,7 @@ function StaffTab() {
 function StaffForm({ u, roles, self, onDone }: { u: any; roles: any[]; self: boolean; onDone: () => void }) {
   const [f, setF] = useState({ ...u });
   const { save, busy } = useSave();
+  const dialog = useDialog();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     let ok;
@@ -435,7 +436,7 @@ function StaffForm({ u, roles, self, onDone }: { u: any; roles: any[]; self: boo
       {u.id && !self && <label className="check"><input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active (uncheck to block sign-in immediately)</label>}
       {u.id && !self && u.mfaEnabled && (
         <button type="button" className="btn danger" disabled={busy} onClick={async () => {
-          if (window.confirm(`Reset two-factor for ${u.displayName}? Use this if they lost their phone. They'll set it up again at next sign-in.`)
+          if (await dialog.confirm({ title: `Reset two-factor for ${u.displayName}?`, message: "Use this if they lost their phone. They'll set it up again at their next sign-in.", ok: "Reset two-factor", danger: true })
             && await save("PATCH", `/users/${u.id}`, { resetMfa: true }, "Two-factor reset")) onDone();
         }}>Reset two-factor (lost phone)</button>
       )}

@@ -1,18 +1,19 @@
 import { Moon } from "lucide-react";
 import { useState } from "react";
 import { api, dollars, longDate } from "../api";
-import { Loading, PageHead, useLoad, useMe, useToast } from "../ui";
+import { Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 
 export function NightAudit() {
   const { data, error, reload } = useLoad<any>("/night-audit");
   const { reload: reloadMe } = useMe();
   const toast = useToast();
+  const dialog = useDialog();
   const [busy, setBusy] = useState(false);
   if (!data) return <Loading error={error} />;
   const ready = data.checks.every((c: any) => c.ok);
 
   const close = async () => {
-    if (!window.confirm(`Close ${data.businessDate} and move to the next business date? This can't be undone.`)) return;
+    if (!(await dialog.confirm({ title: `Close ${data.businessDate}?`, message: "Room and tax are posted and the business date moves to the next day. This can't be undone.", ok: "Close day" }))) return;
     setBusy(true);
     try {
       const r = await api<{ businessDate: string }>("POST", "/night-audit/close-day", {});

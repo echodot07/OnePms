@@ -4,7 +4,7 @@ import "./prototype.css";
 import "./app.css";
 import "./theme.css";
 import { App } from "./App";
-import { ToastProvider } from "./ui";
+import { DialogProvider, ToastProvider } from "./ui";
 
 // Theme before first paint: saved choice, else the computer's setting.
 try {
@@ -16,7 +16,9 @@ try {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ToastProvider>
-      <App />
+      <DialogProvider>
+        <App />
+      </DialogProvider>
     </ToastProvider>
   </StrictMode>,
 );

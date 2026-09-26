@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import { api, dollars } from "../api";
-import { Loading, useLoad, useMe, useToast } from "../ui";
+import { Loading, useDialog, useLoad, useMe, useToast } from "../ui";
 import { FolioPanel } from "./FolioPanel";
 import { RatesTaxes } from "./RatesTaxes";
 
@@ -100,6 +100,7 @@ export function startReservationFor(g: any) {
 export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: boolean }) {
   const { me, can } = useMe();
   const toast = useToast();
+  const dialog = useDialog();
   const lookups = useLoad<{ lists: Record<string, string>; values: any[] }>("/lookups");
   const detail = useLoad<any>(id ? `/reservations/${id}` : null);
   const [f, setF] = useState<Form | null>(null);
@@ -232,7 +233,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
     if (dirty) return toast("Save your changes first", "error");
     const hk = active?.housekeepingStatus;
     const dirtyRoom = hk === "dirty" || hk === "in_progress";
-    if (dirtyRoom && !window.confirm(`Room ${active.roomNumber} isn't clean yet. Check in anyway?`)) return;
+    if (dirtyRoom && !(await dialog.confirm({ title: `Room ${active.roomNumber} isn't clean yet`, message: "Housekeeping hasn't finished this room. Check the guest in anyway?", ok: "Check in anyway" }))) return;
     await action("check-in", { allowDirty: dirtyRoom }, `${f.firstName} checked in to ${active?.roomNumber}`);
   };
 
@@ -261,10 +262,10 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   };
 
   const canCheckIn = status === "confirmed" && r?.arrivalDate === me.businessDate && !!active?.roomId;
-  const checkOut = () => {
+  const checkOut = async () => {
     if (dirty) return toast("Save your changes first", "error");
     const early = r.departureDate > me.businessDate;
-    if (early && !window.confirm(`Departure is ${r.departureDate}. Check out early today? Unused nights are released.`)) return;
+    if (early && !(await dialog.confirm({ title: "Check out early?", message: `Departure is ${r.departureDate}. Checking out today releases the unused nights.`, ok: "Check out today" }))) return;
     action("check-out", {}, `${f.firstName} checked out. Room ${active?.roomNumber} marked dirty.`);
   };
 
@@ -275,12 +276,12 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
       ? { label: "Check In", run: checkIn, disabled: !canCheckIn || !can("reservation.checkin"), title: !active?.roomId ? "Assign a room first" : r?.arrivalDate !== me.businessDate ? `Arrival is ${r?.arrivalDate}` : "" }
       : inHouse ? { label: "Check Out", run: checkOut, disabled: !can("reservation.checkout"), title: "" } : null;
   const more = [
-    { label: "Staff note", run: () => { const t = window.prompt("Staff note"); if (t?.trim()) action("notes", { text: t }, "Note added"); }, disabled: false, danger: false },
+    { label: "Staff note", run: async () => { const t = await dialog.ask({ title: "Add a staff note", message: "Only staff see this note.", ok: "Add note", input: { multiline: true, placeholder: "e.g. Late check-in, prefers a quiet room" } }); if (t) action("notes", { text: t }, "Note added"); }, disabled: false, danger: false },
     { label: "Print registration card", run: () => printRegCard(f, r, active, me, d?.confidentialRate ? null : shownTotals), disabled: false, danger: false },
     { label: "Copy reservation", run: copy, disabled: false, danger: false },
-    { label: "Undo check-in", run: () => window.confirm("Undo this check-in?") && action("undo-check-in", {}, "Check-in undone"), disabled: !inHouse || r?.arrivalDate !== me.businessDate || !can("reservation.checkin"), danger: false },
-    { label: "Flag as no-show", run: () => window.confirm("Mark as no-show? The room is released.") && action("no-show", {}, "Marked no-show"), disabled: status !== "confirmed" || !r || r.arrivalDate > me.businessDate || !can("reservation.no_show"), danger: true },
-    { label: "Cancel booking", run: () => { const reason = window.prompt("Reason for cancelling?"); if (reason?.trim()) action("cancel", { reason }, "Reservation cancelled"); }, disabled: status !== "confirmed" || !can("reservation.cancel"), danger: true },
+    { label: "Undo check-in", run: async () => (await dialog.confirm({ title: "Undo this check-in?", message: "The reservation goes back to Reserved and the room is freed.", ok: "Undo check-in" })) && action("undo-check-in", {}, "Check-in undone"), disabled: !inHouse || r?.arrivalDate !== me.businessDate || !can("reservation.checkin"), danger: false },
+    { label: "Flag as no-show", run: async () => (await dialog.confirm({ title: "Mark as no-show?", message: "The room is released for other guests.", ok: "Mark no-show", danger: true })) && action("no-show", {}, "Marked no-show"), disabled: status !== "confirmed" || !r || r.arrivalDate > me.businessDate || !can("reservation.no_show"), danger: true },
+    { label: "Cancel booking", run: async () => { const reason = await dialog.ask({ title: "Cancel this reservation?", message: "The room is released. The reason is saved in the change log.", ok: "Cancel reservation", cancel: "Keep it", danger: true, input: { label: "Reason for cancelling", placeholder: "e.g. Guest called, plans changed" } }); if (reason) action("cancel", { reason }, "Reservation cancelled"); }, disabled: status !== "confirmed" || !can("reservation.cancel"), danger: true },
   ];
   const STATUS_LABEL: Record<string, [string, string]> = {
     confirmed: ["Reserved", ""], checked_in: ["In house", "green"], checked_out: ["Checked out", ""], cancelled: ["Cancelled", "red"], no_show: ["No-show", "orange"],

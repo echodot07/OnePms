@@ -286,6 +286,33 @@ tr.row-muted td { color: var(--text-muted); }
 .guest-pop, .pick-list button { background: var(--surface); border-color: var(--border); }
 .pick-list button:hover { background: var(--surface-soft); }
 
+/* Dialog (confirm / ask) */
+.dlg-scrim {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px;
+  background: rgba(15, 23, 42, .45); animation: dlg-fade 150ms ease;
+}
+.dlg {
+  width: min(440px, 100%); background: var(--surface); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: var(--radius-xl); box-shadow: var(--shadow-modal); padding: 24px; display: grid; gap: 14px;
+  animation: dlg-pop 160ms ease;
+}
+.dlg h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.dlg-msg { color: var(--text-secondary); font-size: 14px; line-height: 1.5; margin-top: -6px; }
+.dlg-field { display: grid; gap: 6px; }
+.dlg-field span { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+.dlg-field input, .dlg-field textarea {
+  width: 100%; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface);
+  color: var(--text-primary); padding: 10px 12px; font: inherit; font-size: 14px; outline: none; resize: vertical;
+}
+.dlg-field input { height: 40px; padding: 0 12px; }
+.dlg-field input:focus, .dlg-field textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent); }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+html.dark .dlg-scrim { background: rgba(2, 6, 23, .7); }
+html.dark .dlg { background: var(--surface-soft); border-color: var(--border-strong); }
+html.dark .dlg-field input, html.dark .dlg-field textarea { background-color: var(--surface) !important; }
+@keyframes dlg-fade { from { opacity: 0; } }
+@keyframes dlg-pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+
 /* ---------------------------------------------------------------- Dashboard KPI tiles */
 .dash-bar { background: none; padding: 0; margin-bottom: 20px; }
 .dash-bar h1 { font-size: 24px; font-weight: 700; }

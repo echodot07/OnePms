@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Plus, RotateCw } from "lucide-react";
 import { api, longDate } from "../api";
-import { Loading, PageHead, useLoad, useMe, useToast } from "../ui";
+import { Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 
 const OCC: Record<string, { label: string; cls: string }> = {
   vacant: { label: "Vacant", cls: "" },
@@ -19,6 +19,7 @@ const TASK: Record<string, string> = { checkout_clean: "Checkout clean", stayove
 export function Housekeeping() {
   const { me, can } = useMe();
   const toast = useToast();
+  const dialog = useDialog();
   const { data, error, reload } = useLoad<any>("/housekeeping");
   // Housekeepers start on their own rooms; front desk and managers on the full to-do list.
   const [filter, setFilter] = useState<"todo" | "mine" | "all" | "dirty">(can("folio.view") ? "todo" : "mine");
@@ -88,7 +89,7 @@ export function Housekeeping() {
                     {t.status !== "done" && <button className="btn sm primary" disabled={!!busy} onClick={() => run(t.id, "PATCH", `/housekeeping/tasks/${t.id}`, { status: "done" }, `${r.number} is clean`)}>✓ Done</button>}
                     {t.status === "done" && r.housekeepingStatus === "clean" && can("housekeeping.inspect") && <>
                       <button className="btn sm primary" disabled={!!busy} onClick={() => run(t.id, "POST", `/housekeeping/tasks/${t.id}/inspect`, { passed: true }, `${r.number} inspected`)}>Pass</button>
-                      <button className="btn sm danger" disabled={!!busy} onClick={() => { const n = window.prompt("What needs fixing?"); if (n?.trim()) run(t.id, "POST", `/housekeeping/tasks/${t.id}/inspect`, { passed: false, notes: n }, `${r.number} sent back`); }}>Fail</button>
+                      <button className="btn sm danger" disabled={!!busy} onClick={async () => { const n = await dialog.ask({ title: `Send room ${r.number} back?`, message: "The room goes back to dirty for another clean.", ok: "Send back", danger: true, input: { label: "What needs fixing?", multiline: true, placeholder: "e.g. Bathroom mirror, missing towels" } }); if (n) run(t.id, "POST", `/housekeeping/tasks/${t.id}/inspect`, { passed: false, notes: n }, `${r.number} sent back`); }}>Fail</button>
                     </>}
                   </div>
                 </div>

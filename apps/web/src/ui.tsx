@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type Me } from "./api";
 
 // ---------------------------------------------------------------- Toast
@@ -18,6 +18,66 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className={`toast ${t ? "show" : ""} ${t?.kind === "error" ? "toast-error" : ""}`} role="status">{t?.msg}</div>
     </ToastCtx.Provider>
+  );
+}
+
+// ---------------------------------------------------------------- Dialog (replaces the browser's confirm / prompt)
+type DialogOpts = {
+  title: string;
+  message?: ReactNode;
+  ok?: string;
+  cancel?: string;
+  danger?: boolean;
+  /** Ask for text: shows a box and resolves with what was typed. */
+  input?: { label?: string; placeholder?: string; multiline?: boolean; required?: boolean };
+};
+type DialogApi = { confirm: (o: DialogOpts) => Promise<boolean>; ask: (o: DialogOpts) => Promise<string | null> };
+const DialogCtx = createContext<DialogApi>({ confirm: async () => false, ask: async () => null });
+export const useDialog = () => useContext(DialogCtx);
+
+export function DialogProvider({ children }: { children: ReactNode }) {
+  const [d, setD] = useState<(DialogOpts & { done: (v: string | null) => void }) | null>(null);
+  const [text, setText] = useState("");
+  const open = useCallback((o: DialogOpts) => new Promise<string | null>((done) => { setText(""); setD({ ...o, done }); }), []);
+  const api = useMemo<DialogApi>(() => ({
+    confirm: async (o) => (await open(o)) !== null,
+    ask: (o) => open({ ...o, input: o.input ?? {} }),
+  }), [open]);
+  const close = (v: string | null) => { d?.done(v); setD(null); };
+  const needText = !!d?.input && d.input.required !== false;
+  const canOk = !needText || text.trim() !== "";
+  const submit = () => { if (canOk) close(d?.input ? text.trim() : ""); };
+  useEffect(() => {
+    if (!d) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(null); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  return (
+    <DialogCtx.Provider value={api}>
+      {children}
+      {d && (
+        <div className="dlg-scrim" onMouseDown={(e) => e.target === e.currentTarget && close(null)}>
+          <form className="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-title" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            <h2 id="dlg-title">{d.title}</h2>
+            {d.message && <div className="dlg-msg">{d.message}</div>}
+            {d.input && (
+              <label className="dlg-field">
+                {d.input.label && <span>{d.input.label}</span>}
+                {d.input.multiline
+                  ? <textarea autoFocus rows={3} value={text} placeholder={d.input.placeholder} onChange={(e) => setText(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } }} />
+                  : <input autoFocus value={text} placeholder={d.input.placeholder} onChange={(e) => setText(e.target.value)} />}
+              </label>
+            )}
+            <div className="dlg-actions">
+              <button type="button" className="btn" onClick={() => close(null)} autoFocus={!d.input}>{d.cancel ?? "Cancel"}</button>
+              <button type="submit" className={`btn ${d.danger ? "danger" : "primary"}`} disabled={!canOk}>{d.ok ?? "OK"}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </DialogCtx.Provider>
   );
 }
 

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, dollars } from "../api";
-import { Field, Loading, PageHead, useLoad, useToast } from "../ui";
+import { Field, Loading, PageHead, useDialog, useLoad, useToast } from "../ui";
 
 /** #/import → list + upload · #/import/<id> → match columns, check, import */
 export function Import({ sub }: { sub: string | undefined }) {
@@ -61,6 +61,7 @@ function ImportHome() {
 
 function ImportBatch({ id }: { id: string }) {
   const toast = useToast();
+  const dialog = useDialog();
   const [show, setShow] = useState<string>("");
   const { data, error, reload } = useLoad<any>(`/imports/${id}${show ? `?status=${show}` : ""}`);
   const [mapping, setMapping] = useState<Record<string, string> | null>(null);
@@ -92,7 +93,7 @@ function ImportBatch({ id }: { id: string }) {
     catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
   };
   const commit = async () => {
-    if (!window.confirm(`Import ${c.mapped ?? 0} rows into OnePMS now?`)) return;
+    if (!(await dialog.confirm({ title: `Import ${c.mapped ?? 0} rows now?`, message: "They're added to OnePMS. The original file is kept unchanged.", ok: "Import" }))) return;
     setBusy(true);
     try { const r = await api<any>("POST", `/imports/${id}/commit`, {}); setResult(r); toast(`Imported ${r.imported} · ${r.failed} failed`); reload(); }
     catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }

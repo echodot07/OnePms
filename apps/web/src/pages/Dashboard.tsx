@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, dollars } from "../api";
-import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
+import { Loading, Sheet, useDialog, useLoad, useMe, useToast } from "../ui";
 import { ArrowLeftFromLine, ArrowRightToLine, BedDouble, DollarSign, Footprints, Percent, Plus, RotateCw, X } from "lucide-react";
 import { PayForm } from "./FolioPanel";
 import { addDays, searchLink } from "./Reservations";
@@ -78,13 +78,14 @@ function Search({ q, setQ }: { q: string; setQ: (v: string) => void }) {
 function Arrivals({ data, onChanged }: { data: any; onChanged: () => void }) {
   const { can } = useMe();
   const toast = useToast();
+  const dialog = useDialog();
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const rows = data.arrivals.filter((x: any) => matches(q, x));
 
   const checkIn = async (x: any) => {
     const dirty = x.housekeepingStatus === "dirty" || x.housekeepingStatus === "in_progress";
-    if (dirty && !window.confirm(`Room ${x.roomNumber} isn't clean yet. Check in anyway?`)) return;
+    if (dirty && !(await dialog.confirm({ title: `Room ${x.roomNumber} isn't clean yet`, message: "Housekeeping hasn't finished this room. Check the guest in anyway?", ok: "Check in anyway" }))) return;
     setBusy(x.id);
     try { await api("POST", `/reservations/${x.id}/check-in`, { allowDirty: dirty }); toast(`${x.firstName} ${x.lastName} checked in to ${x.roomNumber}`); onChanged(); }
     catch (e: any) { toast(e.message, "error"); } finally { setBusy(null); }

@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeftRight, Banknote, Calculator, CreditCard, Plus, RotateCw, SquarePen } from "lucide-react";
 import { api, dollars } from "../api";
-import { Field, Loading, useLoad, useMe, useToast } from "../ui";
+import { Field, Loading, useDialog, useLoad, useMe, useToast } from "../ui";
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 const BRANDS = [["VISA", "Visa"], ["MC", "Mastercard"], ["AMEX", "Amex"], ["DISC", "Discover"]];
@@ -17,6 +17,7 @@ type Dialog =
 export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => void }) {
   const { can } = useMe();
   const toast = useToast();
+  const popup = useDialog();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
   const [from, setFrom] = useState("");
@@ -69,7 +70,7 @@ export function FolioPanel({ data, onChanged }: { data: any; onChanged: () => vo
           {dep.heldCents <= 0 && dep.status === "not_collected" && ["confirmed", "checked_in"].includes(data.reservationStatus) && can("payment.take") &&
             <button className="btn sm" onClick={() => setDialog({ kind: "deposit" })}>Collect</button>}
           {dep.heldCents > 0 && data.reservationStatus !== "checked_in" && can("folio.refund") &&
-            <button className="btn sm" disabled={busy} onClick={() => window.confirm(`Return ${dollars(dep.heldCents)} deposit?`) && run("POST", `/reservations/${data.folio.reservationId}/deposit/return`, { idempotencyKey: newKey() }, "Deposit returned")}>Return</button>}
+            <button className="btn sm" disabled={busy} onClick={async () => (await popup.confirm({ title: `Return the ${dollars(dep.heldCents)} deposit?`, message: "The deposit goes back to the guest's card.", ok: "Return deposit" })) && run("POST", `/reservations/${data.folio.reservationId}/deposit/return`, { idempotencyKey: newKey() }, "Deposit returned")}>Return</button>}
         </div>
       </div>
 
