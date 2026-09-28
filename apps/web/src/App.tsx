@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
-  Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, UsersRound, Wrench,
+  Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, UsersRound, Wrench, TrendingUp,
 } from "lucide-react";
 import { api, longDate, type Me } from "./api";
 import { MeCtx, useLoad, useMe, useToast } from "./ui";
@@ -13,6 +13,7 @@ import { RoomRack } from "./pages/RoomRack";
 import { Settings } from "./pages/Settings";
 import { BillingBanner } from "./pages/Billing";
 import { Groups } from "./pages/Groups";
+import { Revenue } from "./pages/Revenue";
 import { History } from "./pages/History";
 import { Reservations } from "./pages/Reservations";
 import { NightAudit } from "./pages/NightAudit";
@@ -39,6 +40,7 @@ const NAV: NavItem[] = [
   { id: "availability", label: "Availability", ico: CalendarRange, ready: true, perm: "rate.view" },
   { id: "rates", label: "Rates & Restrictions", ico: BadgeDollarSign, ready: true, perm: "rate.view" },
   { id: "channels", label: "Channel Manager", ico: RefreshCcw, ready: true, perm: "rate.view" },
+  { id: "revenue", label: "Revenue", ico: TrendingUp, ready: true, perm: "rate.view" },
   { id: "guests", label: "Guests", ico: Users, ready: true, perm: "guest.view" },
   { id: "groups", label: "Groups & Companies", ico: UsersRound, ready: true, perm: "reservation.view" },
   { id: "folios", label: "Folios & Payments", ico: Receipt, ready: true, perm: "folio.view" },
@@ -194,6 +196,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "availability" && can("rate.view") && <Availability tab={sub} />}
           {section === "rates" && can("rate.view") && <RatesCalendar />}
           {section === "channels" && can("rate.view") && <ChannelManager />}
+          {section === "revenue" && can("rate.view") && <Revenue />}
           {section === "import" && can("data.import") && <Import sub={sub} />}
           {section === "settlement" && can("settlement.view") && <Settlement tab={sub} />}
           {section === "settings" && <Settings tab={sub} />}

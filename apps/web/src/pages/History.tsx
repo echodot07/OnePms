@@ -21,6 +21,8 @@ const LABELS: Record<string, string> = {
   "company.created": "Company account added",
   "company.updated": "Company account changed",
   "website.updated": "Website settings changed",
+  "revenue.applied": "Revenue prices accepted",
+  "settings.revenue_updated": "Revenue rules changed",
   "room.updated": "Room changed",
   "room.status_changed": "Room status changed",
   "role.created": "Role added",

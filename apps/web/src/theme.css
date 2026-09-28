@@ -916,3 +916,11 @@ a.kpi:hover { transform: translateY(-2px); }
 .photo-grid figcaption .search-sm { width: 100%; }
 .cell-input { width: 100%; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); padding: 6px 8px; font: inherit; font-size: 13px; resize: vertical; }
 .sticky-save { position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--background) 30%); z-index: 2; }
+
+/* Revenue */
+.rev-table td { white-space: nowrap; }
+.rev-cell { display: inline-flex; align-items: baseline; gap: 6px; cursor: pointer; }
+.rev-cell input { width: 15px; height: 15px; accent-color: var(--primary); align-self: center; }
+.rev-cell .strike { text-decoration: line-through; font-size: 12px; }
+.rev-up { color: var(--success); }
+.rev-down { color: var(--warning); }

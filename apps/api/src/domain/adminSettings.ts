@@ -20,6 +20,32 @@ export const ADMIN_SECTIONS = {
     }),
     defaults: { sourceCode: "PHONE", walkInSourceCode: "WALKIN", marketCode: "", guaranteeType: "CC", paymentType: "", adults: 1 },
   },
+  revenue: {
+    label: "Revenue management",
+    usedBy: "Price suggestions on the Revenue page. Nothing changes until someone accepts a suggestion.",
+    schema: z.object({
+      /** Rate code the suggestions are for (its standard price is the starting point). */
+      rateCode: z.string().max(20),
+      /** Hotel occupancy on the books → change from the standard price. Highest matching band wins. */
+      bands: z.array(z.object({ minOccupancy: z.number().int().min(0).max(100), adjustPercent: z.number().int().min(-50).max(200) })).min(1).max(12),
+      /** Nights with this many new bookings in the last 7 days get an extra increase. */
+      paceBookings: z.number().int().min(1).max(100), pacePercent: z.number().int().min(0).max(100),
+      /** Within this many days of arrival and under this occupancy: an extra discount. */
+      lastMinuteDays: z.number().int().min(0).max(30), lastMinuteBelowOccupancy: z.number().int().min(0).max(100), lastMinutePercent: z.number().int().min(0).max(50),
+      /** Never suggest below / above these (per room type, cents). */
+      floors: z.record(z.string(), z.number().int().min(0).max(10_000_00)), ceilings: z.record(z.string(), z.number().int().min(0).max(10_000_00)),
+      /** "whole" = $129, "99" = $128.99, "none" = exact cents. */
+      rounding: z.enum(["whole", "99", "none"]),
+      /** Only show suggestions that differ from the current price by at least this much. */
+      minChangePercent: z.number().int().min(0).max(50),
+    }),
+    defaults: {
+      rateCode: "BAR",
+      bands: [{ minOccupancy: 0, adjustPercent: -10 }, { minOccupancy: 30, adjustPercent: -5 }, { minOccupancy: 50, adjustPercent: 0 }, { minOccupancy: 70, adjustPercent: 10 }, { minOccupancy: 85, adjustPercent: 20 }, { minOccupancy: 95, adjustPercent: 30 }],
+      paceBookings: 3, pacePercent: 5, lastMinuteDays: 2, lastMinuteBelowOccupancy: 50, lastMinutePercent: 10,
+      floors: {} as Record<string, number>, ceilings: {} as Record<string, number>, rounding: "whole" as "whole" | "99" | "none", minChangePercent: 3,
+    },
+  },
   creditCard: {
     label: "Credit card settings",
     usedBy: "Card sales, holds and deposits refuse brands that aren't accepted. Card numbers and CVV are never stored.",
