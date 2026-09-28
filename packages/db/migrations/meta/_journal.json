@@ -183,6 +183,13 @@
       "when": 1790572922193,
       "tag": "0025_ota_direct",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1790576992020,
+      "tag": "0026_market_rates",
+      "breakpoints": true
     }
   ]
 }

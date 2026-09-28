@@ -59,6 +59,8 @@ export interface AppOptions {
   shift4Transport?: Transport;
   /** Tests only: stands in for HTTPS to the Shift4 Developer Sandbox (api.shift4.com). */
   shift4SandboxTransport?: Transport;
+  /** Nearby hotel prices (SerpApi); tests pass a fake. */
+  marketFetch?: import("./domain/market.js").MarketFetch;
   /** 32-byte key that encrypts two-factor secrets. Tests get a random one. */
   secretKey?: Buffer;
   /** Where original import files are kept (never in git). */
@@ -157,7 +159,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(billingRoutes(ctx), { prefix: "/api" });
   await app.register(groupRoutes(ctx), { prefix: "/api" });
   await app.register(websiteRoutes(ctx, opts.shift4SandboxTransport), { prefix: "/api" });
-  await app.register(revenueRoutes(ctx), { prefix: "/api" });
+  await app.register(revenueRoutes(ctx, opts.marketFetch), { prefix: "/api" });
   await app.register(otaDirectRoutes(ctx), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
   await app.register(roomRoutes(ctx), { prefix: "/api" });

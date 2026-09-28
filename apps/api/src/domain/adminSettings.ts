@@ -38,12 +38,34 @@ export const ADMIN_SECTIONS = {
       rounding: z.enum(["whole", "99", "none"]),
       /** Only show suggestions that differ from the current price by at least this much. */
       minChangePercent: z.number().int().min(0).max(50),
+      /** Nearby hotels (Google Hotels): compare, and start suggestions from the local market price. */
+      market: z.object({
+        enabled: z.boolean(),
+        /** The hotel's own location; nearby = within radiusMiles of it. */
+        lat: z.number().min(-90).max(90).nullable(), lng: z.number().min(-180).max(180).nullable(),
+        radiusMiles: z.number().int().min(1).max(50),
+        /** Search words, e.g. "hotels in Hazelwood, MO". */
+        query: z.string().trim().max(120),
+        /** Google's id for this hotel (left out of the comparison). */
+        ownToken: z.string().max(200).nullable(),
+        /** Hotels the owner doesn't compete with. */
+        excludedTokens: z.array(z.string().max(200)).max(200),
+        /** Compare only with hotels within this many stars of ours (null = all). */
+        ownStars: z.number().int().min(1).max(5).nullable(), starsRange: z.number().int().min(0).max(4),
+        /** Price vs. the nearby median: −10 = 10% below, 0 = at, +5 = 5% above. */
+        positionPercent: z.number().int().min(-50).max(50),
+        /** How far to weigh the market vs. our own standard price (0–100). */
+        weightPercent: z.number().int().min(0).max(100),
+        nightsAhead: z.number().int().min(1).max(30),
+      }),
     }),
     defaults: {
       rateCode: "BAR",
       bands: [{ minOccupancy: 0, adjustPercent: -10 }, { minOccupancy: 30, adjustPercent: -5 }, { minOccupancy: 50, adjustPercent: 0 }, { minOccupancy: 70, adjustPercent: 10 }, { minOccupancy: 85, adjustPercent: 20 }, { minOccupancy: 95, adjustPercent: 30 }],
       paceBookings: 3, pacePercent: 5, lastMinuteDays: 2, lastMinuteBelowOccupancy: 50, lastMinutePercent: 10,
       floors: {} as Record<string, number>, ceilings: {} as Record<string, number>, rounding: "whole" as "whole" | "99" | "none", minChangePercent: 3,
+      market: { enabled: false, lat: null as number | null, lng: null as number | null, radiusMiles: 15, query: "", ownToken: null as string | null, excludedTokens: [] as string[],
+        ownStars: null as number | null, starsRange: 1, positionPercent: 0, weightPercent: 70, nightsAhead: 14 },
     },
   },
   creditCard: {

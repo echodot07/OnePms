@@ -16,3 +16,4 @@ export * from "./shift4Sandbox.js";
 export * from "./platform.js";
 export * from "./website.js";
 export * from "./ota.js";
+export * from "./market.js";
