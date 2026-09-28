@@ -5,40 +5,88 @@ import { Field, Loading, PageHead, Sheet, Switch, useDialog, useLoad, useMe, use
 import { ListsTab, RatesTab } from "./SettingsRates";
 import { MfaSetup } from "./Mfa";
 import { EmailTab } from "./SettingsEmail";
+import { LocalDevices } from "./Devices";
+import { Templates } from "./Templates";
+import { ShrPage } from "./SettingsShr";
+import { Shift4Page } from "./SettingsShift4";
+import { AccountingOptionsTab, CreditCardTab, DefaultsTab, DepartmentCodesTab, HousekeepingAdminTab, LoyaltyTab, NightAuditSettingsTab } from "./AdminExtra";
 
-const TABS = [
-  { id: "hotel", label: "Hotel", perm: "settings.property" },
-  { id: "rates", label: "Rates", perm: "rate.edit" },
-  { id: "taxes", label: "Taxes", perm: "settings.tax" },
-  { id: "room-types", label: "Room types", perm: "settings.rooms" },
-  { id: "rooms", label: "Rooms", perm: "settings.rooms" },
-  { id: "staff", label: "Staff", perm: "settings.users" },
-  { id: "roles", label: "Roles & permissions", perm: "settings.users" },
-  { id: "lists", label: "Lists", perm: "settings.property" },
-  { id: "email", label: "Email", perm: "settings.property" },
-  { id: "account", label: "My account" },
+type Tab = { id: string; label: string; perm?: string; group: string; note?: string };
+
+/** Administration, grouped like the Jonas Chorum administration menu. */
+const TABS: Tab[] = [
+  { id: "hotel", label: "Hotel information", perm: "settings.property", group: "Property" },
+  { id: "defaults", label: "Default settings", perm: "settings.property", group: "Property" },
+  { id: "cards", label: "Credit card settings", perm: "settings.property", group: "Property" },
+  { id: "night-audit", label: "Night audit settings", perm: "settings.property", group: "Property" },
+  { id: "documents", label: "Documents & signatures", perm: "document.templates", group: "Property" },
+  { id: "staff", label: "Users", perm: "settings.users", group: "Security" },
+  { id: "roles", label: "Security roles", perm: "settings.users", group: "Security" },
+  { id: "email", label: "Email configuration", perm: "settings.property", group: "Messages" },
+  { id: "messages", label: "Message templates", perm: "document.templates", group: "Messages" },
+  { id: "shr", label: "SHR Windsurfer (HTNG)", perm: "integration.view", group: "Integrations", note: "Connection, mappings, activity, errors, mock test center and certification" },
+  { id: "shift4", label: "Shift4 (card payments)", perm: "shift4.view", group: "Integrations", note: "Connection, devices, payments, activity, errors, test center and certification" },
+  { id: "loyalty", label: "Loyalty & ARC partners", perm: "settings.property", group: "Central reservations" },
+  { id: "devices", label: "Local devices", perm: "settings.devices", group: "Interfaces", note: "Stations, devices, keys, signatures, ID scanning, call accounting" },
+  { id: "taxes", label: "Tax codes", perm: "settings.tax", group: "Accounting" },
+  { id: "departments", label: "Department codes", perm: "settings.property", group: "Accounting" },
+  { id: "accounting", label: "Taxes, shift close & fiscal", perm: "settings.property", group: "Accounting" },
+  { id: "housekeeping", label: "Housekeeping", perm: "settings.property", group: "Housekeeping" },
+  { id: "lists", label: "Reservation lists", perm: "settings.property", group: "Reservations" },
+  { id: "rates", label: "Rates", perm: "rate.edit", group: "Reservations" },
+  { id: "room-types", label: "Room types", perm: "settings.rooms", group: "Rooms" },
+  { id: "rooms", label: "Rooms", perm: "settings.rooms", group: "Rooms" },
+  { id: "room-lists", label: "Room classes & features", perm: "settings.property", group: "Rooms" },
+  { id: "account", label: "My account", group: "You" },
 ];
+
+const RESERVATION_LISTS = ["source", "market", "vip", "hold_type", "payment_type", "phone_type", "id_type", "cancel_reason", "denial_reason", "group_booking_method",
+  "ooo_reason", "guarantee_policy", "cancel_policy", "opt_out_reason", "waitlist_priority", "estimated_arrival"];
 
 export function Settings({ tab }: { tab: string | undefined }) {
   const { can } = useMe();
   const tabs = TABS.filter((t) => !t.perm || can(t.perm));
-  const active = tabs.find((t) => t.id === tab) ?? tabs[0]!;
+  // Old links to "CRS & message log" open the SHR page.
+  const active = tabs.find((t) => t.id === (tab === "crs" ? "shr" : tab)) ?? tabs[0]!;
+  const groups = [...new Set(tabs.map((t) => t.group))];
   return (
     <>
-      <PageHead eyebrow="Settings" title={active.label} sub="Every change is saved to the database and recorded in Change History." />
-      <div className="subnav">
-        {tabs.map((t) => <a key={t.id} href={`#/settings/${t.id}`} className={`subnav-link ${t.id === active.id ? "active" : ""}`}>{t.label}</a>)}
+      <PageHead eyebrow={`Administration · ${active.group}`} title={active.label} sub={active.note ?? "Every change is saved to the database and recorded in Change History."} />
+      <div className="admin-layout">
+        <nav className="panel admin-nav" aria-label="Administration">
+          {groups.map((g) => (
+            <div key={g}>
+              <div className="admin-group">{g}</div>
+              {tabs.filter((t) => t.group === g).map((t) => <a key={t.id} href={`#/settings/${t.id}`} className={t.id === active.id ? "active" : ""}>{t.label}</a>)}
+            </div>
+          ))}
+        </nav>
+        <div className="admin-main">
+          {active.id === "hotel" && <HotelTab />}
+          {active.id === "defaults" && <DefaultsTab />}
+          {active.id === "cards" && <CreditCardTab />}
+          {active.id === "night-audit" && <NightAuditSettingsTab />}
+          {active.id === "documents" && <Templates />}
+          {active.id === "messages" && <Templates />}
+          {active.id === "rates" && <RatesTab />}
+          {active.id === "lists" && <ListsTab only={RESERVATION_LISTS} />}
+          {active.id === "room-lists" && <ListsTab only={["room_class", "room_feature"]} note="Describe rooms for staff." />}
+          {active.id === "email" && <EmailTab />}
+          {active.id === "shr" && <ShrPage />}
+          {active.id === "shift4" && <Shift4Page />}
+          {active.id === "loyalty" && <LoyaltyTab />}
+          {active.id === "devices" && <LocalDevices />}
+          {active.id === "taxes" && <TaxesTab />}
+          {active.id === "departments" && <DepartmentCodesTab />}
+          {active.id === "accounting" && <AccountingOptionsTab />}
+          {active.id === "housekeeping" && <HousekeepingAdminTab />}
+          {active.id === "room-types" && <RoomTypesTab />}
+          {active.id === "rooms" && <RoomsTab />}
+          {active.id === "staff" && <StaffTab />}
+          {active.id === "roles" && <RolesTab />}
+          {active.id === "account" && <AccountTab />}
+        </div>
       </div>
-      {active.id === "hotel" && <HotelTab />}
-      {active.id === "rates" && <RatesTab />}
-      {active.id === "lists" && <ListsTab />}
-      {active.id === "email" && <EmailTab />}
-      {active.id === "taxes" && <TaxesTab />}
-      {active.id === "room-types" && <RoomTypesTab />}
-      {active.id === "rooms" && <RoomsTab />}
-      {active.id === "staff" && <StaffTab />}
-      {active.id === "roles" && <RolesTab />}
-      {active.id === "account" && <AccountTab />}
     </>
   );
 }
@@ -321,30 +369,53 @@ function RoomsTab() {
   const rooms = useLoad<any[]>("/rooms");
   const types = useLoad<any[]>("/room-types");
   const [edit, setEdit] = useState<any | null>(null);
+  const [newType, setNewType] = useState(false);
+  const [block, setBlock] = useState<any | null>(null);
   const [q, setQ] = useState("");
+  const { can } = useMe();
+  const toast = useToast();
+  const dialog = useDialog();
   if (!rooms.data || !types.data) return <Loading error={rooms.error ?? types.error} />;
+  const unblock = async (r: any) => {
+    if (!(await dialog.confirm({ title: `Unblock room ${r.number}?`, message: "It can be sold again from today. The change is sent to the CRS.", ok: "Unblock" }))) return;
+    try { await api("PATCH", `/rooms/${r.id}/status`, { serviceStatus: "in_service", reason: "Unblocked in Settings" }); toast(`Room ${r.number} unblocked`); rooms.reload(); }
+    catch (e: any) { toast(e.message, "error"); }
+  };
   const list = rooms.data.filter((r) => !q || r.number.includes(q) || r.roomTypeCode.toLowerCase().includes(q.toLowerCase()));
   return (
     <>
       <Panel title={`${rooms.data.filter((r) => r.isActive).length} active rooms`}
         actions={<div style={{ display: "flex", gap: 8 }}>
           <input className="search-sm" placeholder="Find room or type" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="btn" onClick={() => setNewType(true)}><Plus size={16} /> New room type</button>
           <button className="btn" onClick={() => setEdit({ number: "", roomTypeId: types.data![0]?.id, floor: null, notes: "", isActive: true })}><Plus size={16} /> New room</button>
         </div>}>
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th>Availability</th><th></th></tr></thead>
           <tbody>{list.map((r) => (
             <tr key={r.id} className={r.isActive ? "" : "row-muted"}>
               <td><b>{r.number}</b></td><td>{r.roomTypeCode} <small className="muted">{r.roomTypeName}</small></td>
               <td>{r.floor ?? "—"}</td><td>{r.notes ?? ""}</td>
               <td>{r.isActive ? <span className="pill green">Active</span> : <span className="pill">Removed</span>}</td>
-              <td><button className="btn sm" onClick={() => setEdit(r)}>Edit</button></td>
+              <td>{r.serviceStatus === "out_of_order" ? <span className="pill red">Blocked</span> : <span className="pill green">Open</span>}</td>
+              <td className="action-row">
+                {can("room.block") && r.isActive && (r.serviceStatus === "out_of_order"
+                  ? <button className="btn sm" onClick={() => unblock(r)}>Unblock</button>
+                  : <button className="btn sm" onClick={() => setBlock(r)}>Block</button>)}
+                <button className="btn sm" onClick={() => setEdit(r)}>Edit</button>
+              </td>
             </tr>
           ))}</tbody>
         </table></div>
       </Panel>
       <Sheet open={!!edit} onClose={() => setEdit(null)}>
         {edit && <RoomForm r={edit} types={types.data} onDone={() => { setEdit(null); rooms.reload(); types.reload(); }} />}
+      </Sheet>
+      <Sheet open={newType} onClose={() => setNewType(false)}>
+        {newType && <RoomTypeForm t={{ code: "", name: "", maxOccupancy: 2, isAccessible: false, sortOrder: types.data.length + 1, isActive: true }} onDone={() => { setNewType(false); types.reload(); }} />}
+      </Sheet>
+      <Sheet open={!!block} onClose={() => setBlock(null)}>
+        {block && <BlockForm room={block} onDone={() => { setBlock(null); rooms.reload(); }} />}
       </Sheet>
     </>
   );
@@ -550,5 +621,31 @@ function AccountTab() {
       </form>
     </Panel>
     </>
+  );
+}
+
+/** Block a room (out of order): it can't be sold until the date given; the CRS gets the change. */
+function BlockForm({ room, onDone }: { room: any; onDone: () => void }) {
+  const { me } = useMe();
+  const toast = useToast();
+  const tomorrow = new Date(Date.parse(me.businessDate + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10);
+  const [until, setUntil] = useState(tomorrow);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try { await api("PATCH", `/rooms/${room.id}/status`, { serviceStatus: "out_of_order", reason, until }); toast(`Room ${room.number} blocked until ${until}`); onDone(); }
+    catch (err: any) { toast(err.message, "error"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form className="sheet-form" onSubmit={submit}>
+      <h2>Block room {room.number}</h2>
+      <p className="muted">The room can't be sold or checked into from today until the date below. Availability is updated and sent to the CRS.</p>
+      <Field label="Reason"><input value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} placeholder="e.g. water leak, renovation" /></Field>
+      <Field label="Available again on"><input type="date" value={until} min={tomorrow} onChange={(e) => setUntil(e.target.value)} required /></Field>
+      <button className="btn danger block" disabled={busy}>{busy ? "Blocking…" : "Block room"}</button>
+    </form>
   );
 }

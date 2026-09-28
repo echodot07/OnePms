@@ -68,6 +68,25 @@ export const nightAuditSteps = pgTable(
   (t) => [uniqueIndex("night_audit_steps_uq").on(t.nightAuditId, t.step, t.attempt)],
 );
 
+/**
+ * Night audit reports as they were when the day closed. Append-only; a
+ * re-run adds version 2, 3 … instead of changing version 1.
+ */
+export const reportArchives = pgTable(
+  "report_archives",
+  {
+    id: id(),
+    propertyId: uuid("property_id").notNull().references(() => properties.id),
+    businessDate: date("business_date", { mode: "string" }).notNull(),
+    reportId: text("report_id").notNull(),
+    version: integer("version").notNull().default(1),
+    data: jsonb("data").notNull(),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("report_archives_uq").on(t.propertyId, t.businessDate, t.reportId, t.version)],
+);
+
 // ---------------------------------------------------------------- Audit log & idempotency
 
 /**

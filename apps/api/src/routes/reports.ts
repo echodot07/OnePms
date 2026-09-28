@@ -12,25 +12,23 @@ import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth } from "../auth.js";
 import { businessDate } from "./auth.js";
 import { addDays, nightsBetween } from "../domain/dates.js";
-import { AUDIT_REPORTS, reportCsv, reportHtml, runAuditReport } from "../domain/auditReports.js";
+import { AUDIT_REPORTS, listCsv, reportCsv, reportHtml, runAuditReport, type CsvMeta, type ReportOut } from "../domain/auditReports.js";
+import { archiveAuditReports, archiveIndex, archivedReport } from "../domain/reportArchive.js";
+import { renderReportPdf } from "../pdf.js";
+import { writeAudit } from "../audit.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
 const Format = z.enum(["json", "csv"]).default("json");
 const n = (v: unknown) => Number(v ?? 0);
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 10000) / 100 : 0);
-const money = (c: number) => (c / 100).toFixed(2);
+/** "$1,253.22" and "($20.00)", like the Jonas exports. */
+const money = (c: number) => { const t = `$${(Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; return c < 0 ? `(${t})` : t; };
 
 type Row = Record<string, string | number | null>;
-function sendCsv(reply: FastifyReply, name: string, rows: Row[], columns: [key: string, label: string][]) {
-  const esc = (v: unknown) => {
-    const s = v == null ? "" : String(v);
-    // Quote, and stop spreadsheet formula injection from guest-entered text.
-    const safe = /^[=+\-@]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
-    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-  };
-  const body = [columns.map(([, l]) => esc(l)).join(","), ...rows.map((r) => columns.map(([k]) => esc(r[k])).join(","))].join("\r\n");
+/** Download a list as CSV in the Jonas layout (hotel, business date and printed date on every row). */
+function sendCsv(reply: FastifyReply, meta: CsvMeta & { title: string; subtitle: string }, name: string, rows: Row[], columns: [key: string, label: string][]) {
   reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}.csv"`);
-  return reply.send("﻿" + body);
+  return reply.send(listCsv(meta.title, meta.subtitle, rows, columns, meta));
 }
 
 async function roomsAvailable(db: Db, propertyId: string, date: string) {
@@ -62,6 +60,11 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const [p] = await db.select({ tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, propertyId));
     return businessDate(ctx, propertyId, p!.tz);
   };
+  /** Hotel name, business date and time zone for exported rows. */
+  const csvMeta = async (propertyId: string, date: string, title: string, subtitle: string) => {
+    const [p] = await db.select({ name: s.properties.name, tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, propertyId));
+    return { hotel: p!.name, businessDate: date, timezone: p!.tz, title, subtitle };
+  };
   const range = (q: unknown) => {
     const r = z.object({ from: IsoDate, to: IsoDate, format: Format }).parse(q);
     if (r.to < r.from) throw new HttpError(400, "'To' is before 'From'");
@@ -86,7 +89,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       // Day still open: tonight's room charges post at Close day, so show what's expected.
       const [x] = rowsOf(await db.execute(sql`
         select count(*)::int as sold, coalesce(sum(nr.amount_cents),0)::bigint as revenue
-        from reservations r join reservation_rooms rr on rr.reservation_id = r.id and rr.state <> 'cancelled'
+        from reservations r join reservation_rooms rr on rr.reservation_id = r.id and rr.state <> 'cancelled' and not r.is_test
         join reservation_nightly_rates nr on nr.reservation_room_id = rr.id and nr.stay_date = ${date}
         where r.property_id = ${pid} and r.status = 'checked_in'`));
       today = { sold: n(x?.sold), revenue: n(x?.revenue) };
@@ -113,7 +116,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         count(*) filter (where arrival_date = ${date} and status = 'no_show')::int as no_shows,
         count(*) filter (where cancelled_at::date = ${date}::date)::int as cancellations,
         count(*) filter (where created_at::date = ${date}::date)::int as bookings_made
-      from reservations where property_id = ${pid}`));
+      from reservations where property_id = ${pid} and not is_test`));
 
     const [ledger] = rowsOf(await db.execute(sql`
       select coalesce(sum(e.amount_cents),0)::bigint as open_balance
@@ -176,7 +179,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         ...byCode.map((c) => ({ k: `Posted: ${c.code} ${c.name}`, today: money(c.cents), mtd: "" })),
         ...payments.map((p) => ({ k: `Payments: ${p.method}${p.brand ? " " + p.brand : ""}`, today: money(p.cents), mtd: "" })),
       ];
-      return sendCsv(reply, `manager-report-${date}`, rows, [["k", "Item"], ["today", "Day"], ["mtd", "Month to date"]]);
+      return sendCsv(reply, await csvMeta(auth.propertyId, date, "Manager Report", date), `manager-report-${date}`, rows, [["k", "Item"], ["today", "Day"], ["mtd", "Month to date"]]);
     }
     return result;
   });
@@ -216,7 +219,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         date: r.date, avail: r.roomsAvailable, sold: r.roomsSold, occ: r.occupancyPercent, rev: money(r.roomRevenueCents), adr: money(r.adrCents),
         revpar: money(r.revparCents), tax: money(r.taxCents), fees: money(r.feeCents), paid: money(r.paymentsCents),
       }));
-      return sendCsv(reply, `revenue-${q.from}-to-${q.to}`, out, [["date", "Date"], ["avail", "Rooms available"], ["sold", "Rooms sold"], ["occ", "Occupancy %"], ["rev", "Room revenue"], ["adr", "ADR"], ["revpar", "RevPAR"], ["tax", "Tax"], ["fees", "Fees"], ["paid", "Payments"]]);
+      return sendCsv(reply, await csvMeta(auth.propertyId, q.to, "Revenue Report", `${q.from} to ${q.to}`), `revenue-${q.from}-to-${q.to}`, out, [["date", "Date"], ["avail", "Rooms available"], ["sold", "Rooms sold"], ["occ", "Occupancy %"], ["rev", "Room revenue"], ["adr", "ADR"], ["revpar", "RevPAR"], ["tax", "Tax"], ["fees", "Fees"], ["paid", "Payments"]]);
     }
     return { from: q.from, to: q.to, rows, totals };
   });
@@ -240,7 +243,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     if (q.format === "csv") {
       const out = rows.map((r) => ({ code: r.code, name: r.name, taxable: money(r.taxableCents), tax: money(r.taxCents), exempt: money(r.exemptRevenueCents), nights: r.exemptNights }));
       out.push({ code: "TOTAL", name: "", taxable: "", tax: money(totalTax), exempt: "", nights: "" as any });
-      return sendCsv(reply, `tax-${q.from}-to-${q.to}`, out, [["code", "Tax code"], ["name", "Tax"], ["taxable", "Taxable room revenue"], ["tax", "Tax collected"], ["exempt", "Long-stay exempt revenue"], ["nights", "Exempt nights"]]);
+      return sendCsv(reply, await csvMeta(auth.propertyId, q.to, "Tax Report", `${q.from} to ${q.to}`), `tax-${q.from}-to-${q.to}`, out, [["code", "Tax code"], ["name", "Tax"], ["taxable", "Taxable room revenue"], ["tax", "Tax collected"], ["exempt", "Long-stay exempt revenue"], ["nights", "Exempt nights"]]);
     }
     return { from: q.from, to: q.to, rows, totalTaxCents: totalTax };
   });
@@ -266,7 +269,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const summary = Object.entries(rows.reduce<Record<string, number>>((a, r) => { if (r.signedCents) { const k = r.method === "card" ? r.card.split(" ")[0]! : r.method; a[k] = (a[k] ?? 0) + r.signedCents; } return a; }, {}))
       .map(([method, cents]) => ({ method, cents }));
     if (q.format === "csv") {
-      return sendCsv(reply, `payments-${q.from}-to-${q.to}`, rows.map((r) => ({ ...r, amount: money(r.amountCents), net: money(r.signedCents) })),
+      return sendCsv(reply, await csvMeta(auth.propertyId, q.to, "Payments", `${q.from} to ${q.to}`), `payments-${q.from}-to-${q.to}`, rows.map((r) => ({ ...r, amount: money(r.amountCents), net: money(r.signedCents) })),
         [["date", "Business date"], ["time", "Time (UTC)"], ["guest", "Guest"], ["confirmation", "Confirmation"], ["type", "Type"], ["purpose", "For"], ["method", "Method"], ["card", "Card"], ["amount", "Amount"], ["net", "Net"], ["status", "Status"], ["authCode", "Auth"], ["reference", "Reference"], ["reason", "Reason"], ["clerk", "Clerk"]]);
     }
     return { from: q.from, to: q.to, rows, summary, totalCents: summary.reduce((a, x) => a + x.cents, 0) };
@@ -282,7 +285,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const qy = z.object({
       date: IsoDate.optional(), from: IsoDate.optional(), to: IsoDate.optional(),
       days: z.coerce.number().int().min(1).max(90).default(7), limit: z.coerce.number().min(0).max(100000).default(500),
-      format: z.enum(["json", "csv", "html"]).default("json"),
+      format: z.enum(["json", "csv", "html", "pdf"]).default("json"),
     }).parse(req.query);
     const [prop] = await db.select({ tz: s.properties.timezone, name: s.properties.name }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
     const bd = await bdOf(auth.propertyId);
@@ -292,10 +295,46 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     if (nightsBetween(from, to).length > 366) throw new HttpError(400, "Pick up to one year at a time");
     const out = await runAuditReport(db, auth.propertyId, id, { date, from, to, businessDate: bd, timezone: prop!.tz, days: qy.days, limitCents: Math.round(qy.limit * 100) });
     if (qy.format === "csv") {
-      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${id}-${id === "credit-limit" || id.startsWith("open") || id === "no-host" || id === "balance-payment" || id === "expiring-rates" ? bd : from === to ? from : `${from}-to-${to}`}.csv"`).send(reportCsv(out));
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${id}-${id === "credit-limit" || id.startsWith("open") || id === "no-host" || id === "balance-payment" || id === "expiring-rates" ? bd : from === to ? from : `${from}-to-${to}`}.csv"`).send(reportCsv(out, { hotel: prop!.name, businessDate: from === to ? from : to, timezone: prop!.tz }));
     }
     if (qy.format === "html") return reply.header("content-type", "text/html; charset=utf-8").send(reportHtml(out, prop!.name));
+    if (qy.format === "pdf") return sendPdf(reply, out, prop!.name, `${id}-${from}`);
     return out;
+  });
+
+  const sendPdf = async (reply: FastifyReply, out: ReportOut, hotel: string, name: string) =>
+    reply.type("application/pdf").header("content-disposition", `attachment; filename="${name}.pdf"`)
+      .send(await renderReportPdf(out as any, `${hotel} - printed ${new Date().toLocaleString("en-US")}`));
+
+  // ---------------------------------------------------------------- Archived night audit reports (saved at close day)
+  app.get("/reports/audit-archive", { preHandler: can("report.financial") }, async (req) => {
+    const auth = requireAuth(req);
+    return archiveIndex(db, auth.propertyId);
+  });
+
+  app.get("/reports/audit-archive/:date/:id", { preHandler: can("report.financial") }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const p = z.object({ date: IsoDate, id: z.string().max(40) }).parse(req.params);
+    const q = z.object({ version: z.coerce.number().int().min(1).optional(), format: z.enum(["json", "csv", "html", "pdf"]).default("json") }).parse(req.query);
+    const row = await archivedReport(db, auth.propertyId, p.date, p.id, q.version);
+    if (!row) throw new HttpError(404, "No archived copy of this report for that date. Archives are made when the day is closed.");
+    const out = { ...row.data, subtitle: `${row.data.subtitle} · archived ${row.createdAt.toLocaleString("en-US")} (version ${row.version})` };
+    const [prop] = await db.select({ name: s.properties.name, tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
+    if (q.format === "csv") return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${p.id}-${p.date}-v${row.version}.csv"`).send(reportCsv(out, { hotel: prop!.name, businessDate: p.date, timezone: prop!.tz, printedAt: row.createdAt }));
+    if (q.format === "html") return reply.header("content-type", "text/html; charset=utf-8").send(reportHtml(out, prop!.name));
+    if (q.format === "pdf") return sendPdf(reply, out, prop!.name, `${p.id}-${p.date}-v${row.version}`);
+    return { ...out, archived: { version: row.version, versions: row.versions, createdAt: row.createdAt } };
+  });
+
+  /** Save the reports for a closed date again (a new version; earlier versions stay). */
+  app.post("/reports/audit-archive/:date", { preHandler: can("night_audit.run") }, async (req) => {
+    const auth = requireAuth(req);
+    const { date } = z.object({ date: IsoDate }).parse(req.params);
+    const bd = await bdOf(auth.propertyId);
+    if (date >= bd) throw new HttpError(409, "Only closed business dates can be archived.");
+    const r = await archiveAuditReports(db, auth.propertyId, date, auth.user.id);
+    await db.transaction((tx) => writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "report_archive.created", subjectType: "business_date", subjectId: date, after: r, ipAddress: req.ip }));
+    return r;
   });
 
   // ---------------------------------------------------------------- Guest ledger & deposits (right now)
@@ -331,7 +370,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       totalDepositsCents: deposits.reduce((a, d) => a + d.heldCents, 0),
     };
     if (format === "csv") {
-      return sendCsv(reply, "guest-ledger", folios.map((f) => ({ ...f, balance: money(f.balanceCents) })),
+      return sendCsv(reply, await csvMeta(auth.propertyId, await bdOf(auth.propertyId), "Guest Ledger", "Open folios and deposits"), "guest-ledger", folios.map((f) => ({ ...f, balance: money(f.balanceCents) })),
         [["folio", "Folio"], ["confirmation", "Confirmation"], ["guest", "Guest"], ["room", "Room"], ["status", "Status"], ["arrival", "Arrival"], ["departure", "Departure"], ["balance", "Balance"]]);
     }
     return result;

@@ -16,12 +16,12 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",
-    "drizzle-orm": "^0.44.0",
+    "drizzle-orm": "^0.45.3",
     "postgres": "^3.4.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.4",
-    "drizzle-kit": "^0.31.0",
+    "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
     "typescript": "^5.9.0"
   }

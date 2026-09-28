@@ -1,0 +1,223 @@
+/**
+ * OnePMS Super Admin console (the platform operator, not a hotel):
+ * Hotels · Access codes · Activity.
+ * - Access codes are the only way a hotel can sign up; each is shown once.
+ * - Revoking a used code suspends that hotel. Suspended hotels can't sign in.
+ * - Password resets give a temporary password (shown once); the user must choose a new one.
+ */
+import { useState, type ReactNode } from "react";
+import { Copy, KeyRound, LogOut, Plus, RefreshCw } from "lucide-react";
+import { api, dollars, type Me } from "../api";
+import { Field, Loading, Sheet, useDialog, useLoad, useToast } from "../ui";
+
+const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
+const day = (d: string | null | undefined) => (d ? new Date(d.length === 10 ? d + "T12:00:00" : d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
+const BILLING: Record<string, [string, string]> = { trial: ["Trial", "orange"], active: ["Paying", "green"], past_due: ["Past due", "red"], cancelled: ["Cancelled", ""] };
+const CODE: Record<string, [string, string]> = { active: ["Active", "green"], used: ["Used", ""], revoked: ["Revoked", "red"], expired: ["Expired", "orange"] };
+const pill = (m: Record<string, [string, string]>, v: string) => <span className={`pill ${m[v]?.[1] ?? ""}`}>{m[v]?.[0] ?? v}</span>;
+const toCents = (v: string) => (v.trim() === "" ? null : Math.round(Number(v.replace(/[$,\s]/g, "")) * 100));
+
+function Panel({ title, sub, actions, children }: { title: string; sub?: string; actions?: ReactNode; children: ReactNode }) {
+  return <div className="panel" style={{ marginBottom: 18 }}><div className="panel-head"><div><h2>{title}</h2>{sub && <span>{sub}</span>}</div>{actions}</div>{children}</div>;
+}
+function ShownOnce({ title, value, note }: { title: string; value: string; note: string }) {
+  const toast = useToast();
+  return (
+    <div className="info-box" style={{ margin: "12px 20px" }}>
+      <b>{title}</b> <small className="muted">{note}</small>
+      <pre className="code-block">{value}</pre>
+      <button className="btn sm" onClick={() => navigator.clipboard?.writeText(value).then(() => toast("Copied"), () => toast("Copy it by hand", "error"))}><Copy size={14} /> Copy</button>
+    </div>
+  );
+}
+
+export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+  const [tab, setTab] = useState<"hotels" | "codes" | "activity">("hotels");
+  return (
+    <div style={{ minHeight: "100vh", background: "var(--background)" }}>
+      <header className="topbar" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <div className="brand" style={{ border: 0, padding: 0 }}><div className="brandmark">1P</div><div><b>OnePMS</b><small>Super Admin</small></div></div>
+        <span className="action-row"><small className="muted">{me.user.email}</small><button className="btn sm" onClick={onSignOut}><LogOut size={14} /> Sign out</button></span>
+      </header>
+      <main style={{ maxWidth: 1280, margin: "0 auto", padding: "24px 16px" }}>
+        <nav className="subnav" aria-label="Super Admin">
+          {([["hotels", "Hotels"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}</a>)}
+        </nav>
+        {tab === "hotels" && <Hotels />}
+        {tab === "codes" && <AccessCodes />}
+        {tab === "activity" && <Activity />}
+      </main>
+    </div>
+  );
+}
+
+// ================================================================ Hotels
+function Hotels() {
+  const { data, error, reload } = useLoad<any>("/platform/hotels");
+  const [open, setOpen] = useState<string | null>(null);
+  if (!data) return <Loading error={error} />;
+  const t = data.totals;
+  return (
+    <>
+      <div className="kpis report-kpis" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+        <div className="kpi"><div className="label">Hotels</div><div className="value">{t.hotels}</div></div>
+        <div className="kpi"><div className="label">Active</div><div className="value">{t.active}</div></div>
+        <div className="kpi"><div className="label">Suspended</div><div className="value">{t.suspended}</div></div>
+        <div className="kpi"><div className="label">Monthly (paying + past due)</div><div className="value">{dollars(t.monthlyCents)}</div></div>
+      </div>
+      <Panel title="Hotel accounts" sub="One hotel per account. Click a hotel to manage billing, users and access." actions={<button className="btn sm" onClick={reload}><RefreshCw size={14} /> Refresh</button>}>
+        {!data.hotels.length ? <div className="empty-note">No hotels yet. Create an access code and send it to your first hotel.</div> : (
+          <div className="table-wrap"><table className="data-table compact">
+            <thead><tr><th>Hotel</th><th>Owner</th><th>Status</th><th>Billing</th><th className="num">Monthly</th><th>Paid through</th><th className="num">Users</th><th className="num">Rooms</th><th>Last sign-in</th><th>Joined</th></tr></thead>
+            <tbody>{data.hotels.map((h: any) => (
+              <tr key={h.id} style={{ cursor: "pointer" }} onClick={() => setOpen(h.id)}>
+                <td><b>{h.name}</b><small className="muted" style={{ display: "block" }}>{[h.city, h.region].filter(Boolean).join(", ")} · {h.code}</small></td>
+                <td>{h.owner ?? "—"}</td>
+                <td>{h.status === "active" ? <span className="pill green">Active</span> : <span className="pill red" title={h.suspendReason ?? ""}>Suspended</span>}</td>
+                <td>{pill(BILLING, h.billingStatus)}</td><td className="num">{h.planPriceCents != null ? dollars(h.planPriceCents) : "—"}</td><td>{day(h.paidThrough)}</td>
+                <td className="num">{h.users}</td><td className="num">{h.rooms}</td><td>{when(h.lastLoginAt)}</td><td>{day(h.createdAt)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </Panel>
+      <Sheet open={!!open} wide onClose={() => { setOpen(null); reload(); }}>{open && <HotelDetail id={open} />}</Sheet>
+    </>
+  );
+}
+
+function HotelDetail({ id }: { id: string }) {
+  const { data, error, reload } = useLoad<any>(`/platform/hotels/${id}`);
+  const dialog = useDialog();
+  const toast = useToast();
+  const [f, setF] = useState<any>(null);
+  const [temp, setTemp] = useState<{ email: string; password: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!data) return <Loading error={error} />;
+  const o = data.org;
+  const v = f ?? { name: o.name, price: o.planPriceCents != null ? (o.planPriceCents / 100).toFixed(2) : "", billingStatus: o.billingStatus, paidThrough: o.paidThrough ?? "", billingNotes: o.billingNotes ?? "" };
+  const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); reload(); } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); } };
+  const save = () => run(() => api("PUT", `/platform/hotels/${id}`, { name: v.name, planPriceCents: toCents(v.price), billingStatus: v.billingStatus, paidThrough: v.paidThrough || null, billingNotes: v.billingNotes || null }).then(() => setF(null)), "Saved");
+  return (
+    <div className="sheet-form">
+      <h2>{o.name} {o.status === "active" ? <span className="pill green">Active</span> : <span className="pill red">Suspended</span>}</h2>
+      <p className="muted">{data.property?.code} · {data.property?.timezone} · joined {day(o.createdAt)}{data.accessCode ? ` · signed up with code …${data.accessCode.codeHint} (${data.accessCode.label})` : ""}</p>
+      {o.status === "suspended" && <div className="form-error">Suspended {when(o.suspendedAt)}: {o.suspendReason}</div>}
+
+      <h3>Billing</h3>
+      <div className="shr-grid">
+        <Field label="Hotel name"><input value={v.name} onChange={(e) => setF({ ...v, name: e.target.value })} /></Field>
+        <Field label="Monthly price (USD)" hint="Flat per hotel. Payment provider: decided later."><input inputMode="decimal" value={v.price} onChange={(e) => setF({ ...v, price: e.target.value })} placeholder="199.00" /></Field>
+        <Field label="Billing status"><select value={v.billingStatus} onChange={(e) => setF({ ...v, billingStatus: e.target.value })}><option value="trial">Trial</option><option value="active">Paying</option><option value="past_due">Past due</option><option value="cancelled">Cancelled</option></select></Field>
+        <Field label="Paid through"><input type="date" value={v.paidThrough} onChange={(e) => setF({ ...v, paidThrough: e.target.value })} /></Field>
+        <Field label="Notes" wide><textarea rows={2} value={v.billingNotes} onChange={(e) => setF({ ...v, billingNotes: e.target.value })} /></Field>
+      </div>
+      <div className="action-row" style={{ margin: "12px 0 20px", flexWrap: "wrap" }}>
+        <button className="btn primary" disabled={!f || busy} onClick={save}>Save</button>
+        {o.status === "active"
+          ? <button className="btn danger" disabled={busy} onClick={async () => {
+              const reason = await dialog.ask({ title: `Suspend ${o.name}?`, message: "Everyone at this hotel is signed out and can't sign in until you reactivate it. Their data is kept.", ok: "Suspend", danger: true, input: { label: "Reason (the hotel's staff see that the account is suspended)" } });
+              if (reason) run(() => api("POST", `/platform/hotels/${id}/suspend`, { reason }), "Hotel suspended");
+            }}>Suspend hotel</button>
+          : <button className="btn" disabled={busy} onClick={() => run(() => api("POST", `/platform/hotels/${id}/reactivate`, {}), "Hotel reactivated")}>Reactivate hotel</button>}
+      </div>
+
+      <h3>Users</h3>
+      {temp && <ShownOnce title={`Temporary password for ${temp.email}`} value={temp.password} note="Shown once. They sign in with it (plus the emailed code) and must choose a new password." />}
+      <div className="table-wrap"><table className="data-table compact">
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
+        <tbody>{data.users.map((u: any) => (
+          <tr key={u.id}>
+            <td>{u.displayName}</td><td>{u.email}</td><td>{u.role}</td>
+            <td>{u.isActive ? <span className="pill green">Active</span> : <span className="pill">Disabled</span>}{u.mustChangePassword && <small className="muted" style={{ display: "block" }}>must change password</small>}</td>
+            <td>{when(u.lastLoginAt)}</td>
+            <td><span className="action-row">
+              <button className="btn sm" disabled={busy} onClick={async () => {
+                if (!(await dialog.confirm({ title: `Reset ${u.email}'s password?`, message: "They're signed out everywhere. You get a temporary password to give them; they must choose a new one.", ok: "Reset password", danger: true }))) return;
+                setBusy(true);
+                try { const r = await api<{ temporaryPassword: string }>("POST", `/platform/users/${u.id}/reset-password`, {}); setTemp({ email: u.email, password: r.temporaryPassword }); reload(); }
+                catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+              }}><KeyRound size={14} /> Reset password</button>
+              <button className="btn sm" disabled={busy} onClick={() => run(() => api("POST", `/platform/users/${u.id}/sign-out`, {}), "Signed out everywhere")}>Sign out</button>
+              <button className="btn sm" disabled={busy} onClick={() => run(() => api("POST", `/platform/users/${u.id}/active`, { active: !u.isActive }), u.isActive ? "User disabled" : "User enabled")}>{u.isActive ? "Disable" : "Enable"}</button>
+            </span></td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+
+      <h3 style={{ marginTop: 20 }}>Super Admin history for this hotel</h3>
+      {!data.history.length ? <p className="muted">Nothing yet.</p> : <ul className="plain-list">{data.history.map((a: any) => <li key={a.id}>{when(a.createdAt)} · {a.action.replace("platform.", "").replace(/_/g, " ")}{a.after?.reason ? `: ${a.after.reason}` : ""}</li>)}</ul>}
+    </div>
+  );
+}
+
+// ================================================================ Access codes
+function AccessCodes() {
+  const { data, error, reload } = useLoad<any[]>("/platform/access-codes");
+  const dialog = useDialog();
+  const toast = useToast();
+  const [f, setF] = useState({ label: "", email: "", price: "", expiresDays: "14" });
+  const [made, setMade] = useState<{ code: string; label: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ code: string }>("POST", "/platform/access-codes", { label: f.label, email: f.email.trim() || null, planPriceCents: toCents(f.price), expiresDays: Number(f.expiresDays) || 14 });
+      setMade({ code: r.code, label: f.label }); setF({ label: "", email: "", price: "", expiresDays: "14" }); reload();
+    } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <Panel title="New access code" sub="Send it to the hotel. They enter it on the sign-in page → Create your hotel account. Each code works once.">
+        <div className="form-section">
+          <div className="shr-grid">
+            <Field label="For (hotel)"><input value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="Budget Inn Dallas" /></Field>
+            <Field label="Only this email (optional)"><input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="owner@hotel.com" /></Field>
+            <Field label="Monthly price (USD)" hint="Copied to the hotel's billing."><input inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} placeholder="199.00" /></Field>
+            <Field label="Expires after (days)"><input type="number" min={1} max={365} value={f.expiresDays} onChange={(e) => setF({ ...f, expiresDays: e.target.value })} /></Field>
+          </div>
+          <button className="btn primary" style={{ marginTop: 12 }} disabled={busy || f.label.trim().length < 2} onClick={create}><Plus size={16} /> Create access code</button>
+        </div>
+        {made && <ShownOnce title={`Access code for ${made.label}`} value={made.code} note="Shown once: copy it now. Only a scrambled copy is kept." />}
+      </Panel>
+      <Panel title="Access codes" sub="Revoking a used code suspends the hotel that signed up with it.">
+        {!data ? <Loading error={error} /> : !data.length ? <div className="empty-note">No access codes yet.</div> : (
+          <div className="table-wrap"><table className="data-table compact">
+            <thead><tr><th>Code</th><th>For</th><th>Email</th><th className="num">Monthly</th><th>Status</th><th>Hotel</th><th>Expires</th><th>Created</th><th /></tr></thead>
+            <tbody>{data.map((c) => (
+              <tr key={c.id}>
+                <td className="mono">…{c.codeHint}</td><td>{c.label}</td><td>{c.email ?? "Any"}</td><td className="num">{c.planPriceCents != null ? dollars(c.planPriceCents) : "—"}</td>
+                <td>{pill(CODE, c.status)}{c.revokeReason && <small className="muted" style={{ display: "block" }}>{c.revokeReason}</small>}</td>
+                <td>{c.hotel ? <>{c.hotel} {c.hotelStatus === "suspended" && <span className="pill red">Suspended</span>}</> : "—"}</td>
+                <td>{day(c.expiresAt)}</td><td>{day(c.createdAt)}</td>
+                <td>{c.status !== "revoked" && <button className="btn sm danger" onClick={async () => {
+                  const reason = await dialog.ask({ title: "Revoke this access code?", message: c.organizationId ? `${c.hotel} signed up with it: revoking suspends that hotel (everyone is signed out).` : "It can no longer be used to sign up.", ok: "Revoke", danger: true, input: { label: "Reason" } });
+                  if (!reason) return;
+                  try { const r = await api<{ suspended: boolean }>("POST", `/platform/access-codes/${c.id}/revoke`, { reason }); toast(r.suspended ? "Revoked; hotel suspended" : "Revoked"); reload(); } catch (e: any) { toast(e.message, "error"); }
+                }}>Revoke</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </Panel>
+    </>
+  );
+}
+
+// ================================================================ Activity
+function Activity() {
+  const { data, error } = useLoad<any[]>("/platform/activity");
+  return (
+    <Panel title="Super Admin activity" sub="Every access code, suspension, password reset and billing change.">
+      {!data ? <Loading error={error} /> : !data.length ? <div className="empty-note">Nothing yet.</div> : (
+        <div className="table-wrap"><table className="data-table compact">
+          <thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Details</th></tr></thead>
+          <tbody>{data.map((a) => (
+            <tr key={a.id}><td>{when(a.createdAt)}</td><td>{a.actor ?? "—"}</td><td>{a.action.replace("platform.", "").replace(/_/g, " ")}</td>
+              <td className="wrap" style={{ maxWidth: 480 }}><small className="muted">{a.after ? Object.entries(a.after).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ") : ""}</small></td></tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </Panel>
+  );
+}

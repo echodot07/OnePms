@@ -166,4 +166,5 @@ export const channelCode = pgEnum("channel_code", [
   "booking_com",
   "other_ota",
   "gds",
+  "google",
 ]);

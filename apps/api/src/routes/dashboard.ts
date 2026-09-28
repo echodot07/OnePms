@@ -31,24 +31,27 @@ export const dashboardRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => 
       arrivalDate: r.arrivalDate, departureDate: r.departureDate, adults: r.adults, children: r.children, isGroup: sql<boolean>`${r.groupBlockId} is not null`,
       lastName: s.guests.lastName, firstName: s.guests.firstName, isVip: sql<boolean>`${s.guests.vipCode} is not null`,
       roomNumber: s.rooms.number, roomTypeCode: s.roomTypes.code, housekeepingStatus: s.rooms.housekeepingStatus, serviceStatus: s.rooms.serviceStatus,
+      isTest: r.isTest,
     }).from(r)
       .innerJoin(s.guests, eq(s.guests.id, r.primaryGuestId))
       .leftJoin(s.reservationRooms, and(eq(s.reservationRooms.reservationId, r.id), eq(s.reservationRooms.state, "active")))
       .leftJoin(s.rooms, eq(s.rooms.id, s.reservationRooms.roomId))
       .leftJoin(s.roomTypes, eq(s.roomTypes.id, s.reservationRooms.roomTypeId))
-      .where(and(eq(r.propertyId, auth.propertyId), where))
+      // SHR mock test reservations are listed with a Test badge but never counted; removed ones never show.
+      .where(and(eq(r.propertyId, auth.propertyId), sql`${r.integrationEnvironment} is distinct from 'mock_removed'`, where))
       .orderBy(asc(s.guests.lastName), asc(s.guests.firstName));
 
     const live = inArray(r.status, ["confirmed", "checked_in"]);
     // Today: whoever is still due (including anyone late). Other dates: that day's list.
     const arrivals = await list(isToday ? and(eq(r.status, "confirmed"), lte(r.arrivalDate, d)) : and(live, eq(r.arrivalDate, d)));
     const departuresRaw = await list(isToday ? and(eq(r.status, "checked_in"), lte(r.departureDate, d)) : and(live, eq(r.departureDate, d)));
-    const stayovers = await list(and(isToday ? eq(r.status, "checked_in") : live, sql`${r.arrivalDate} < ${d}`, gt(r.departureDate, d)));
-    const staying = await list(and(live, lte(r.arrivalDate, d), gt(r.departureDate, d)));
+    const real = <T extends { isTest: boolean }>(rows: T[]) => rows.filter((x) => !x.isTest);
+    const stayovers = real(await list(and(isToday ? eq(r.status, "checked_in") : live, sql`${r.arrivalDate} < ${d}`, gt(r.departureDate, d))));
+    const staying = real(await list(and(live, lte(r.arrivalDate, d), gt(r.departureDate, d))));
     const [done] = await db.select({
       arrived: sql<number>`count(*) filter (where ${r.arrivalDate} = ${d} and ${r.status} in ('checked_in','checked_out'))::int`,
       departed: sql<number>`count(*) filter (where ${r.departureDate} = ${d} and ${r.status} = 'checked_out')::int`,
-    }).from(r).where(eq(r.propertyId, auth.propertyId));
+    }).from(r).where(and(eq(r.propertyId, auth.propertyId), eq(r.isTest, false)));
 
     // What each departing guest owes at check-out (today only; nothing is posted).
     const departures: ((typeof departuresRaw)[number] & { checkout: Awaited<ReturnType<typeof checkoutPreview>> | null })[] = [];
@@ -82,8 +85,8 @@ export const dashboardRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => 
       date: d, businessDate: bd, isToday,
       arrivals, departures, stayoverCount: stayovers.length,
       tiles: {
-        arrivals: { due: arrivals.length, done: done!.arrived, ...split(arrivals) },
-        departures: { due: departures.length, done: done!.departed, ...split(departures) },
+        arrivals: { due: real(arrivals).length, done: done!.arrived, ...split(real(arrivals)) },
+        departures: { due: real(departures).length, done: done!.departed, ...split(real(departures)) },
         stayovers: { count: stayovers.length, ...split(stayovers) },
         occupancy: {
           percent: available ? Math.round((sold / available) * 10000) / 100 : 0, sold, available, leftToSell: Math.max(0, available - sold),

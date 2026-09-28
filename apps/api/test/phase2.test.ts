@@ -107,21 +107,16 @@ describe("automatic close day", async () => {
     assert.deepEqual(r, []);
   });
 
-  it("blocked → alert managers; fixed → closes on the next try", async () => {
+  it("never blocked: a late arrival becomes a no-show and the day closes", async () => {
     await call("PATCH", "/api/property", { autoCloseEnabled: true }, owner);
     const types = Object.fromEntries((await call("GET", "/api/room-types", undefined, owner)).body.map((t: any) => [t.code, t.id]));
     const res = await call("POST", "/api/reservations", { guest: { firstName: "Late", lastName: "Arrival" }, arrivalDate: BD, departureDate: "2026-10-02", roomTypeId: types.QBSK, adults: 1, children: 0, channel: "phone" }, owner);
     resetAutoCloseTimers();
-    let r = await runAutoClose({ db }, new Date("2026-10-02T09:00:00Z"));
-    assert.match(r[0]!.result, /blocked 2026-10-01/);
-    const n = (await call("GET", "/api/notifications", undefined, owner)).body;
-    assert.ok(n.rows.some((x: any) => /blocked/.test(x.title) && /Late Arrival/.test(x.body)));
-    // Retry waits 15 minutes.
-    r = await runAutoClose({ db }, new Date("2026-10-02T09:05:00Z"));
-    assert.match(r[0]!.result, /waiting/);
-    await call("POST", `/api/reservations/${res.body.id}/no-show`, {}, owner);
-    r = await runAutoClose({ db }, new Date("2026-10-02T09:20:00Z"));
+    const r = await runAutoClose({ db }, new Date("2026-10-02T09:00:00Z"));
     assert.match(r[0]!.result, /closed 2026-10-01/);
+    assert.equal((await call("GET", `/api/reservations/${res.body.id}`, undefined, owner)).body.reservation.status, "no_show");
+    const n = (await call("GET", "/api/notifications", undefined, owner)).body;
+    assert.ok(n.rows.some((x: any) => /closed automatically/.test(x.title) && /1 no-shows/.test(x.body)));
     assert.equal((await call("GET", "/api/me", undefined, owner)).body.businessDate, "2026-10-02");
     const audit = (await call("GET", "/api/night-audit", undefined, owner)).body;
     assert.equal(audit.history[0].status, "completed");

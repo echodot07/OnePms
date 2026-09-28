@@ -92,6 +92,62 @@
       "when": 1790405184955,
       "tag": "0012_night_audit_email",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1790409238526,
+      "tag": "0013_devices_documents_settlement",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1790482876172,
+      "tag": "0014_shr_htng_integration",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1790491317634,
+      "tag": "0015_shr_reset",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1790534797953,
+      "tag": "0016_settlement_lock_guests",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1790541987951,
+      "tag": "0017_shift4_integration",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1790543543099,
+      "tag": "0018_shift4_sandbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1790555481283,
+      "tag": "0019_platform",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1790560818475,
+      "tag": "0020_channel_google",
+      "breakpoints": true
     }
   ]
 }

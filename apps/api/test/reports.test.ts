@@ -61,7 +61,10 @@ describe("manager's report", () => {
     const r = await app.inject({ method: "GET", url: `/api/reports/manager?date=${BD}&format=csv`, headers: { cookie: owner } });
     assert.match(String(r.headers["content-type"]), /text\/csv/);
     assert.match(String(r.headers["content-disposition"]), /manager-report-2026-10-01\.csv/);
-    assert.match(r.body, /Room revenue,150\.00/);
+    // Jonas layout: hotel, business date and printed date on every row; money as $150.00.
+    assert.match(r.body, /^\uFEFFHotelName,BusinessDateCaption,BusinessDateVal,PrintedCaption,PrintedValue,ReportTitle/);
+    assert.match(r.body, /Welcome Suites Hazelwood,Business Date:,"Thursday, October 1, 2026",Printed Date:,"[A-Za-z]+, [A-Za-z]+ \d+, \d{4} \d+:\d\d:\d\d [AP]M",Manager Report/);
+    assert.match(r.body, /Room revenue,\$150\.00,\$150\.00/);
   });
 });
 

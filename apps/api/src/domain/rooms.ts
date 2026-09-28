@@ -5,6 +5,7 @@ import type { Db } from "@onepms/db";
 import { HttpError } from "../auth.js";
 import { maxDate } from "./dates.js";
 import { adjustOutOfOrder } from "./stay.js";
+import { queueAvailabilityChange, queueInventoryChange } from "./channels.js";
 
 type Hk = (typeof s.housekeepingStatus.enumValues)[number];
 
@@ -48,6 +49,7 @@ export async function blockRoom(tx: Db, o: {
     maintenanceTicketId: o.ticketId ?? null, createdBy: o.userId,
   }).returning();
   if (o.start <= o.businessDate) await setService(tx, o.roomId, "out_of_order", o.userId, o.reason);
+  await queueAvailabilityChange(tx, o.propertyId, o.roomId, o.start, o.end, "blocked");
   return block!;
 }
 
@@ -57,7 +59,10 @@ export async function releaseBlock(tx: Db, blockId: string, from: string, userId
   if (!b || b.releasedAt) return null;
   const [room] = await tx.select().from(s.rooms).where(eq(s.rooms.id, b.roomId));
   const releaseFrom = maxDate(from, b.startDate);
-  if (releaseFrom < b.endDate) await adjustOutOfOrder(tx, b.propertyId, room!.roomTypeId, releaseFrom, b.endDate, -1);
+  if (releaseFrom < b.endDate) {
+    await adjustOutOfOrder(tx, b.propertyId, room!.roomTypeId, releaseFrom, b.endDate, -1);
+    await queueAvailabilityChange(tx, b.propertyId, b.roomId, releaseFrom, b.endDate, "unblocked");
+  }
   // The block now covers only the nights it really took (may be zero).
   await tx.update(s.roomBlocks).set({ releasedAt: new Date(), endDate: releaseFrom < b.endDate ? releaseFrom : b.endDate }).where(eq(s.roomBlocks.id, blockId));
   if (room!.serviceStatus !== "in_service") {
@@ -80,8 +85,10 @@ export async function changeBlockEnd(tx: Db, blockId: string, newEnd: string, bu
         sql`${s.reservationRooms.startDate} < ${newEnd}`, sql`${s.reservationRooms.endDate} > ${b.endDate}`, sql`${s.reservations.status} in ('confirmed','checked_in')`));
     if (guests.length) throw new HttpError(409, `Room ${room!.number} is booked then (${guests.map((g) => g.conf).join(", ")}). Move them first.`);
     await adjustOutOfOrder(tx, b.propertyId, room!.roomTypeId, b.endDate, newEnd, 1);
+    await queueInventoryChange(tx, b.propertyId, room!.roomTypeId, b.endDate, newEnd, "out_of_order");
   } else {
     await adjustOutOfOrder(tx, b.propertyId, room!.roomTypeId, newEnd, b.endDate, -1);
+    await queueInventoryChange(tx, b.propertyId, room!.roomTypeId, newEnd, b.endDate, "back_in_service");
   }
   await tx.update(s.roomBlocks).set({ endDate: newEnd }).where(eq(s.roomBlocks.id, blockId));
 }

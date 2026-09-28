@@ -10,7 +10,7 @@ const SETUP = "ABCD1234";
 const OWNER_PW = "correct horse battery";
 const db = (await connectPglite()) as unknown as Db;
 await seed(db);
-const app = await buildApp({ db, setupCode: SETUP });
+const app = await buildApp({ db, setupCode: SETUP, emailLoginCode: false });
 
 type Res = { status: number; body: any; cookie?: string };
 async function call(method: string, url: string, body?: unknown, cookie?: string): Promise<Res> {

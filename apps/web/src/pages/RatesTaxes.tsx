@@ -4,14 +4,14 @@
  */
 import { useState } from "react";
 import { BadgePercent, FileSpreadsheet } from "lucide-react";
-import { api, dollars } from "../api";
+import { api, dollars, downloadJonasCsv, jonasMoney } from "../api";
 import { Loading, useLoad, useMe, useToast } from "../ui";
 
 const md = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" });
 const addDays = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
 
 export function RatesTaxes({ id, onChanged, onTaxExempt }: { id: string; onChanged: () => void; onTaxExempt: () => void }) {
-  const { can } = useMe();
+  const { me, can } = useMe();
   const toast = useToast();
   const { data, error, reload } = useLoad<any>(`/reservations/${id}/rate-periods`);
   const [fill, setFill] = useState<{ start: string; end: string; plan: string; amount: string } | null>(null);
@@ -40,13 +40,11 @@ export function RatesTaxes({ id, onChanged, onTaxExempt }: { id: string; onChang
   const allOn = (k: "complimentary" | "confidential") => editable.length > 0 && editable.every((p: any) => p[k]);
   const setAll = (k: "complimentary" | "confidential", v: boolean) => editable.length && change({ startDate: editable[0].startDate, endDate: editable.at(-1).endDate, [k]: v }, v ? `Marked ${k}` : `${k} removed`);
 
-  const exportCsv = () => {
-    const rows = [["Start Date", "End Date", "Nights", "Rate Code", "Rate Amount", "Tax per night", "Complimentary", "Confidential", "Override", "Tax Exempt", "Room"],
-      ...data.periods.map((p: any) => [p.startDate, p.endDate, p.nights, p.ratePlanCode, (p.amountCents / 100).toFixed(2), (p.taxCents / 100).toFixed(2), p.complimentary, p.confidential, p.override, p.exemptReason ?? "", p.room ?? ""])];
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + rows.map((r) => r.map((v: unknown) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n")], { type: "text/csv" }));
-    a.download = `rates-${id.slice(0, 8)}.csv`; a.click(); URL.revokeObjectURL(a.href);
-  };
+  const exportCsv = () => downloadJonasCsv(`rates-${id.slice(0, 8)}.csv`, {
+    hotel: me.property.name, timezone: me.property.timezone, businessDate: me.businessDate, title: "Rates and Taxes",
+    columns: ["Start Date", "End Date", "Nights", "Rate Code", "Rate Amount", "Tax per night", "Complimentary", "Confidential", "Override", "Tax Exempt", "Room"],
+    rows: data.periods.map((p: any) => [p.startDate, p.endDate, p.nights, p.ratePlanCode, jonasMoney(p.amountCents), jonasMoney(p.taxCents), p.complimentary ? "Y" : "N", p.confidential ? "Y" : "N", p.override ? "Y" : "N", p.exemptReason ?? "", p.room ?? ""]),
+  });
 
   return (
     <div className="panel res-panel rt">

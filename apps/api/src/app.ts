@@ -22,8 +22,22 @@ import { importRoutes } from "./routes/imports.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { reservationSearchRoutes } from "./routes/reservationSearch.js";
 import { emailRoutes } from "./routes/email.js";
+import { deviceRoutes } from "./routes/devices.js";
+import { captureRoutes } from "./routes/capture.js";
+import { stayGuestRoutes } from "./routes/stayGuests.js";
+import { documentRoutes } from "./routes/documents.js";
+import { settlementRoutes } from "./routes/settlement.js";
+import { adminRoutes } from "./routes/admin.js";
+import { shrRoutes } from "./routes/shr.js";
 import { smtpSender, type MailSender } from "./integrations/email.js";
-import { createProcessor, type PaymentProcessor } from "./integrations/shift4.js";
+import type { PaymentProcessor } from "./integrations/shift4.js";
+import { Shift4Processor } from "./integrations/shift4/processor.js";
+import type { Transport } from "./integrations/shift4/client.js";
+import { shift4Routes } from "./routes/shift4.js";
+import { shift4SandboxRoutes } from "./routes/shift4Sandbox.js";
+import { platformRoutes } from "./routes/platform.js";
+import { channelManagerRoutes } from "./routes/channelManager.js";
+import { platformMailerFromEnv, type PlatformMailer } from "./loginCode.js";
 import { SecretBox } from "./mfa.js";
 import { randomBytes } from "node:crypto";
 
@@ -34,19 +48,47 @@ export interface AppOptions {
   /** Serve the built web app from this folder (production). */
   webDist?: string;
   secureCookies?: boolean;
-  /** Card processor; defaults to the Shift4 connector (simulation until certified). */
+  /** Card processor; defaults to the Shift4 connector (MOCK until certified). */
   processor?: PaymentProcessor;
+  /** Tests only: stands in for HTTPS to Shift4's certification/production hosts (the host allowlist still applies). */
+  shift4Transport?: Transport;
+  /** Tests only: stands in for HTTPS to the Shift4 Developer Sandbox (api.shift4.com). */
+  shift4SandboxTransport?: Transport;
   /** 32-byte key that encrypts two-factor secrets. Tests get a random one. */
   secretKey?: Buffer;
   /** Where original import files are kept (never in git). */
   dataDir?: string;
   /** Outgoing email; defaults to real SMTP. Tests pass a fake. */
   mail?: MailSender;
+  /** Email sign-in code at every login. Default on; only tests switch it off. */
+  emailLoginCode?: boolean;
+  /** OnePMS's own sender for sign-in codes; defaults to RESEND_API_KEY (or ONEPMS_SMTP_*) from the environment. */
+  platformMailer?: PlatformMailer | null;
+  /** Print sign-in codes in the server log when no platform mail server is set (development only). */
+  devPrintCodes?: boolean;
+  /** Serve HTTPS with this key and certificate (start:lan, for phones). */
+  https?: { key: string; cert: string };
 }
 
 export async function buildApp(opts: AppOptions) {
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: true });
+  const base = { logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: true };
+  // HTTPS copy for phones on the hotel Wi-Fi (camera needs HTTPS); same routes and database.
+  const plain = () => Fastify(base);
+  const app = (opts.https ? Fastify({ ...base, https: opts.https }) : plain()) as unknown as ReturnType<typeof plain>;
   await app.register(cookie);
+
+  // Defense in depth behind Cloudflare. HSTS is deliberately set at the edge
+  // only after the staging hostname and certificate have been validated.
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header("content-security-policy", "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'");
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("referrer-policy", "no-referrer");
+    reply.header("permissions-policy", "camera=(self), microphone=(), geolocation=(), payment=(), usb=()");
+    reply.header("x-frame-options", "DENY");
+    reply.header("cross-origin-resource-policy", "same-origin");
+    reply.header("cache-control", reply.getHeader("cache-control") ?? "no-store");
+    return payload;
+  });
 
   app.addHook("onRequest", async (req) => {
     if (req.url.startsWith("/api/")) req.auth = await loadAuth(opts.db, req);
@@ -55,13 +97,20 @@ export async function buildApp(opts: AppOptions) {
   // Hotel requires two-factor: until it's set up, only sign-in and setup screens work.
   const MFA_SETUP_ALLOWED = ["/api/me", "/api/auth/", "/api/setup/status", "/api/health"];
   app.addHook("preHandler", async (req) => {
+    // After a Super Admin password reset: nothing but choosing a new password.
+    if (req.auth?.user.mustChangePassword && req.url.startsWith("/api/") && !MFA_SETUP_ALLOWED.some((p) => req.url.startsWith(p))) {
+      throw new HttpError(403, "Choose a new password first.");
+    }
     if (req.auth?.mfaSetupRequired && req.url.startsWith("/api/") && !MFA_SETUP_ALLOWED.some((p) => req.url.startsWith(p))) {
       throw new HttpError(403, "Set up two-factor sign-in first (required by the hotel).");
     }
   });
 
-  // Block cross-site form posts: all API writes must be JSON.
+  // Block cross-site form posts: all API writes must be JSON. The SHR SOAP
+  // endpoints take XML (authenticated with WS-Security, not a session cookie).
+  const XML_ROUTES = ["/api/integrations/shr/htng", "/api/mock/shr/receive"];
   app.addHook("preHandler", async (req) => {
+    if (XML_ROUTES.some((p) => req.url === p || req.url.startsWith(p + "?"))) return;
     if (req.method !== "GET" && req.url.startsWith("/api/") && req.body !== undefined) {
       if (!String(req.headers["content-type"] ?? "").includes("application/json")) {
         throw new HttpError(415, "Expected JSON");
@@ -70,7 +119,7 @@ export async function buildApp(opts: AppOptions) {
   });
 
   app.setErrorHandler((err: any, req, reply) => {
-    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof HttpError) return reply.status(err.status).send({ ...(err.details ?? {}), error: err.message });
     if (err instanceof ZodError) {
       const i = err.issues[0];
       return reply.status(400).send({ error: `${i?.path.join(".") || "input"}: ${i?.message}` });
@@ -84,13 +133,19 @@ export async function buildApp(opts: AppOptions) {
     return reply.status(500).send({ error: "Something went wrong. It has been logged." });
   });
 
+  const secrets = new SecretBox(opts.secretKey ?? randomBytes(32));
   const ctx: Ctx = {
-    db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies, processor: opts.processor ?? createProcessor(),
-    secrets: new SecretBox(opts.secretKey ?? randomBytes(32)),
+    db: opts.db, setupCode: opts.setupCode, secureCookies: !!opts.secureCookies, processor: opts.processor ?? new Shift4Processor(opts.db, secrets, opts.shift4Transport),
+    secrets,
     dataDir: opts.dataDir ?? null,
     mail: opts.mail ?? smtpSender,
+    emailLoginCode: opts.emailLoginCode ?? true,
+    platformMailer: opts.platformMailer !== undefined ? opts.platformMailer : platformMailerFromEnv(opts.mail ?? smtpSender),
+    devPrintCodes: !!opts.devPrintCodes,
   };
+  contexts.set(app, ctx);
   await app.register(authRoutes(ctx), { prefix: "/api" });
+  await app.register(platformRoutes(ctx), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
   await app.register(roomRoutes(ctx), { prefix: "/api" });
   await app.register(staffRoutes(ctx), { prefix: "/api" });
@@ -107,8 +162,30 @@ export async function buildApp(opts: AppOptions) {
   await app.register(dashboardRoutes(ctx), { prefix: "/api" });
   await app.register(reservationSearchRoutes(ctx), { prefix: "/api" });
   await app.register(emailRoutes(ctx), { prefix: "/api" });
+  await app.register(deviceRoutes(ctx), { prefix: "/api" });
+  await app.register(captureRoutes(ctx), { prefix: "/api" });
+  await app.register(stayGuestRoutes(ctx), { prefix: "/api" });
+  await app.register(shift4Routes(ctx, opts.shift4Transport), { prefix: "/api" });
+  await app.register(shift4SandboxRoutes(ctx, opts.shift4SandboxTransport), { prefix: "/api" });
+  await app.register(documentRoutes(ctx), { prefix: "/api" });
+  await app.register(settlementRoutes(ctx), { prefix: "/api" });
+  await app.register(adminRoutes(ctx), { prefix: "/api" });
+  await app.register(shrRoutes(ctx), { prefix: "/api" });
+  await app.register(channelManagerRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
+
+  // Authenticated browser writes are same-origin only. Machine integrations
+  // have no session cookie and use their own webhook/WS-Security controls.
+  app.addHook("preHandler", async (req) => {
+    if (!req.auth || ["GET", "HEAD", "OPTIONS"].includes(req.method)) return;
+    const origin = req.headers.origin;
+    if (!origin) return;
+    let originHost = "";
+    try { originHost = new URL(origin).host.toLowerCase(); } catch { throw new HttpError(403, "Origin is not allowed"); }
+    const requestHost = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0]!.trim().toLowerCase();
+    if (!requestHost || originHost !== requestHost) throw new HttpError(403, "Origin is not allowed");
+  });
 
   if (opts.webDist && existsSync(opts.webDist)) {
     await app.register(fastifyStatic, { root: opts.webDist });
@@ -120,4 +197,20 @@ export async function buildApp(opts: AppOptions) {
   return app;
 }
 
-export type Ctx = { db: Db; setupCode: string | null; secureCookies: boolean; processor: PaymentProcessor; secrets: SecretBox; dataDir: string | null; mail: MailSender };
+/** The app's own context (database, mail sender, card processor, secrets), so background jobs use exactly the same services. */
+const contexts = new WeakMap<object, Ctx>();
+export function appContext(app: object): Ctx {
+  const c = contexts.get(app);
+  if (!c) throw new Error("not a OnePMS app");
+  return c;
+}
+
+export type Ctx = {
+  db: Db; setupCode: string | null; secureCookies: boolean; processor: PaymentProcessor; secrets: SecretBox; dataDir: string | null; mail: MailSender;
+  /** Mandatory email sign-in code (always on in the real server; tests may switch it off). */
+  emailLoginCode: boolean;
+  /** OnePMS's own sender for sign-in codes (Resend, or SMTP). */
+  platformMailer: PlatformMailer | null;
+  /** No platform mail server on a development computer: print sign-in codes in the server window instead. */
+  devPrintCodes: boolean;
+};

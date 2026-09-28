@@ -110,13 +110,13 @@ function Manager() {
       </div>
       {!r ? <Loading error={error} /> : <>
         {!r.dayClosed && <div className="info-box" style={{ marginBottom: 14 }}>⚠️ {longDate(r.date)} isn't closed yet. Room figures are what's <b>expected</b> tonight; they post at Close day.</div>}
-        <div className="kpis">
+        <div className="kpis report-kpis">
           <Kpi label="Occupancy" value={`${r.today.occupancyPercent}%`} sub={`${r.rooms.occupied} of ${r.rooms.available} rooms`} />
           <Kpi label="Room revenue" value={dollars(r.today.roomRevenueCents)} sub={`MTD ${dollars(r.monthToDate.roomRevenueCents)}`} />
           <Kpi label="ADR" value={dollars(r.today.adrCents)} sub={`MTD ${dollars(r.monthToDate.adrCents)}`} />
           <Kpi label="RevPAR" value={dollars(r.today.revparCents)} sub={`MTD ${dollars(r.monthToDate.revparCents)}`} />
           <Kpi label="Out of order" value={r.rooms.outOfOrder} sub={`${r.rooms.vacant} vacant`} />
-          <Kpi label="Payments" value={dollars(r.paymentsTotalCents)} sub={`Ledger ${dollars(r.guestLedgerCents)}`} />
+          <Kpi label="Payments" value={dollars(r.paymentsTotalCents)} sub={`Guest ledger ${dollars(r.guestLedgerCents)}`} />
         </div>
         <div className="grid">
           <div className="panel">

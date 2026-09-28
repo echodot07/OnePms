@@ -1,0 +1,1 @@
+ALTER TABLE "integration_connections" ADD COLUMN "history_from" timestamp with time zone;

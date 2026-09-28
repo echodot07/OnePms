@@ -6,6 +6,7 @@ import { can, requireAuth } from "../auth.js";
 import { businessDate } from "./auth.js";
 import { auditChecks, closeDay } from "../domain/nightAudit.js";
 import { deliverPending, emailSettingsOf, queueAuditReport } from "../domain/reportMail.js";
+import { archiveAuditReports } from "../domain/reportArchive.js";
 
 export const nightAuditRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   const { db } = ctx;
@@ -39,6 +40,8 @@ export const nightAuditRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =>
     const auth = requireAuth(req);
     const bd = await bdOf(auth.propertyId);
     const r = await closeDay(db, auth.propertyId, bd, { userId: auth.user.id, system: null, ip: req.ip });
+    // Keep the day's reports exactly as they were at close.
+    try { await archiveAuditReports(db, auth.propertyId, bd, auth.user.id); } catch (e) { req.log.error(e, "report archive failed"); }
     // Email the report in the background, so the button answers straight away.
     const queued = await queueAuditReport(db, auth.propertyId, bd);
     if (queued) void deliverPending(ctx);

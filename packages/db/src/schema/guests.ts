@@ -8,6 +8,8 @@ export const guests = pgTable(
     id: id(),
     propertyId: uuid("property_id").notNull().references(() => properties.id),
     firstName: text("first_name").notNull(),
+    /** Latest desk photo (secure_files id, encrypted). */
+    photoFileId: uuid("photo_file_id"),
     lastName: text("last_name").notNull(),
     email: text("email"),
     phone: text("phone"),
@@ -53,8 +55,12 @@ export const guestIdentifications = pgTable("guest_identifications", {
   idType: text("id_type").notNull(), // drivers_license, passport, state_id
   issuingRegion: text("issuing_region"),
   numberLast4: text("number_last4"),
+  /** Full ID number, encrypted; shown only to staff allowed to see ID details. */
+  numberEnc: text("number_enc"),
   expiresOn: date("expires_on", { mode: "string" }),
   verifiedAt: date("verified_at", { mode: "string" }),
+  idScanId: uuid("id_scan_id"),
+  verifiedBy: uuid("verified_by"),
   createdAt: createdAt(),
 });
 

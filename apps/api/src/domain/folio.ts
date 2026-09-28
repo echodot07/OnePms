@@ -11,8 +11,26 @@ import { HttpError } from "../auth.js";
 import { nightsBetween } from "./dates.js";
 import { withTax } from "./stay.js";
 import type { PaymentProcessor, ProcessorResult } from "../integrations/shift4.js";
+import { adminSetting } from "./adminSettings.js";
 
-export type Actor = { propertyId: string; userId: string };
+/** stationId: the front-desk station the request came from (card payments use its terminal). */
+export type Actor = { propertyId: string; userId: string; stationId?: string | null };
+
+/**
+ * The payment terminal assigned to a station. Only the test terminal can take
+ * card payments until Shift4 is certified; a real-terminal assignment is
+ * refused instead of silently falling back to the simulator.
+ */
+export async function stationTerminal(db: Db, propertyId: string, stationId: string | null | undefined, processorMode: string) {
+  if (!stationId) return null;
+  const [d] = await db.select().from(s.devices).where(and(eq(s.devices.propertyId, propertyId), eq(s.devices.stationId, stationId), eq(s.devices.kind, "payment_terminal"), eq(s.devices.isActive, true)))
+    .orderBy(asc(s.devices.createdAt)).limit(1);
+  if (!d) return { stationId, device: null };
+  if (d.adapter !== "test" && processorMode === "simulate") {
+    throw new HttpError(409, `${d.name} is set up as a real ${d.manufacturer ?? "Shift4"} terminal, but live card payments are off until Shift4 onboarding and certification are finished. Assign the test terminal to this station to practise.`);
+  }
+  return { stationId, device: d };
+}
 
 // ---------------------------------------------------------------- Folio basics
 
@@ -168,7 +186,7 @@ export async function checkoutPreview(db: Db, propertyId: string, reservationId:
 
 export interface PayInput {
   folioId: string | null;
-  type: "sale" | "authorization" | "capture" | "refund" | "void" | "cash" | "check";
+  type: "sale" | "authorization" | "incremental_authorization" | "capture" | "refund" | "void" | "cash" | "check";
   method: "card" | "cash" | "check";
   purpose: "folio" | "deposit";
   amountCents: number;
@@ -179,6 +197,10 @@ export interface PayInput {
   parent?: typeof s.paymentTransactions.$inferSelect | null;
   cashShiftId?: string | null;
   reason?: string | null;
+  /** Card on file (Shift4 token): charged without the card or a terminal. */
+  paymentMethod?: { id: string; token: string } | null;
+  /** Card present: must go through this station's Shift4 terminal. */
+  requireTerminal?: boolean;
   /** Folio posting when approved (null = not on folio, e.g. deposit hold or authorization). */
   folioEntry?: { kind: "payment" | "refund" | "reversal"; code: string; description: string; signedCents: number } | null;
 }
@@ -197,20 +219,42 @@ export async function runPayment(db: Db, processor: PaymentProcessor, actor: Act
     if (e.amountCents !== p.amountCents || e.type !== p.type) throw new HttpError(409, "This request was already used for a different payment. Refresh and try again.");
     return e;
   }
+  if (p.method === "card" && (p.type === "sale" || p.type === "authorization") && !p.parent) {
+    const { acceptedBrands } = await adminSetting(db, actor.propertyId, "creditCard");
+    if (!acceptedBrands.includes(p.cardBrand as any)) throw new HttpError(400, `The hotel doesn't accept ${p.cardBrand ?? "this card"} (Administration → Credit card settings).`);
+  }
+  // A card payment with an unknown result on this folio must be checked with Shift4 first (never charge twice).
+  if (p.method === "card" && p.folioId && (p.type === "sale" || p.type === "authorization")) {
+    const [waiting] = await db.select({ id: s.paymentTransactions.id }).from(s.paymentTransactions)
+      .where(and(eq(s.paymentTransactions.folioId, p.folioId), eq(s.paymentTransactions.method, "card"), eq(s.paymentTransactions.status, "unknown")));
+    if (waiting) throw new HttpError(409, "A card payment on this folio has an unknown result. Check it with Shift4 (Integrations → Shift4 → Errors → Check with Shift4) before taking another card payment.");
+  }
+  // Card on file goes by token (no terminal); everything else by card uses the station's terminal when it has one.
+  const mode = await processor.modeFor(actor.propertyId);
+  const terminal = p.method === "card" && !p.paymentMethod ? await stationTerminal(db, actor.propertyId, actor.stationId, mode) : null;
+  if (p.requireTerminal && !terminal?.device) {
+    throw new HttpError(409, actor.stationId ? "This station has no Shift4 terminal. Assign one in Administration → Local devices, or use a card on file." : "This computer isn't set to a front-desk station, so there's no terminal to use. Pick the station in the top bar.");
+  }
   const [pending] = await db.insert(s.paymentTransactions).values({
     propertyId: actor.propertyId, folioId: p.folioId, type: p.type, status: "pending", amountCents: p.amountCents,
     idempotencyKey: p.idempotencyKey, businessDate: p.businessDate, method: p.method, purpose: p.purpose,
     cardBrand: p.cardBrand ?? null, cardLast4: p.cardLast4 ?? null, parentTransactionId: p.parent?.id ?? null,
-    cashShiftId: p.cashShiftId ?? null, reason: p.reason ?? null, cardPresent: p.method === "card",
-    mode: processor.mode, createdBy: actor.userId,
+    cashShiftId: p.cashShiftId ?? null, reason: p.reason ?? null, cardPresent: p.method === "card" && !p.paymentMethod, paymentMethodId: p.paymentMethod?.id ?? null,
+    mode, createdBy: actor.userId,
+    stationId: terminal?.stationId ?? actor.stationId ?? null, deviceId: terminal?.device?.id ?? null,
+    terminalId: terminal?.device ? (terminal.device.address || terminal.device.name) : null,
   }).returning();
 
   // Phase 2
   let result: ProcessorResult;
   if (p.method === "card") {
-    const req = { idempotencyKey: p.idempotencyKey, amountCents: p.amountCents, cardBrand: p.cardBrand ?? "", cardLast4: p.cardLast4 ?? "", parentReference: p.parent?.processorReference ?? null };
+    const req = {
+      propertyId: actor.propertyId, paymentTransactionId: pending!.id, folioId: p.folioId, userId: actor.userId, stationId: actor.stationId ?? null, idempotencyKey: p.idempotencyKey, amountCents: p.amountCents, cardBrand: p.cardBrand ?? "", cardLast4: p.cardLast4 ?? "", parentReference: p.parent?.processorReference ?? null,
+      token: p.paymentMethod?.token ?? null, terminalId: terminal?.device ? (terminal.device.address || terminal.device.name) : null,
+    };
     try {
       result = p.type === "authorization" ? await processor.authorize(req)
+        : p.type === "incremental_authorization" ? await processor.incrementalAuthorize(req)
         : p.type === "capture" ? await processor.capture(req)
         : p.type === "refund" ? await processor.refund(req)
         : p.type === "void" ? await processor.void(req)
@@ -227,7 +271,10 @@ export async function runPayment(db: Db, processor: PaymentProcessor, actor: Act
     const [txn] = await tx.update(s.paymentTransactions).set({
       status: result.status, processorReference: result.processorReference, authCode: result.authCode,
       responseCode: result.responseCode, responseMessage: result.responseMessage,
-      processorResponse: { ...result, token: result.token ? "(stored as token)" : null },
+      // Card present: the terminal tells us the brand and last 4.
+      ...(result.cardBrand ? { cardBrand: result.cardBrand } : {}), ...(result.cardLast4 ? { cardLast4: result.cardLast4 } : {}),
+      // Unknown: keep what would be posted, so reconciliation can finish it if Shift4 confirms the payment.
+      processorResponse: { ...result, token: result.token ? "(stored as token)" : null, ...(result.status === "unknown" && p.folioEntry ? { pendingFolioEntry: p.folioEntry } : {}) },
     }).where(eq(s.paymentTransactions.id, pending!.id)).returning();
     await tx.insert(s.paymentTransactionUpdates).values({
       paymentTransactionId: pending!.id, status: result.status, processorReference: result.processorReference,
@@ -241,10 +288,54 @@ export async function runPayment(db: Db, processor: PaymentProcessor, actor: Act
           paymentTransactionId: pending!.id, postingKey: `pay:${pending!.id}`, postedBy: actor.userId,
         });
       }
+      // Keep the card on file for this guest: Shift4 token + brand/last 4 only, never the card number.
+      if (p.method === "card" && result.token && !p.paymentMethod && p.folioId && p.cardLast4) await saveCardOnFile(tx, actor.propertyId, p.folioId, result.token, p.cardBrand ?? null, p.cardLast4);
       if (afterApproved) await afterApproved(tx, txn!);
+    }
+    if (terminal?.device) {
+      await tx.insert(s.deviceEvents).values({
+        propertyId: actor.propertyId, deviceId: terminal.device.id, stationId: terminal.stationId, event: "payment", ok: result.status === "approved",
+        message: `${terminal.device.adapter === "test" ? "Test mode " : ""}${p.type} ${(p.amountCents / 100).toFixed(2)} ${p.cardBrand ?? ""} ••${p.cardLast4 ?? ""}: ${result.responseMessage}`,
+        details: { paymentId: pending!.id, reference: result.processorReference }, userId: actor.userId,
+      });
     }
     return txn!;
   });
+}
+
+/**
+ * A payment whose result was unknown (timeout, lost answer) and that Shift4
+ * has now confirmed: record the answer and, if approved, make the folio
+ * posting that was planned when it was taken. Only "unknown" payments change
+ * (the database refuses changes to final ones).
+ */
+export async function resolveUnknownPayment(db: Db, paymentId: string, r: { status: "approved" | "declined"; processorReference: string | null; authCode: string | null; responseCode: string; responseMessage: string }, userId: string | null) {
+  return db.transaction(async (tx) => {
+    const [t] = await tx.select().from(s.paymentTransactions).where(eq(s.paymentTransactions.id, paymentId)).for("update");
+    if (!t || t.status !== "unknown") return { changed: false, posted: false, note: t ? `Already ${t.status}` : "Payment not found" };
+    await tx.update(s.paymentTransactions).set({
+      status: r.status, processorReference: r.processorReference ?? t.processorReference, authCode: r.authCode, responseCode: r.responseCode, responseMessage: r.responseMessage,
+      processorResponse: { ...((t.processorResponse as object) ?? {}), reconciled: { status: r.status, at: new Date().toISOString() } },
+    }).where(eq(s.paymentTransactions.id, t.id));
+    await tx.insert(s.paymentTransactionUpdates).values({ paymentTransactionId: t.id, status: r.status, processorReference: r.processorReference, responseCode: r.responseCode, responseMessage: r.responseMessage, source: "reconciliation" });
+    const plan = (t.processorResponse as any)?.pendingFolioEntry as { kind: any; code: string; description: string; signedCents: number } | undefined;
+    let posted = false;
+    if (r.status === "approved" && plan && t.folioId) {
+      posted = !!(await post(tx, { propertyId: t.propertyId, folioId: t.folioId, kind: plan.kind, transactionCode: plan.code, description: plan.description, amountCents: plan.signedCents, businessDate: t.businessDate, paymentTransactionId: t.id, postingKey: `pay:${t.id}`, postedBy: userId }));
+    }
+    // TODO(SHIFT4-DOCS): a confirmed deposit payment still needs its deposit record completed by hand.
+    return { changed: true, posted, note: r.status === "approved" && t.purpose === "deposit" ? "Deposit payment confirmed: complete the deposit record by hand" : null };
+  });
+}
+
+/** One saved card per guest + brand + last 4; a newer token replaces the older one. */
+async function saveCardOnFile(tx: Db, propertyId: string, folioId: string, token: string, brand: string | null, last4: string) {
+  const [f] = await tx.select({ guestId: s.folios.guestId }).from(s.folios).where(eq(s.folios.id, folioId));
+  if (!f?.guestId) return;
+  const [same] = await tx.select().from(s.paymentMethods).where(and(eq(s.paymentMethods.propertyId, propertyId), eq(s.paymentMethods.guestId, f.guestId),
+    eq(s.paymentMethods.last4, last4), brand ? eq(s.paymentMethods.brand, brand) : sql`true`, eq(s.paymentMethods.isActive, true)));
+  if (same) await tx.update(s.paymentMethods).set({ processorToken: token }).where(eq(s.paymentMethods.id, same.id));
+  else await tx.insert(s.paymentMethods).values({ propertyId, guestId: f.guestId, processorToken: token, brand, last4 }).onConflictDoNothing();
 }
 
 export const cardLabel = (brand?: string | null, last4?: string | null) => `${brand ?? "Card"} ••${last4 ?? ""}`;
@@ -264,10 +355,15 @@ export async function openAuthorizations(tx: Db, folioId: string) {
   const auths = await tx.select().from(s.paymentTransactions).where(and(eq(s.paymentTransactions.folioId, folioId), eq(s.paymentTransactions.type, "authorization"), eq(s.paymentTransactions.status, "approved")));
   const out = [];
   for (const a of auths) {
-    const [c] = await tx.select({ n: sql<number>`coalesce(sum(${s.paymentTransactions.amountCents}),0)::bigint` }).from(s.paymentTransactions)
-      .where(and(eq(s.paymentTransactions.parentTransactionId, a.id), inArray(s.paymentTransactions.type, ["capture", "void"]), eq(s.paymentTransactions.status, "approved")));
-    const remaining = a.amountCents - Number(c?.n ?? 0);
-    if (remaining > 0) out.push({ auth: a, remainingCents: remaining });
+    const [c] = await tx.select({
+      used: sql<number>`coalesce(sum(${s.paymentTransactions.amountCents}) filter (where ${s.paymentTransactions.type} in ('capture','void')),0)::bigint`,
+      added: sql<number>`coalesce(sum(${s.paymentTransactions.amountCents}) filter (where ${s.paymentTransactions.type} = 'incremental_authorization'),0)::bigint`,
+    }).from(s.paymentTransactions)
+      .where(and(eq(s.paymentTransactions.parentTransactionId, a.id), inArray(s.paymentTransactions.type, ["capture", "void", "incremental_authorization"]), eq(s.paymentTransactions.status, "approved")));
+    // Incremental authorizations raise the hold on the same authorization.
+    const authorized = a.amountCents + Number(c?.added ?? 0);
+    const remaining = authorized - Number(c?.used ?? 0);
+    if (remaining > 0) out.push({ auth: a, remainingCents: remaining, authorizedCents: authorized });
   }
   return out;
 }

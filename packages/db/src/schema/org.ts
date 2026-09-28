@@ -1,6 +1,8 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -13,11 +15,30 @@ import {
 } from "drizzle-orm/pg-core";
 import { createdAt, id, tstz, updatedAt } from "./common.js";
 
+/**
+ * A customer account (one hotel). OnePMS is sold per hotel: exactly one
+ * property per organization. Status and billing are kept by the Super Admin.
+ */
 export const organizations = pgTable("organizations", {
   id: id(),
   name: text("name").notNull(),
+  /** active | suspended (suspended: nobody in this account can sign in). */
+  status: text("status").notNull().default("active"),
+  suspendedAt: tstz("suspended_at"),
+  suspendReason: text("suspend_reason"),
+  /** Flat monthly price for this hotel, in cents (billing provider decided later). */
+  planPriceCents: bigint("plan_price_cents", { mode: "number" }),
+  /** trial | active | past_due | cancelled */
+  billingStatus: text("billing_status").notNull().default("trial"),
+  paidThrough: text("paid_through"),
+  billingNotes: text("billing_notes"),
+  /** The Super Admin access code this account signed up with. */
+  accessCodeId: uuid("access_code_id"),
   createdAt: createdAt(),
-});
+}, (t) => [
+  check("organizations_status_ck", sql`${t.status} in ('active','suspended')`),
+  check("organizations_billing_ck", sql`${t.billingStatus} in ('trial','active','past_due','cancelled')`),
+]);
 
 export const properties = pgTable(
   "properties",
@@ -58,7 +79,8 @@ export const properties = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("properties_code_uq").on(t.code)],
+  // One hotel per account.
+  (t) => [uniqueIndex("properties_code_uq").on(t.code), uniqueIndex("properties_one_per_org_uq").on(t.organizationId)],
 );
 
 export const users = pgTable(
@@ -75,6 +97,10 @@ export const users = pgTable(
     /** Last accepted 30-second time step, so a code can't be reused. */
     mfaLastStep: bigint("mfa_last_step", { mode: "number" }),
     isActive: boolean("is_active").notNull().default(true),
+    /** OnePMS platform operator: hands out access codes and manages hotel accounts. Belongs to no hotel. */
+    isSuperAdmin: boolean("is_super_admin").notNull().default(false),
+    /** Set after a Super Admin password reset: the user must choose a new password after signing in. */
+    mustChangePassword: boolean("must_change_password").notNull().default(false),
     lastLoginAt: tstz("last_login_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -115,6 +141,8 @@ export const sessions = pgTable(
     userAgent: text("user_agent"),
     expiresAt: tstz("expires_at").notNull(),
     revokedAt: tstz("revoked_at"),
+    /** Settlement was opened with the password again at this time (it locks again after the hotel's idle limit). */
+    settlementUnlockedAt: tstz("settlement_unlocked_at"),
     createdAt: createdAt(),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],

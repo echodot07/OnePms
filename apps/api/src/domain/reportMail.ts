@@ -9,6 +9,12 @@ import type { Db } from "@onepms/db";
 import type { SecretBox } from "../mfa.js";
 import { explainMailError, type MailSender, type SmtpConfig } from "../integrations/email.js";
 import { auditReportCsvs, auditReportSubject, buildAuditReport, renderAuditReportHtml, type AuditReport } from "./auditReport.js";
+import { AUDIT_REPORTS, reportCsv, runAuditReport, type ReportOut } from "./auditReports.js";
+import { archivedReport } from "./reportArchive.js";
+import { adminSetting } from "./adminSettings.js";
+import { addDays } from "./dates.js";
+import { renderReportPdf } from "../pdf.js";
+import type { MailMessage } from "../integrations/email.js";
 
 export const MAX_TRIES = 5;
 const RETRY_MS = 15 * 60_000;
@@ -41,6 +47,40 @@ export function reportMessage(r: AuditReport, to: string[]) {
     "Open this email in HTML to see the full managers report, forecast and department audit. CSV copies are attached.",
   ].join("\n");
   return { to, subject: auditReportSubject(r), html: renderAuditReportHtml(r), text, attachments: auditReportCsvs(r) };
+}
+
+/** What can go in the email: the summary plus the 20 audit reports. */
+export const EMAIL_REPORT_CHOICES = [
+  { id: "summary", title: "Night audit summary", description: "Managers report (today, month, year, last year), 7-day forecast and department recap, in the email itself." },
+  ...AUDIT_REPORTS.map((r) => ({ id: r.id, title: r.title, description: r.description })),
+];
+
+/**
+ * The night audit email for a closed day, with the reports the hotel picked
+ * (Settings → Email). Saved copies from Close day are used when there are
+ * any, so the email matches the archive exactly.
+ */
+export async function buildReportEmail(db: Db, propertyId: string, businessDate: string, to: string[]): Promise<MailMessage> {
+  const pick = await adminSetting(db, propertyId, "reportEmail");
+  const summary = await buildAuditReport(db, propertyId, businessDate);
+  const base = reportMessage(summary, to);
+  const wantSummary = pick.reports.includes("summary");
+  const [p] = await db.select({ name: s.properties.name, tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, propertyId));
+  const attachments: NonNullable<MailMessage["attachments"]> = wantSummary && pick.attachCsv ? [...base.attachments] : [];
+  const picked = AUDIT_REPORTS.filter((d) => pick.reports.includes(d.id));
+  const done: string[] = [];
+  for (const def of picked) {
+    const saved = await archivedReport(db, propertyId, businessDate, def.id);
+    const out: ReportOut = saved?.data ?? await runAuditReport(db, propertyId, def.id, { date: businessDate, from: businessDate, to: businessDate, businessDate: addDays(businessDate, 1), timezone: p!.tz, days: 7, limitCents: 50_000 });
+    if (pick.attachCsv) attachments.push({ filename: `${def.id}-${businessDate}.csv`, content: reportCsv(out, { hotel: p!.name, businessDate, timezone: p!.tz }) });
+    if (pick.attachPdf) attachments.push({ filename: `${def.id}-${businessDate}.pdf`, content: await renderReportPdf(out as any, `${p!.name} - night audit ${businessDate}`), contentType: "application/pdf" });
+    done.push(def.title);
+  }
+  const e = (x: string) => x.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const list = done.length ? `<p style="font:14px Arial,sans-serif">Attached (${[pick.attachPdf ? "PDF" : "", pick.attachCsv ? "CSV" : ""].filter(Boolean).join(" and ")}):</p><ul style="font:14px Arial,sans-serif">${done.map((t) => `<li>${e(t)}</li>`).join("")}</ul>` : "";
+  const html = wantSummary ? base.html.replace("</body>", `${list}</body>`) : `<!doctype html><html><body><h2 style="font:18px Arial,sans-serif">${e(p!.name)} · Night audit ${businessDate}</h2>${list}</body></html>`;
+  const text = `${wantSummary ? base.text : `${p!.name} — Night audit ${businessDate}`}${done.length ? `\nAttached: ${done.join(", ")}` : ""}`;
+  return { to, subject: base.subject, html, text, attachments };
 }
 
 /** After Close day: add the day's report to the queue (only when the hotel switched it on). */
@@ -87,8 +127,7 @@ async function deliver(ctx: MailCtx, only?: { id: string }) {
     else if (!to.length) { status = "not_configured"; error = "Add who should get the report in Settings → Email."; }
     else {
       try {
-        const report = await buildAuditReport(db, row.propertyId, row.businessDate!);
-        const msg = reportMessage(report, to);
+        const msg = await buildReportEmail(db, row.propertyId, row.businessDate!, to);
         subject = msg.subject;
         await ctx.mail.send(cfg, msg);
       } catch (e) {

@@ -5,6 +5,7 @@ import * as s from "@onepms/db";
 import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth } from "../auth.js";
 import { writeAudit } from "../audit.js";
+import { findDnrMatches } from "../domain/dnr.js";
 
 const str = (max = 200) => z.string().trim().max(max).transform((v) => v || null).nullable();
 
@@ -42,20 +43,37 @@ export const guestRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
 
   app.get("/guests", { preHandler: can("guest.view") }, async (req) => {
     const auth = requireAuth(req);
-    const q = z.object({ q: z.string().trim().default(""), filter: z.enum(["recent", "in_house", "do_not_rent", "vip"]).default("recent") }).parse(req.query);
-    const like = `%${q.q}%`;
+    const T = z.string().trim().max(100).default("");
+    const q = z.object({ q: T, firstName: T, lastName: T, conf: T, filter: z.enum(["", "recent", "in_house", "do_not_rent", "vip"]).default("") }).parse(req.query);
+    // Nothing is listed until staff search (or pick a list such as In house).
+    if (!q.q && !q.firstName && !q.lastName && !q.conf && !q.filter) return [];
+    const like = (v: string) => `%${v}%`;
     const filter = {
-      recent: sql`true`,
+      "": sql`true`, recent: sql`true`,
       in_house: inHouse,
       do_not_rent: eq(s.guests.isDoNotRent, true),
       vip: sql`${s.guests.vipCode} is not null`,
     }[q.filter];
+    const conf = q.conf.replace(/\s+/g, "");
     return db.select({ ...getTableColumns(s.guests), stays, lastStay, inHouse })
       .from(s.guests).where(and(
         eq(s.guests.propertyId, auth.propertyId), filter,
-        q.q ? or(ilike(s.guests.firstName, like), ilike(s.guests.lastName, like), ilike(sql`${s.guests.firstName} || ' ' || ${s.guests.lastName}`, like),
-          ilike(s.guests.email, like), ilike(s.guests.phone, like), ilike(s.guests.companyName, like)) : sql`true`,
-      )).orderBy(desc(s.guests.updatedAt)).limit(q.q ? 50 : 200);
+        q.q ? or(ilike(s.guests.firstName, like(q.q)), ilike(s.guests.lastName, like(q.q)), ilike(sql`${s.guests.firstName} || ' ' || ${s.guests.lastName}`, like(q.q)),
+          ilike(s.guests.email, like(q.q)), ilike(s.guests.phone, like(q.q)), ilike(s.guests.companyName, like(q.q))) : sql`true`,
+        q.firstName ? ilike(s.guests.firstName, `${q.firstName}%`) : sql`true`,
+        q.lastName ? ilike(s.guests.lastName, `${q.lastName}%`) : sql`true`,
+        conf ? sql`exists (select 1 from reservation_occupants o join reservations r on r.id = o.reservation_id where o.guest_id = ${s.guests.id}
+          and (r.confirmation_number ilike ${like(conf)} or r.legacy_confirmation ilike ${like(conf)} or r.crs_confirmation ilike ${like(conf)}))` : sql`true`,
+      )).orderBy(q.filter === "recent" ? desc(s.guests.updatedAt) : sql`${s.guests.lastName}, ${s.guests.firstName}`).limit(200);
+  });
+
+  /** Before booking or checking in: does this person match a do-not-rent guest (maybe another profile)? */
+  app.get("/guests/dnr-check", { preHandler: can("guest.view") }, async (req) => {
+    const auth = requireAuth(req);
+    const T = z.string().trim().max(200).optional();
+    const q = z.object({ firstName: T, lastName: T, email: T, phone: T, dateOfBirth: T, idLast4: T, excludeGuestId: z.uuid().optional() }).parse(req.query);
+    const matches = await findDnrMatches(db, auth.propertyId, q, q.excludeGuestId ?? null);
+    return { matches, canOverride: !matches.some((m) => m.strength === "strong") || auth.permissions.has("guest.do_not_rent") };
   });
 
   /** Profile with every stay and money totals. */
@@ -91,6 +109,7 @@ export const guestRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireAuth(req);
     const b = GuestFields.required({ firstName: true, lastName: true }).parse(req.body);
     if ((b.isDoNotRent || b.doNotRentReason) && !auth.permissions.has("guest.do_not_rent")) throw new HttpError(403, "You can't set do-not-rent");
+    if (b.isDoNotRent && !b.doNotRentReason) throw new HttpError(400, "Give the reason this guest can't rent");
     return db.transaction(async (tx) => {
       const [row] = await tx.insert(s.guests).values({ propertyId: auth.propertyId, ...toColumns(b), firstName: b.firstName, lastName: b.lastName }).returning();
       await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "guest.created", subjectType: "guest", subjectId: row!.id, after: { name: `${b.firstName} ${b.lastName}` }, ipAddress: req.ip });
@@ -105,6 +124,7 @@ export const guestRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     if ((body.isDoNotRent !== undefined || body.doNotRentReason !== undefined) && !auth.permissions.has("guest.do_not_rent")) {
       throw new HttpError(403, "You can't change the do-not-rent flag");
     }
+    if (body.isDoNotRent === true && !body.doNotRentReason) throw new HttpError(400, "Give the reason this guest can't rent");
     return db.transaction(async (tx) => {
       const [before] = await tx.select().from(s.guests).where(and(eq(s.guests.id, id), eq(s.guests.propertyId, auth.propertyId)));
       if (!before) throw new HttpError(404, "Guest not found");

@@ -12,7 +12,8 @@ import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import { addDays } from "../domain/dates.js";
 import { auditReportCsvs, buildAuditReport, renderAuditReportHtml } from "../domain/auditReport.js";
-import { deliverPending, emailSettingsOf, queueAuditReport, reportMessage, smtpConfig } from "../domain/reportMail.js";
+import { EMAIL_REPORT_CHOICES, buildReportEmail, deliverPending, emailSettingsOf, queueAuditReport, smtpConfig } from "../domain/reportMail.js";
+import { ADMIN_SECTIONS, adminFromProperty } from "../domain/adminSettings.js";
 import { explainMailError } from "../integrations/email.js";
 
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
@@ -29,6 +30,8 @@ const SettingsBody = z.object({
   smtpPassword: z.string().max(500).optional(),
   fromAddress: Email.nullable().or(z.literal("").transform(() => null)),
   fromName: z.string().trim().max(100).nullable(),
+  /** Which reports go in the email, and how. Omit to keep what's saved. */
+  reports: ADMIN_SECTIONS.reportEmail.schema.optional(),
 }).strict();
 
 export const emailRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
@@ -44,10 +47,12 @@ export const emailRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireAuth(req);
     const st = await emailSettingsOf(db, auth.propertyId);
     const { smtpPasswordEnc, ...safe } = st ?? { smtpPasswordEnc: null };
+    const [p] = await db.select().from(s.properties).where(eq(s.properties.id, auth.propertyId));
     return {
       settings: st ? { ...safe, passwordSaved: !!smtpPasswordEnc } : {
         auditReportEnabled: false, auditReportRecipients: [], smtpHost: null, smtpPort: 587, smtpSecure: false, smtpUser: null, fromAddress: null, fromName: null, passwordSaved: false,
       },
+      reports: adminFromProperty(p!, "reportEmail"), reportChoices: EMAIL_REPORT_CHOICES,
       history: await recent(auth.propertyId),
     };
   });
@@ -72,10 +77,19 @@ export const emailRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         ...(b.smtpPassword !== undefined ? { smtpPasswordEnc: b.smtpPassword ? ctx.secrets.seal(b.smtpPassword) : null } : {}),
       };
       await tx.insert(s.emailSettings).values({ propertyId: auth.propertyId, ...values }).onConflictDoUpdate({ target: s.emailSettings.propertyId, set: values });
+      if (b.reports) {
+        const known = new Set(EMAIL_REPORT_CHOICES.map((c) => c.id));
+        const unknown = b.reports.reports.filter((r) => !known.has(r));
+        if (unknown.length) throw new HttpError(400, `Unknown report: ${unknown.join(", ")}`);
+        if (!b.reports.attachPdf && !b.reports.attachCsv && b.reports.reports.some((r) => r !== "summary")) throw new HttpError(400, "Pick PDF, CSV or both for the attached reports");
+        const [p] = await tx.select().from(s.properties).where(eq(s.properties.id, auth.propertyId));
+        const settings = (p!.settings as any) ?? {};
+        await tx.update(s.properties).set({ settings: { ...settings, admin: { ...(settings.admin ?? {}), reportEmail: b.reports } }, updatedAt: new Date() }).where(eq(s.properties.id, auth.propertyId));
+      }
       const hide = (x: any) => x && { ...x, smtpPasswordEnc: undefined, updatedAt: undefined };
       await writeAudit(tx, {
         propertyId: auth.propertyId, actorUserId: auth.user.id, action: "settings.email_updated", subjectType: "property", subjectId: auth.propertyId,
-        before: hide(before) ?? null, after: { ...hide(values), passwordChanged: b.smtpPassword !== undefined }, ipAddress: req.ip,
+        before: hide(before) ?? null, after: { ...hide(values), passwordChanged: b.smtpPassword !== undefined, ...(b.reports ? { reports: b.reports } : {}) }, ipAddress: req.ip,
       });
       return { ok: true };
     });
@@ -91,8 +105,7 @@ export const emailRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const recipients = to?.length ? to : st?.auditReportRecipients ?? [];
     if (!recipients.length) throw new HttpError(400, "Add an email address to send the test to");
     const day = addDays(await bdOf(auth.propertyId), -1);
-    const report = await buildAuditReport(db, auth.propertyId, day);
-    const msg = reportMessage(report, recipients);
+    const msg = await buildReportEmail(db, auth.propertyId, day, recipients);
     msg.subject = `TEST · ${msg.subject}`;
     const [row] = await db.insert(s.outboundEmails).values({ propertyId: auth.propertyId, kind: "test", businessDate: null, recipients, subject: msg.subject, status: "sending", attempts: 1, lastAttemptAt: new Date(), requestedBy: auth.user.id }).returning();
     try {

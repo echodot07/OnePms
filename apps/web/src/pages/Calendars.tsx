@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, dollars } from "../api";
-import { Field, Loading, PageHead, useLoad, useMe, useToast } from "../ui";
+import { Field, Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 
 const addDays = (d: string, n: number) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 const dow = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
@@ -149,7 +149,7 @@ export function RatesCalendar() {
       <PageHead eyebrow="Revenue" title="Rates & Restrictions" sub="Change prices for any dates, and close dates to arrivals, set minimum stays or stop selling." />
       <div className="filterbar">
         <div className="field sm"><label>Rate code</label>
-          <select value={activePlan} onChange={(e) => setPlanId(e.target.value)}>{plans.data.filter((p) => p.isActive).map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}</select>
+          <select style={{ minWidth: 300 }} value={activePlan} onChange={(e) => setPlanId(e.target.value)}>{plans.data.filter((p) => p.isActive).map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}</select>
         </div>
       </div>
       <DateNav from={from} setFrom={setFrom} days={days} setDays={setDays} />
@@ -174,15 +174,15 @@ export function RatesCalendar() {
         </div>
       )}
       {can("rate.edit") && cal.data && (
-        <BulkEdit key={JSON.stringify(edit)} planId={activePlan} planCode={cal.data.plan.code} types={cal.data.types} initial={edit ?? { typeIds: cal.data.types.map((t: any) => t.id), from, to: addDays(from, 6) }}
+        <BulkEdit key={JSON.stringify(edit)} planId={activePlan} planCode={cal.data.plan.code} parentCode={cal.data.plan.parentCode ?? null} types={cal.data.types} initial={edit ?? { typeIds: cal.data.types.map((t: any) => t.id), from, to: addDays(from, 6) }}
           onDone={(msg) => { toast(msg); setEdit(null); cal.reload(); }} onError={(m) => toast(m, "error")} />
       )}
     </>
   );
 }
 
-function BulkEdit({ planId, planCode, types, initial, onDone, onError }: {
-  planId: string; planCode: string; types: any[]; initial: { typeIds: string[]; from: string; to: string };
+function BulkEdit({ planId, planCode, parentCode, types, initial, onDone, onError }: {
+  planId: string; planCode: string; parentCode: string | null; types: any[]; initial: { typeIds: string[]; from: string; to: string };
   onDone: (msg: string) => void; onError: (m: string) => void;
 }) {
   const [typeIds, setTypeIds] = useState<string[]>(initial.typeIds);
@@ -194,11 +194,18 @@ function BulkEdit({ planId, planCode, types, initial, onDone, onError }: {
   const [busy, setBusy] = useState(false);
   const body = () => ({ roomTypeIds: typeIds, from, to, weekdays: weekdays.length === 7 ? undefined : weekdays });
 
+  const dialog = useDialog();
   const run = async (fn: () => Promise<any>, msg: string) => {
     if (!typeIds.length) return onError("Pick at least one room type");
     setBusy(true);
-    try { const x = await fn(); onDone(`${msg} (${x.days} days)`); } catch (e: any) { onError(e.message); } finally { setBusy(false); }
+    try { const x = await fn(); onDone(`${msg} (${x.days} days)${x.unlinkedFrom ? `. ${planCode} now has its own prices and no longer follows ${x.unlinkedFrom}.` : ""}`); } catch (e: any) { onError(e.message); } finally { setBusy(false); }
   };
+  /** Typing a price on a linked OTA rate cuts the link; ask first. */
+  const okToUnlink = async () => !parentCode || dialog.confirm({
+    title: `Give ${planCode} its own prices?`,
+    message: <>{planCode} follows <b>{parentCode}</b> now. If you set a price here, {planCode} keeps today's prices as its own and <b>stops following {parentCode}</b>. Later changes to {parentCode} won't change {planCode}. You can link it again in Administration → Rates.</>,
+    ok: `Set price and stop following ${parentCode}`,
+  });
 
   return (
     <div className="panel" style={{ marginTop: 16 }}>
@@ -219,10 +226,11 @@ function BulkEdit({ planId, planCode, types, initial, onDone, onError }: {
       </div>
       <div className="form-section">
         <h3>Price per night</h3>
-        <form className="with-btn" style={{ maxWidth: 520 }} onSubmit={(e: FormEvent) => { e.preventDefault(); run(() => api("PUT", "/calendar/rates", { ratePlanId: planId, ...body(), amountCents: Math.round(Number(price) * 100) }), "Price set"); }}>
-          <input type="number" min="0" step="0.01" placeholder="e.g. 89.00" value={price} onChange={(e) => setPrice(e.target.value)} required />
+        {parentCode && <div className="info-box" style={{ marginBottom: 10 }}>{planCode} follows <b>{parentCode}</b> and changes when {parentCode} changes. Setting a price here gives {planCode} its own prices and stops that.</div>}
+        <form className="with-btn" style={{ maxWidth: 520 }} onSubmit={async (e: FormEvent) => { e.preventDefault(); if (!price) return onError("Type a price"); if (!(await okToUnlink())) return; run(() => api("PUT", "/calendar/rates", { ratePlanId: planId, ...body(), amountCents: Math.round(Number(price) * 100) }), "Price set"); }}>
+          <input type="number" min="0" step="0.01" placeholder="e.g. 89.00" value={price} onChange={(e) => setPrice(e.target.value)} />
           <button className="btn primary" disabled={busy}>Set price</button>
-          <button type="button" className="btn" disabled={busy} onClick={() => run(() => api("PUT", "/calendar/rates", { ratePlanId: planId, ...body(), amountCents: null }), "Back to standard price")}>Use standard price</button>
+          {!parentCode && <button type="button" className="btn" disabled={busy} onClick={() => run(() => api("PUT", "/calendar/rates", { ratePlanId: planId, ...body(), amountCents: null }), "Back to standard price")}>Use standard price</button>}
         </form>
       </div>
       <div className="form-section">

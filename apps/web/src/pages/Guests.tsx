@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { Ban, IdCard, Plus, Search } from "lucide-react";
 import { api, dollars } from "../api";
-import { Field, Loading, PageHead, useLoad, useMe, useToast } from "../ui";
+import { Field, Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 import { startReservationFor } from "./ReservationEditor";
+import { GuestIds, ScanIdSheet, SignedDocs } from "./FrontDesk";
 
 const STATUS: Record<string, string> = { confirmed: "", checked_in: "green", checked_out: "", cancelled: "red", no_show: "orange" };
 const nightsOf = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
@@ -13,54 +14,141 @@ export function Guests({ sub }: { sub: string | undefined }) {
   return <GuestList />;
 }
 
+const GUEST_SEARCH = { firstName: "", lastName: "", conf: "" };
+const MORE = {
+  vip: "", arrivalFrom: "", arrivalTo: "", departureFrom: "", departureTo: "", payDueBy: "", holdType: "", paymentType: "", room: "", roomTypeId: "",
+  status: "", folio: "", company: "", source: "", groupCode: "", ratePlanId: "", plate: "", taxExempt: "",
+};
+const RES_STATUS: Record<string, string> = { confirmed: "Reserved", checked_in: "In-House", checked_out: "Checked Out", cancelled: "Cancelled", no_show: "No-Show" };
+const shortD = (d: string | null) => (d ? new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" }) : "—");
+
+/**
+ * Guest search. Nobody is listed until you search: by first name, last
+ * name or confirmation, or open "More filters" for the reservation fields.
+ */
 function GuestList() {
   const { can } = useMe();
-  const [q, setQ] = useState("");
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("recent");
-  useEffect(() => { const h = setTimeout(() => setSearch(q.trim()), 250); return () => clearTimeout(h); }, [q]);
-  const { data, error } = useLoad<any[]>(`/guests?filter=${filter}${search ? `&q=${encodeURIComponent(search)}` : ""}`);
+  const opts = useLoad<any>("/reservation-search/options");
+  const [f, setF] = useState({ ...GUEST_SEARCH, ...MORE });
+  const [more, setMore] = useState(false);
+  const [query, setQuery] = useState<{ kind: "guests" | "stays"; qs: string } | null>(null);
+  const moreUsed = Object.keys(MORE).some((k) => (f as any)[k]);
+  const set = (k: string) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const run = (e?: FormEvent) => {
+    e?.preventDefault();
+    const filled = Object.fromEntries(Object.entries(f).filter(([, v]) => v));
+    if (!Object.keys(filled).length) { setQuery(null); return; }
+    // Reservation fields search stays; names / confirmation search guest profiles (also guests with no stay yet).
+    setQuery(moreUsed ? { kind: "stays", qs: new URLSearchParams({ ...filled, limit: "500" }).toString() } : { kind: "guests", qs: new URLSearchParams(filled).toString() });
+  };
+  const quick = (filter: string) => { setF({ ...GUEST_SEARCH, ...MORE }); setQuery({ kind: "guests", qs: `filter=${filter}` }); };
+  const guests = useLoad<any[]>(query?.kind === "guests" ? `/guests?${query.qs}` : null, [query]);
+  const stays = useLoad<{ rows: any[]; more: boolean }>(query?.kind === "stays" ? `/reservation-search?${query.qs}` : null, [query]);
+  const o = opts.data;
+  const txt = (k: string, label: string) => <label className="rs-field"><span>{label}</span><input value={(f as any)[k]} onChange={set(k)} placeholder={label} /></label>;
+  const dt = (k: string, label: string) => <label className="rs-field"><span>{label}</span><input type="date" value={(f as any)[k]} onChange={set(k)} /></label>;
+  const sel = (k: string, label: string, list: { v: string; l: string }[]) => (
+    <label className="rs-field"><span>{label}</span><select value={(f as any)[k]} onChange={set(k)}><option value="">Any</option>{list.map((x) => <option key={x.v} value={x.v}>{x.l}</option>)}</select></label>
+  );
+  const lk = (list: any[] | undefined, withCode = false) => (list ?? []).map((x: any) => ({ v: x.code, l: withCode ? `${x.code} · ${x.label}` : x.label }));
+
   return (
     <>
-      <PageHead eyebrow="Front desk" title="Guests" sub="Profiles, stay history and do-not-rent list."
+      <PageHead eyebrow="Front desk" title="Guests" sub="Search to find a guest. Nobody is listed until you search."
         actions={can("guest.edit") && <a className="btn primary" href="#/guests/new"><Plus size={16} /> New guest</a>} />
-      <div className="room-toolbar">
-        <div className="subnav" style={{ margin: 0 }}>
-          {[["recent", "Recent"], ["in_house", "In house"], ["vip", "VIP"], ["do_not_rent", "Do not rent"]].map(([k, l]) =>
-            <button key={k} className={filter === k ? "active" : ""} onClick={() => setFilter(k!)}>{l}</button>)}
+      <form className="panel guest-search" onSubmit={run}>
+        <div className="guest-search-main">
+          {txt("firstName", "First Name")}
+          {txt("lastName", "Last Name")}
+          {txt("conf", "Confirmation")}
+          <div className="guest-search-go">
+            <button className="btn rs-go" type="submit"><Search size={16} /> Search</button>
+            <button className="btn" type="button" onClick={() => { setF({ ...GUEST_SEARCH, ...MORE }); setQuery(null); }}>Clear</button>
+          </div>
         </div>
-        <input className="search-sm" style={{ minWidth: 260 }} placeholder="Name, phone, email or company" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-      </div>
-      <div className="panel">
-        {!data ? <Loading error={error} /> : !data.length ? <div className="empty-note">No guests found.</div> : (
-          <div className="table-wrap"><table className="data-table">
-            <thead><tr><th>Guest</th><th>Phone</th><th>Email</th><th>Stays</th><th>Last stay</th><th></th></tr></thead>
-            <tbody>{data.map((g) => (
-              <tr key={g.id} className="clickable" onClick={() => { window.location.hash = `#/guests/${g.id}`; }}>
-                <td><b>{g.lastName}, {g.firstName}</b>{g.companyName && <small className="muted" style={{ display: "block" }}>{g.companyName}</small>}</td>
-                <td>{g.phone}</td><td>{g.email}</td><td>{g.stays}</td><td>{g.lastStay ?? "—"}</td>
-                <td>
-                  {g.inHouse && <span className="pill green">In house</span>}
-                  {g.vipCode && <span className="pill violet">{g.vipCode}</span>}
-                  {g.isDoNotRent && <span className="pill red">Do not rent</span>}
-                  {g.source === "jonas_import" && <span className="pill">From Jonas</span>}
-                </td>
-              </tr>
-            ))}</tbody>
-          </table></div>
+        <div className="guest-search-bar">
+          <button type="button" className="btn-link" onClick={() => setMore(!more)} aria-expanded={more}>{more ? "▾ Fewer filters" : "▸ More filters"}{moreUsed && !more ? " (in use)" : ""}</button>
+          <span className="muted">Quick lists:</span>
+          <button type="button" className="btn sm" onClick={() => quick("in_house")}>In house</button>
+          <button type="button" className="btn sm" onClick={() => quick("vip")}>VIP</button>
+          <button type="button" className="btn sm" onClick={() => quick("do_not_rent")}>Do not rent</button>
+        </div>
+        {more && (
+          <div className="rs-grid guest-more">
+            {sel("vip", "Priority Level", lk(o?.vip))}
+            {dt("arrivalFrom", "Arrival Start")}{dt("arrivalTo", "Arrival End")}
+            {dt("departureFrom", "Departure Start")}{dt("departureTo", "Departure End")}
+            {dt("payDueBy", "Payment Due")}
+            {sel("holdType", "Hold Type", lk(o?.holdType, true))}
+            {sel("paymentType", "Payment Type", lk(o?.paymentType, true))}
+            {txt("room", "Room")}
+            {sel("roomTypeId", "Room Type", (o?.roomTypes ?? []).map((x: any) => ({ v: x.id, l: x.code })))}
+            {sel("status", "Reservation Status", [{ v: "live", l: "Reserved + In-House" }, ...Object.entries(RES_STATUS).map(([v, l]) => ({ v, l }))])}
+            {txt("folio", "Folio #")}
+            {txt("company", "Corporate Id")}
+            {sel("source", "Corporate Profile", lk(o?.source))}
+            {txt("groupCode", "Group Code")}
+            {sel("ratePlanId", "Rate Code", (o?.ratePlans ?? []).map((x: any) => ({ v: x.id, l: x.code })))}
+            {txt("plate", "License Plate #")}
+            {sel("taxExempt", "Tax Exempt", [{ v: "yes", l: "Yes" }, { v: "no", l: "No" }])}
+          </div>
         )}
+      </form>
+      <div className="panel">
+        {!query ? <div className="empty-note">Enter a first name, last name or confirmation number, then Search.</div>
+          : query.kind === "guests" ? (
+            !guests.data ? <Loading error={guests.error} /> : !guests.data.length ? <div className="empty-note">No guests found.</div> : (
+              <div className="table-wrap"><table className="data-table">
+                <thead><tr><th>Last name</th><th>First name</th><th>Phone</th><th>Email</th><th>Stays</th><th>Last stay</th><th></th></tr></thead>
+                <tbody>{guests.data.map((g) => (
+                  <tr key={g.id} className="clickable" onClick={() => { window.location.hash = `#/guests/${g.id}`; }}>
+                    <td><b>{g.lastName}</b></td><td>{g.firstName}{g.companyName && <small className="muted" style={{ display: "block" }}>{g.companyName}</small>}</td>
+                    <td>{g.phone ?? "—"}</td><td className="wrap">{g.email ?? "—"}</td><td>{g.stays}</td><td>{shortD(g.lastStay)}</td>
+                    <td><GuestFlags g={g} /></td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+            )
+          ) : (
+            !stays.data ? <Loading error={stays.error} /> : !stays.data.rows.length ? <div className="empty-note">No guests match.</div> : (
+              <div className="table-wrap"><table className="data-table">
+                <thead><tr><th>Last name</th><th>First name</th><th>Confirmation</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Status</th><th></th></tr></thead>
+                <tbody>{stays.data.rows.map((r) => (
+                  <tr key={r.id} className="clickable" onClick={() => { window.location.hash = `#/guests/${r.guestId}`; }}>
+                    <td><b>{r.lastName}</b></td><td>{r.firstName}</td><td>{r.confirmationNumber}</td>
+                    <td>{r.roomNumber ?? "—"} <small className="muted">{r.roomTypeCode}</small></td>
+                    <td>{shortD(r.arrivalDate)}</td><td>{shortD(r.departureDate)}</td>
+                    <td><span className={`pill ${STATUS[r.status] ?? ""}`}>{RES_STATUS[r.status] ?? r.status}</span></td>
+                    <td>{r.isDoNotRent && <span className="pill red">Do not rent</span>}</td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+            )
+          )}
       </div>
     </>
   );
 }
 
+function GuestFlags({ g }: { g: any }) {
+  return <div className="pill-row">
+    {g.inHouse && <span className="pill green">In house</span>}
+    {g.vipCode && <span className="pill violet">{g.vipCode}</span>}
+    {g.isDoNotRent && <span className="pill red">Do not rent</span>}
+    {g.source === "jonas_import" && <span className="pill">From Jonas</span>}
+  </div>;
+}
+
 function GuestProfile({ id }: { id: string | null }) {
   const { can } = useMe();
   const toast = useToast();
+  const dialog = useDialog();
   const { data, error, reload } = useLoad<any>(id ? `/guests/${id}` : null);
   const lookups = useLoad<any>("/lookups");
   const [f, setF] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanN, setScanN] = useState(0);
 
   useEffect(() => {
     if (!id) setF({ firstName: "", lastName: "", country: "US", emailOptOut: false, communicationOptIn: false, doNotShare: false, isPrivate: false, isDoNotRent: false });
@@ -90,6 +178,22 @@ function GuestProfile({ id }: { id: string | null }) {
     finally { setBusy(false); }
   };
 
+  const setDnr = async () => {
+    const reason = await dialog.ask({
+      title: `Do not rent: ${data.guest.firstName} ${data.guest.lastName}?`,
+      message: "They can't be booked or checked in again, under this profile or a new one (matched by email, phone, name + birthday or ID). Staff see the reason.",
+      ok: "Mark do not rent", danger: true, input: { label: "Reason (required)", placeholder: "e.g. damaged room 104, unpaid balance", multiline: true },
+    });
+    if (!reason) return;
+    try { await api("PATCH", `/guests/${id}`, { isDoNotRent: true, doNotRentReason: reason }); toast("Marked do not rent"); reload(); }
+    catch (e: any) { toast(e.message, "error"); }
+  };
+  const clearDnr = async () => {
+    if (!(await dialog.confirm({ title: "Remove do not rent?", message: `${data.guest.firstName} ${data.guest.lastName} can be booked again. The change is recorded.`, ok: "Remove" }))) return;
+    try { await api("PATCH", `/guests/${id}`, { isDoNotRent: false, doNotRentReason: null }); toast("Do not rent removed"); reload(); }
+    catch (e: any) { toast(e.message, "error"); }
+  };
+
   const t = data?.totals;
   return (
     <>
@@ -97,6 +201,10 @@ function GuestProfile({ id }: { id: string | null }) {
         sub={id ? [data.guest.inHouse ? "In house now" : null, data.guest.source === "jonas_import" ? "Imported from Jonas" : null].filter(Boolean).join(" · ") || undefined : undefined}
         actions={<>
           <a className="btn" href="#/guests">← All guests</a>
+          {id && can("guest.id_scan") && <button className="btn" onClick={() => setScanOpen(true)}><IdCard size={16} /> Scan ID</button>}
+          {id && can("guest.do_not_rent") && (data.guest.isDoNotRent
+            ? <button className="btn" onClick={clearDnr}>Remove do not rent</button>
+            : <button className="btn danger" onClick={setDnr}><Ban size={16} /> Do not rent</button>)}
           {id && can("reservation.create") && !data.guest.isDoNotRent && <button className="btn primary" onClick={() => startReservationFor(data.guest)}><Plus size={16} /> New reservation</button>}
         </>} />
       {id && data.guest.isDoNotRent && <div className="form-error" style={{ marginBottom: 14 }}>⛔ Do not rent: {data.guest.doNotRentReason}</div>}
@@ -168,7 +276,16 @@ function GuestProfile({ id }: { id: string | null }) {
             </table></div>
           </div>
         )}
+        {id && (
+          <div className="panel">
+            <div className="panel-head"><h2>ID on file</h2><span>Full numbers only for staff allowed to see ID details</span></div>
+            <div className="panel-body"><GuestIds guestId={id} key={scanN} /></div>
+            <div className="panel-head"><h2>Signed documents</h2></div>
+            <div className="panel-body"><SignedDocs path={`/guests/${id}/documents`} /></div>
+          </div>
+        )}
       </div>
+      {id && <ScanIdSheet open={scanOpen} onClose={() => setScanOpen(false)} guestId={id} onApproved={() => { setScanN((v) => v + 1); reload(); }} />}
     </>
   );
 }

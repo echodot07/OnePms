@@ -6,8 +6,12 @@ import * as s from "@onepms/db";
 import type { Ctx } from "../app.js";
 import {
   HttpError, SESSION_COOKIE, SESSION_HOURS, checkLockout, clearFailures, createSession,
-  hashPassword, passwordProblem, recordFailure, requireAuth, verifyPassword, sha256,
+  hashPassword, passwordProblem, recordFailure, requireAuth, requireUser, verifyPassword, sha256,
 } from "../auth.js";
+import { checkLoginCode, dropLoginCode, hasLoginCode, maskEmail, sendLoginCode } from "../loginCode.js";
+import { provisionHotel } from "@onepms/db";
+import { normalizeAccessCode } from "./platform.js";
+import { ensureChannelRatePlans } from "../domain/channels.js";
 import { writeAudit } from "../audit.js";
 import { timingSafeEqual } from "node:crypto";
 
@@ -21,14 +25,81 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
 
   const userCount = async () => Number((await db.select({ n: sql<number>`count(*)` }).from(s.users))[0]?.n ?? 0);
 
-  app.get("/setup/status", async () => ({ needsSetup: (await userCount()) === 0 }));
+  const superAdminCount = async () => Number((await db.select({ n: sql<number>`count(*)` }).from(s.users).where(eq(s.users.isSuperAdmin, true)))[0]?.n ?? 0);
+  /** Development only: the demo hotel still has no owner. */
+  const hotelOwnerNeeded = async () => (await userCount()) === (await superAdminCount()) && (await db.select({ id: s.properties.id }).from(s.properties).where(eq(s.properties.code, "WELHAZ"))).length > 0;
+  const setupDone = async () => { if (!(await hotelOwnerNeeded()) && (await superAdminCount()) > 0) ctx.setupCode = null; };
+
+  app.get("/setup/status", async () => ({ needsSetup: await hotelOwnerNeeded(), needsSuperAdmin: (await superAdminCount()) === 0 && !!ctx.setupCode, hasUsers: (await userCount()) > 0 }));
+
+  /** First run: the OnePMS Super Admin (hands out access codes, manages hotel accounts). Needs the code printed in the server log. */
+  app.post("/setup/super-admin", async (req) => {
+    const body = z.object({ code: z.string(), email: Email, displayName: z.string().trim().min(1).max(80), password: z.string() }).parse(req.body);
+    if ((await superAdminCount()) > 0) throw new HttpError(409, "The Super Admin already exists.");
+    const a = Buffer.from(sha256(body.code.trim().toUpperCase()));
+    const b = Buffer.from(sha256(ctx.setupCode ?? "\0"));
+    if (!ctx.setupCode || !timingSafeEqual(a, b)) throw new HttpError(403, "Setup code is wrong. Check the server log.");
+    const problem = passwordProblem(body.password);
+    if (problem) throw new HttpError(400, problem);
+    const [taken] = await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, body.email));
+    if (taken) throw new HttpError(409, "That email already has a hotel account. Use a different email for the Super Admin.");
+    const [u] = await db.insert(s.users).values({ email: body.email, displayName: body.displayName, passwordHash: await hashPassword(body.password), isSuperAdmin: true }).returning();
+    await writeAudit(db, { propertyId: null, actorUserId: u!.id, action: "platform.super_admin_created", subjectType: "user", subjectId: u!.id, after: { email: u!.email }, ipAddress: req.ip });
+    await setupDone();
+    return { ok: true, next: "sign_in" };
+  });
+
+  /**
+   * A new hotel signs up with an access code from the Super Admin.
+   * One hotel per account; the person signing up becomes its Owner.
+   */
+  const signupHits = new Map<string, number[]>();
+  app.post("/signup", async (req) => {
+    const now = Date.now();
+    const hits = (signupHits.get(req.ip) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (hits.length >= 10) throw new HttpError(429, "Too many tries. Wait 10 minutes.");
+    hits.push(now); signupHits.set(req.ip, hits);
+    const b = z.object({
+      accessCode: z.string().trim().min(8).max(40), hotelName: z.string().trim().min(2).max(80), timezone: z.string().trim().min(3).max(60),
+      city: z.string().trim().max(60).optional(), region: z.string().trim().max(40).optional(),
+      displayName: z.string().trim().min(1).max(80), email: Email, password: z.string(),
+    }).parse(req.body);
+    try { new Intl.DateTimeFormat("en-US", { timeZone: b.timezone }); } catch { throw new HttpError(400, "Pick a valid time zone."); }
+    const problem = passwordProblem(b.password);
+    if (problem) throw new HttpError(400, problem);
+    const [code] = await db.select().from(s.accessCodes).where(eq(s.accessCodes.codeHash, sha256(normalizeAccessCode(b.accessCode))));
+    const bad = () => new HttpError(403, "That access code isn't valid. Ask OnePMS for a new one.");
+    if (!code || code.status !== "active") {
+      await writeAudit(db, { propertyId: null, actorUserId: null, action: "platform.signup_refused", subjectType: "access_code", subjectId: code?.id ?? "unknown", after: { reason: code ? code.status : "unknown code", email: b.email }, ipAddress: req.ip });
+      throw bad();
+    }
+    if (code.expiresAt && code.expiresAt < new Date()) throw new HttpError(403, "That access code has expired. Ask OnePMS for a new one.");
+    if (code.email && code.email.toLowerCase() !== b.email) throw new HttpError(403, "That access code was issued for a different email address.");
+    const [taken] = await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, b.email));
+    if (taken) throw new HttpError(409, "That email already has an account. Each account is one hotel; use a different email.");
+    // Claim the code first so two sign-ups can't use it at the same time.
+    const [claimed] = await db.update(s.accessCodes).set({ status: "used", usedAt: new Date() }).where(and(eq(s.accessCodes.id, code.id), eq(s.accessCodes.status, "active"))).returning();
+    if (!claimed) throw bad();
+    const base = b.hotelName.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) || "HOTEL";
+    const hotelCode = `${base}${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const hotel = await provisionHotel(db, { name: b.hotelName, code: hotelCode, timezone: b.timezone, city: b.city ?? null, region: b.region ?? null, planPriceCents: code.planPriceCents ?? null, accessCodeId: code.id });
+    await ensureChannelRatePlans(db, hotel.propertyId); // Expedia / Booking.com rates that follow the hotel's own
+    const user = await db.transaction(async (tx) => {
+      const [u] = await tx.insert(s.users).values({ email: b.email, displayName: b.displayName, passwordHash: await hashPassword(b.password) }).returning();
+      await tx.insert(s.memberships).values({ userId: u!.id, propertyId: hotel.propertyId, roleId: hotel.ownerRoleId });
+      await tx.update(s.accessCodes).set({ organizationId: hotel.organizationId }).where(eq(s.accessCodes.id, code.id));
+      await writeAudit(tx, { propertyId: hotel.propertyId, actorUserId: u!.id, action: "platform.hotel_signed_up", subjectType: "organization", subjectId: hotel.organizationId, after: { hotelName: b.hotelName, email: b.email, accessCode: `…${code.codeHint}` }, ipAddress: req.ip });
+      return u!;
+    });
+    return { ok: true, hotelCode, email: user.email, next: "sign_in" };
+  });
 
   /** First run only: creates the Owner account. Needs the code printed in the server log. */
   app.post("/setup", async (req, reply) => {
     const body = z.object({
       code: z.string(), email: Email, displayName: z.string().trim().min(1), password: z.string(),
     }).parse(req.body);
-    if ((await userCount()) > 0) throw new HttpError(409, "Setup is already complete.");
+    if (!(await hotelOwnerNeeded())) throw new HttpError(409, "Setup is already complete. New hotels sign up with an access code.");
     const a = Buffer.from(sha256(body.code.trim().toUpperCase()));
     const b = Buffer.from(sha256(ctx.setupCode ?? "\0"));
     if (!ctx.setupCode || !timingSafeEqual(a, b)) throw new HttpError(403, "Setup code is wrong. Check the server log.");
@@ -36,7 +107,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     if (problem) throw new HttpError(400, problem);
 
     const [property] = await db.select().from(s.properties).where(eq(s.properties.code, "WELHAZ"));
-    const [ownerRole] = await db.select().from(s.roles).where(eq(s.roles.name, "Owner"));
+    const [ownerRole] = property ? await db.select().from(s.roles).where(and(eq(s.roles.name, "Owner"), eq(s.roles.organizationId, property.organizationId))) : [];
     if (!property || !ownerRole) throw new HttpError(500, "Seed data missing");
 
     const user = await db.transaction(async (tx) => {
@@ -50,7 +121,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       });
       return u!;
     });
-    ctx.setupCode = null;
+    await setupDone();
     reply.setCookie(SESSION_COOKIE, await createSession(db, user.id, req), cookieOpts);
     return { ok: true };
   });
@@ -70,10 +141,35 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       throw new HttpError(401, "Email or password is wrong.");
     }
     clearFailures(key);
+    if (!user.isSuperAdmin) {
+      const [acct] = await db.select({ status: s.organizations.status }).from(s.memberships)
+        .innerJoin(s.properties, eq(s.properties.id, s.memberships.propertyId)).innerJoin(s.organizations, eq(s.organizations.id, s.properties.organizationId))
+        .where(and(eq(s.memberships.userId, user.id), eq(s.memberships.isActive, true)));
+      if (!acct) throw new HttpError(403, "This account isn't linked to a hotel. Ask your hotel's Owner.");
+      if (acct.status !== "active") throw new HttpError(403, "This hotel's OnePMS account is suspended. Contact OnePMS support.");
+    }
     // Two-factor: password is right, but no session until the code is checked.
-    if (user.mfaEnabled) return { mfaRequired: true, challenge: createChallenge(user.id) };
+    if (ctx.emailLoginCode) {
+      const challenge = createChallenge(user.id);
+      try { await sendLoginCode(challenge, user.email, user.displayName, { mailer: ctx.platformMailer, devPrint: ctx.devPrintCodes, log: (m) => req.log.warn(m) }); }
+      catch (e: any) { finishChallenge(challenge); throw new HttpError(e.status ?? 502, e.status ? e.message : "The sign-in code email couldn't be sent. Try again in a minute."); }
+      return { mfaRequired: true, method: "email", challenge, sentTo: maskEmail(user.email), authenticator: user.mfaEnabled };
+    }
+    if (user.mfaEnabled) return { mfaRequired: true, method: "authenticator", challenge: createChallenge(user.id) };
     await finishLogin(user.id, req, reply);
     return { ok: true };
+  });
+
+  /** A new email code for the same sign-in (30 s apart, a few times). */
+  app.post("/auth/mfa/resend", async (req) => {
+    const b = z.object({ challenge: z.string() }).parse(req.body);
+    const userId = useChallenge(b.challenge);
+    if (!userId || !ctx.emailLoginCode) throw new HttpError(401, "Sign-in timed out. Start again.");
+    const [user] = await db.select().from(s.users).where(eq(s.users.id, userId));
+    if (!user?.isActive) throw new HttpError(401, "Start again.");
+    try { await sendLoginCode(b.challenge, user.email, user.displayName, { mailer: ctx.platformMailer, devPrint: ctx.devPrintCodes, log: (m) => req.log.warn(m) }); }
+    catch (e: any) { throw new HttpError(e.status ?? 502, e.status ? e.message : "The email couldn't be sent. Try again in a minute."); }
+    return { ok: true, sentTo: maskEmail(user.email) };
   });
 
   async function finishLogin(userId: string, req: FastifyRequest, reply: FastifyReply) {
@@ -88,9 +184,10 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const userId = useChallenge(b.challenge);
     if (!userId) throw new HttpError(401, "Sign-in timed out or too many tries. Start again.");
     const [user] = await db.select().from(s.users).where(eq(s.users.id, userId));
-    if (!user?.isActive || !user.mfaEnabled || !user.mfaTotpSecretEnc) throw new HttpError(401, "Start again.");
+    const emailStep = ctx.emailLoginCode && hasLoginCode(b.challenge);
+    if (!user?.isActive || (!emailStep && (!user.mfaEnabled || !user.mfaTotpSecretEnc))) throw new HttpError(401, "Start again.");
 
-    const ok = await db.transaction(async (tx) => {
+    const ok = emailStep && checkLoginCode(b.challenge, b.code) ? "email" : !user.mfaEnabled || !user.mfaTotpSecretEnc ? null : await db.transaction(async (tx) => {
       const [u] = await tx.select().from(s.users).where(eq(s.users.id, userId)).for("update");
       const step = verifyTotp(ctx.secrets.open(u!.mfaTotpSecretEnc!), b.code, u!.mfaLastStep ?? null);
       if (step != null) {
@@ -107,9 +204,10 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     });
     if (!ok) {
       await writeAudit(db, { propertyId: null, actorUserId: userId, action: "auth.mfa_failed", subjectType: "user", subjectId: userId, ipAddress: req.ip });
-      throw new HttpError(401, "That code isn't right. Check the time on your phone and try the newest code.");
+      throw new HttpError(401, emailStep ? "That code isn't right. Use the newest code from the email." : "That code isn't right. Check the time on your phone and try the newest code.");
     }
     finishChallenge(b.challenge);
+    dropLoginCode(b.challenge);
     if (ok === "recovery") await writeAudit(db, { propertyId: null, actorUserId: userId, action: "auth.mfa_recovery_used", subjectType: "user", subjectId: userId, ipAddress: req.ip });
     await finishLogin(userId, req, reply);
     const [left] = await db.select({ n: sql<number>`count(*)::int` }).from(s.mfaRecoveryCodes).where(and(eq(s.mfaRecoveryCodes.userId, userId), isNull(s.mfaRecoveryCodes.usedAt)));
@@ -118,7 +216,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
 
   /** Start setup: a new secret to scan. Not active until a code is confirmed. */
   app.post("/auth/mfa/setup", async (req) => {
-    const auth = requireAuth(req);
+    const auth = requireUser(req);
     const secret = newTotpSecret();
     await db.update(s.users).set({ mfaPendingSecretEnc: ctx.secrets.seal(secret) }).where(eq(s.users.id, auth.user.id));
     const [p] = await db.select({ name: s.properties.name }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
@@ -127,7 +225,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
 
   /** Confirm setup with the first code; returns 10 recovery codes (shown once). */
   app.post("/auth/mfa/enable", async (req) => {
-    const auth = requireAuth(req);
+    const auth = requireUser(req);
     const { code } = z.object({ code: z.string().trim() }).parse(req.body);
     return db.transaction(async (tx) => {
       const [u] = await tx.select().from(s.users).where(eq(s.users.id, auth.user.id)).for("update");
@@ -139,21 +237,21 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       await tx.delete(s.mfaRecoveryCodes).where(eq(s.mfaRecoveryCodes.userId, u.id));
       const codes = newRecoveryCodes();
       await tx.insert(s.mfaRecoveryCodes).values(codes.map((c) => ({ userId: u.id, codeHash: sha256(normalizeRecovery(c)) })));
-      await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: u.id, action: "mfa.enabled", subjectType: "user", subjectId: u.id, ipAddress: req.ip });
+      await writeAudit(tx, { propertyId: auth.propertyId || null, actorUserId: u.id, action: "mfa.enabled", subjectType: "user", subjectId: u.id, ipAddress: req.ip });
       return { ok: true, recoveryCodes: codes };
     });
   });
 
   app.post("/auth/mfa/disable", async (req) => {
-    const auth = requireAuth(req);
+    const auth = requireUser(req);
     const { password } = z.object({ password: z.string() }).parse(req.body);
-    const [p] = await db.select({ required: s.properties.mfaRequired }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
+    const [p] = !auth.propertyId ? [] : await db.select({ required: s.properties.mfaRequired }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
     if (p?.required) throw new HttpError(409, "The hotel requires two-factor sign-in, so it can't be turned off.");
     if (!(await verifyPassword(password, auth.user.passwordHash))) throw new HttpError(400, "Password is wrong.");
     await db.transaction(async (tx) => {
       await tx.update(s.users).set({ mfaEnabled: false, mfaTotpSecretEnc: null, mfaPendingSecretEnc: null, mfaLastStep: null }).where(eq(s.users.id, auth.user.id));
       await tx.delete(s.mfaRecoveryCodes).where(eq(s.mfaRecoveryCodes.userId, auth.user.id));
-      await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "mfa.disabled", subjectType: "user", subjectId: auth.user.id, ipAddress: req.ip });
+      await writeAudit(tx, { propertyId: auth.propertyId || null, actorUserId: auth.user.id, action: "mfa.disabled", subjectType: "user", subjectId: auth.user.id, ipAddress: req.ip });
     });
     return { ok: true };
   });
@@ -165,20 +263,25 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   });
 
   app.post("/auth/password", async (req) => {
-    const auth = requireAuth(req);
+    const auth = requireUser(req);
     const body = z.object({ current: z.string(), next: z.string() }).parse(req.body);
     if (!(await verifyPassword(body.current, auth.user.passwordHash))) throw new HttpError(400, "Current password is wrong.");
     const problem = passwordProblem(body.next);
     if (problem) throw new HttpError(400, problem);
     await db.transaction(async (tx) => {
-      await tx.update(s.users).set({ passwordHash: await hashPassword(body.next), updatedAt: new Date() }).where(eq(s.users.id, auth.user.id));
-      await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "auth.password_changed", subjectType: "user", subjectId: auth.user.id, ipAddress: req.ip });
+      if (await verifyPassword(body.next, auth.user.passwordHash)) throw new HttpError(400, "Choose a password different from the current one.");
+      await tx.update(s.users).set({ passwordHash: await hashPassword(body.next), mustChangePassword: false, updatedAt: new Date() }).where(eq(s.users.id, auth.user.id));
+      // Other devices signed in with the old password are signed out.
+      await tx.update(s.sessions).set({ revokedAt: new Date() }).where(and(eq(s.sessions.userId, auth.user.id), isNull(s.sessions.revokedAt), sql`${s.sessions.id} <> ${auth.sessionId}`));
+      await writeAudit(tx, { propertyId: auth.propertyId || null, actorUserId: auth.user.id, action: "auth.password_changed", subjectType: "user", subjectId: auth.user.id, ipAddress: req.ip });
     });
     return { ok: true };
   });
 
   app.get("/me", async (req) => {
-    const auth = requireAuth(req);
+    const u = requireUser(req);
+    if (u.superAdmin) return { superAdmin: true, user: { id: u.user.id, email: u.user.email, displayName: u.user.displayName }, mustChangePassword: u.user.mustChangePassword, permissions: [] };
+    const auth = u;
     const [property] = await db.select().from(s.properties).where(eq(s.properties.id, auth.propertyId));
     return {
       user: { id: auth.user.id, email: auth.user.email, displayName: auth.user.displayName },
@@ -187,6 +290,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       property: { id: property!.id, code: property!.code, name: property!.name, timezone: property!.timezone, mfaRequired: property!.mfaRequired },
       mfaEnabled: auth.user.mfaEnabled,
       mfaSetupRequired: auth.mfaSetupRequired,
+      mustChangePassword: auth.user.mustChangePassword,
       recoveryCodesLeft: auth.user.mfaEnabled
         ? Number((await db.select({ n: sql<number>`count(*)::int` }).from(s.mfaRecoveryCodes).where(and(eq(s.mfaRecoveryCodes.userId, auth.user.id), isNull(s.mfaRecoveryCodes.usedAt))))[0]?.n ?? 0)
         : 0,

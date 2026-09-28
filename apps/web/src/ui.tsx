@@ -13,6 +13,30 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const h = setTimeout(() => setT(null), t.kind === "error" ? 6000 : 2800);
     return () => clearTimeout(h);
   }, [t]);
+  // Owner's rule: no browser pop-ups. Chrome's own "Please fill out this field"
+  // bubbles are replaced by the app's message and a red outline on the field.
+  useEffect(() => {
+    let shown = 0;
+    const nameOf = (el: HTMLElement) => {
+      const field = el.closest(".field, label");
+      const lbl = field?.querySelector(":scope > label, :scope > span")?.textContent?.trim();
+      return lbl || (el as HTMLInputElement).placeholder || (el.getAttribute("aria-label") ?? "");
+    };
+    const onInvalid = (e: Event) => {
+      const el = e.target as HTMLInputElement;
+      e.preventDefault();
+      el.classList.add("is-invalid");
+      if (Date.now() - shown < 400) return; // only the first field of one submit
+      shown = Date.now();
+      const name = nameOf(el);
+      show(`${name ? `${name}: ` : ""}${el.validationMessage || "check this field"}`, "error");
+      try { el.focus({ preventScroll: false }); } catch { /* not focusable */ }
+    };
+    const onInput = (e: Event) => (e.target as HTMLElement).classList?.remove("is-invalid");
+    document.addEventListener("invalid", onInvalid, true);
+    document.addEventListener("input", onInput, true);
+    return () => { document.removeEventListener("invalid", onInvalid, true); document.removeEventListener("input", onInput, true); };
+  }, [show]);
   return (
     <ToastCtx.Provider value={show}>
       {children}
@@ -110,11 +134,13 @@ export function PageHead({ eyebrow, title, sub, actions }: { eyebrow: string; ti
   );
 }
 
-export function Field({ label, children, hint, wide }: { label: string; children: ReactNode; hint?: string; wide?: boolean }) {
+/** problem: shown in red under the box (and outlines it) when something needs fixing. */
+export function Field({ label, children, hint, wide, problem }: { label: string; children: ReactNode; hint?: string; wide?: boolean; problem?: string | null }) {
   return (
-    <div className={`field ${wide ? "wide" : ""}`}>
+    <div className={`field ${wide ? "wide" : ""} ${problem ? "bad" : ""}`}>
       <label>{label}</label>
       {children}
+      {problem && <small className="field-problem">{problem}</small>}
       {hint && <small className="hint">{hint}</small>}
     </div>
   );
@@ -146,4 +172,40 @@ export function Sheet({ open, onClose, children, wide }: { open: boolean; onClos
       </aside>
     </>
   );
+}
+
+// ---------------------------------------------------------------- Do-not-rent warning
+type DnrMatch = { guestId: string; name: string; reason: string | null; matchedOn: string[]; strength: "strong" | "name" };
+/**
+ * Wraps a booking or check-in: if the server finds a do-not-rent match it
+ * shows who and why, and (when allowed) lets staff continue. `run(ack)`
+ * is called again with ack = true. Returns null when staff stop.
+ */
+export function useDnrGuard() {
+  const dialog = useDialog();
+  return useCallback(async <T,>(run: (acknowledged: boolean) => Promise<T>): Promise<T | null> => {
+    try { return await run(false); }
+    catch (e: any) {
+      const matches: DnrMatch[] | undefined = e?.data?.dnrMatches;
+      if (e?.status !== 409 || !matches?.length) throw e;
+      const strong = matches.some((m) => m.strength === "strong");
+      const list = (
+        <ul className="dnr-list">
+          {matches.map((m) => (
+            <li key={m.guestId}><b>{m.name}</b>{m.reason ? <>: {m.reason}</> : null}<small>Matched on {m.matchedOn.join(", ")} · <a href={`#/guests/${m.guestId}`} target="_blank" rel="noreferrer">open profile</a></small></li>
+          ))}
+        </ul>
+      );
+      if (!e.data.canOverride) {
+        await dialog.confirm({ title: "⛔ Do not rent", message: <>{list}<p>This guest is on the do-not-rent list. Only a manager can allow this stay.</p></>, ok: "OK", cancel: "Close" });
+        return null;
+      }
+      const go = await dialog.confirm({
+        title: strong ? "⛔ Do-not-rent guest" : "⚠️ Same name as a do-not-rent guest",
+        message: <>{list}<p>{strong ? "This looks like the same person. Continue only if a manager approves this stay; it's recorded." : "Only the name matches. Continue if you've checked it's a different person (compare the ID)."}</p></>,
+        ok: strong ? "Allow this stay" : "It's a different person", danger: true,
+      });
+      return go ? run(true) : null;
+    }
+  }, [dialog]);
 }

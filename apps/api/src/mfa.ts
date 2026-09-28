@@ -88,7 +88,7 @@ const challenges = new Map<string, { userId: string; expires: number; attempts: 
 
 export function createChallenge(userId: string) {
   const token = randomBytes(24).toString("base64url");
-  challenges.set(token, { userId, expires: Date.now() + 5 * 60_000, attempts: 0 });
+  challenges.set(token, { userId, expires: Date.now() + 10 * 60_000, attempts: 0 });
   for (const [k, v] of challenges) if (v.expires < Date.now()) challenges.delete(k);
   return token;
 }

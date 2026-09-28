@@ -106,6 +106,14 @@ export const reservations = pgTable(
     /** SHR / OTA references for matching modifications and cancellations. */
     crsConfirmation: text("crs_confirmation"),
     otaConfirmation: text("ota_confirmation"),
+    /** SHR's reservation id (UniqueID); modifications and cancellations are matched on it. */
+    externalReservationId: text("external_reservation_id"),
+    /** The selling channel's own number (e.g. the Expedia itinerary), when SHR sends one. */
+    channelConfirmation: text("channel_confirmation"),
+    /** Made by the SHR mock test center: shown as TEST RESERVATION, left out of reports, removable. */
+    isTest: boolean("is_test").notNull().default(false),
+    /** Interface environment that created it (mock | shadow | uat | production); null = made in OnePMS. */
+    integrationEnvironment: text("integration_environment"),
     /** Confirmation number from Jonas Chorum, for imported reservations. */
     legacyConfirmation: text("legacy_confirmation"),
     specialRequests: text("special_requests"),
@@ -123,6 +131,7 @@ export const reservations = pgTable(
     uniqueIndex("reservations_property_conf_uq").on(t.propertyId, t.confirmationNumber),
     uniqueIndex("reservations_crs_conf_uq").on(t.propertyId, t.crsConfirmation),
     uniqueIndex("reservations_legacy_conf_uq").on(t.propertyId, t.legacyConfirmation),
+    uniqueIndex("reservations_external_id_uq").on(t.propertyId, t.externalReservationId),
     index("reservations_arrival_idx").on(t.propertyId, t.arrivalDate),
     index("reservations_departure_idx").on(t.propertyId, t.departureDate),
     index("reservations_status_idx").on(t.propertyId, t.status),

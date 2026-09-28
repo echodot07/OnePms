@@ -18,27 +18,47 @@ export type ProcessorResult = {
   responseCode: string;
   responseMessage: string;
   token: string | null;
+  /** Card present: what the terminal read (brand code, last 4). */
+  cardBrand?: string;
+  cardLast4?: string;
 };
 
+export type ProcessorMode = "simulate" | "sandbox" | "production";
+
 export interface CardRequest {
+  /** Which hotel (its Shift4 settings and Access Token). */
+  propertyId?: string;
+  /** Context recorded with the Shift4 transaction (links, activity log, device). */
+  paymentTransactionId?: string | null;
+  folioId?: string | null;
+  userId?: string | null;
+  stationId?: string | null;
+  isTest?: boolean;
   idempotencyKey: string;
   amountCents: number;
   cardBrand: string;
   cardLast4: string;
   parentReference?: string | null;
+  /** Card on file: the Shift4 token saved from an earlier approved card (card not present). */
+  token?: string | null;
+  /** Card present: the station's Shift4 terminal reads the card (swipe, insert or tap). */
+  terminalId?: string | null;
 }
 
 export interface PaymentProcessor {
-  readonly mode: "simulate" | "sandbox" | "production";
+  /** Simulation, Shift4 test (sandbox) or production, for this hotel. */
+  modeFor(propertyId: string): Promise<ProcessorMode>;
   sale(r: CardRequest): Promise<ProcessorResult>;
   authorize(r: CardRequest): Promise<ProcessorResult>;
   capture(r: CardRequest): Promise<ProcessorResult>;
   refund(r: CardRequest): Promise<ProcessorResult>;
   void(r: CardRequest): Promise<ProcessorResult>;
+  /** Raise an open authorization (e.g. the stay is extended). */
+  incrementalAuthorize(r: CardRequest): Promise<ProcessorResult>;
 }
 
-class SimulatedShift4 implements PaymentProcessor {
-  readonly mode = "simulate" as const;
+export class SimulatedShift4 implements PaymentProcessor {
+  async modeFor(_propertyId: string): Promise<ProcessorMode> { return "simulate"; }
   /** Same key → same answer, like a real idempotent processor. */
   private seen = new Map<string, ProcessorResult>();
 
@@ -68,12 +88,10 @@ class SimulatedShift4 implements PaymentProcessor {
   async capture(r: CardRequest) { return this.respond(r, "capture"); }
   async refund(r: CardRequest) { return this.respond(r, "refund"); }
   async void(r: CardRequest) { return this.respond(r, "void"); }
+  async incrementalAuthorize(r: CardRequest) { return this.respond(r, "incremental"); }
 }
 
+/** Simulator only (tests). The app uses RoutedProcessor: per hotel, the simulator or Shift4 test/production. */
 export function createProcessor(): PaymentProcessor {
-  const mode = process.env.SHIFT4_MODE ?? "simulate";
-  if (mode !== "simulate") {
-    throw new Error(`SHIFT4_MODE=${mode} is not available yet. Shift4 sandbox credentials and certification are required first.`);
-  }
   return new SimulatedShift4();
 }

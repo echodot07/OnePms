@@ -14,6 +14,7 @@
     "db:generate": "npm run generate -w @onepms/db",
     "db:migrate": "npm run migrate -w @onepms/db",
     "start": "npm run build -w @onepms/web && npm start -w @onepms/api",
+    "start:lan": "npm run build -w @onepms/web && npm run start:lan -w @onepms/api",
     "dev:api": "npm run dev -w @onepms/api",
     "dev:web": "npm run dev -w @onepms/web"
   },

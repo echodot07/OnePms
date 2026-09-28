@@ -1,10 +1,10 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "@onepms/db";
 import type { Db } from "@onepms/db";
 import type { Ctx } from "../app.js";
-import { HttpError, can, requireAuth, type AuthContext } from "../auth.js";
+import { HttpError, can, requireAuth, stationOf, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import {
@@ -12,12 +12,15 @@ import {
   refundableCents, returnDepositNow, runPayment, type Actor,
 } from "../domain/folio.js";
 import { withTax } from "../domain/stay.js";
+import { adminSetting } from "../domain/adminSettings.js";
 import { nightsBetween } from "../domain/dates.js";
 
 const Money = z.number().int().min(1).max(10_000_000);
 const Key = z.string().min(8).max(100);
+const Reference = z.string().trim().max(60).optional();
 const Card = { cardBrand: z.enum(["VISA", "MC", "AMEX", "DISC"]), cardLast4: z.string().regex(/^\d{4}$/, "last 4 digits only") };
 const Id = z.object({ id: z.uuid() });
+const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
 
 export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   const { db } = ctx;
@@ -27,7 +30,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const [p] = await db.select({ tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
     return businessDate(ctx, auth.propertyId, p!.tz);
   };
-  const actor = (auth: AuthContext): Actor => ({ propertyId: auth.propertyId, userId: auth.user.id });
+  const actor = (auth: AuthContext, req?: FastifyRequest): Actor => ({ propertyId: auth.propertyId, userId: auth.user.id, stationId: stationOf(req) });
   const audit = (auth: AuthContext, req: FastifyRequest, action: string, subjectId: string, after: object) =>
     ({ propertyId: auth.propertyId, actorUserId: auth.user.id, action, subjectType: "folio", subjectId, after, ipAddress: req.ip });
 
@@ -69,6 +72,20 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       .map(async (p) => [p.id, await refundableCents(db, p.id)] as const)));
     const auths = await openAuthorizations(db, folio.id);
     const dep = await depositFor(db, id);
+    // Department per line, as on the Jonas folio: "Rooms-<room type> <rate plan>", the card brand or tender for payments, else the transaction code's name.
+    const codeNames = new Map((await db.select({ code: s.transactionCodes.code, name: s.transactionCodes.name }).from(s.transactionCodes)
+      .where(eq(s.transactionCodes.propertyId, auth.propertyId))).map((c) => [c.code, c.name]));
+    const [stay] = await db.select({ roomType: s.roomTypes.name, ratePlan: s.ratePlans.name }).from(s.reservationRooms)
+      .innerJoin(s.roomTypes, eq(s.roomTypes.id, s.reservationRooms.roomTypeId)).innerJoin(s.ratePlans, eq(s.ratePlans.id, s.reservationRooms.ratePlanId))
+      .where(eq(s.reservationRooms.reservationId, id)).orderBy(sql`${s.reservationRooms.state} = 'active' desc`).limit(1);
+    const payById = new Map(payments.map((p) => [p.id, p]));
+    const BRAND: Record<string, string> = { VISA: "Visa", MC: "Mastercard", AMEX: "American Express", DISC: "Discover" };
+    const department = (e: (typeof entries)[number]) => {
+      const pay = e.paymentTransactionId ? payById.get(e.paymentTransactionId) : undefined;
+      if (pay) return pay.method === "card" ? BRAND[pay.cardBrand ?? ""] ?? pay.cardBrand ?? "Card" : pay.method === "cash" ? "Cash" : pay.method === "check" ? "Check" : pay.method;
+      if (e.transactionCode === "RM" && stay) return `Rooms-${stay.roomType}${stay.ratePlan ? ` ${stay.ratePlan}` : ""}`;
+      return codeNames.get(e.transactionCode) ?? e.transactionCode;
+    };
     const [prop] = await db.select().from(s.properties).where(eq(s.properties.id, auth.propertyId));
     const codes = await db.select({ code: s.transactionCodes.code, name: s.transactionCodes.name, defaultAmountCents: s.transactionCodes.defaultAmountCents })
       .from(s.transactionCodes).where(and(eq(s.transactionCodes.propertyId, auth.propertyId), eq(s.transactionCodes.userPostable, true), eq(s.transactionCodes.isActive, true)));
@@ -78,11 +95,14 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       balanceCents: entries.reduce((a, e) => a + e.amountCents, 0),
       chargesCents: entries.filter((e) => e.amountCents > 0).reduce((a, e) => a + e.amountCents, 0),
       creditsCents: -entries.filter((e) => e.amountCents < 0).reduce((a, e) => a + e.amountCents, 0),
-      entries: entries.map((e) => ({ ...e, isReversed: reversed.has(e.id), remainingCents: e.amountCents + (takenOff.get(e.id) ?? 0) })),
+      entries: entries.map((e) => ({ ...e, department: department(e), isReversed: reversed.has(e.id), remainingCents: e.amountCents + (takenOff.get(e.id) ?? 0) })),
       upcomingNights: await upcomingNights(db, auth.propertyId, res, folio.id, bd),
       payments: payments.map((p) => ({ ...p, processorResponse: undefined, refundableCents: refundable[p.id] ?? 0 })),
-      authorizations: auths.map((a) => ({ id: a.auth.id, cardBrand: a.auth.cardBrand, cardLast4: a.auth.cardLast4, amountCents: a.auth.amountCents, remainingCents: a.remainingCents })),
+      authorizations: auths.map((a) => ({ id: a.auth.id, cardBrand: a.auth.cardBrand, cardLast4: a.auth.cardLast4, amountCents: a.authorizedCents, remainingCents: a.remainingCents })),
       authorizedCents: auths.reduce((a, x) => a + x.remainingCents, 0),
+      cardsOnFile: folio.guestId ? (await db.select({ id: s.paymentMethods.id, brand: s.paymentMethods.brand, last4: s.paymentMethods.last4, expMonth: s.paymentMethods.expMonth, expYear: s.paymentMethods.expYear })
+        .from(s.paymentMethods).where(and(eq(s.paymentMethods.propertyId, auth.propertyId), eq(s.paymentMethods.guestId, folio.guestId), eq(s.paymentMethods.isActive, true)))
+        .orderBy(desc(s.paymentMethods.createdAt))) : [],
       deposit: {
         requiredCents: prop!.securityDepositCents, policy: prop!.depositReturnPolicy,
         heldCents: dep?.heldCents ?? 0, status: dep?.deposit.status ?? "not_collected",
@@ -91,19 +111,25 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       },
       chargeCodes: codes,
       myShiftOpen: !!(await openShiftFor(db, auth.propertyId, auth.user.id)),
-      processorMode: processor.mode,
+      processorMode: await processor.modeFor(auth.propertyId),
     };
   });
 
   /**
-   * Payment calculator: the next `nights` nights not charged yet, at this
-   * reservation's own rate (custom rate included) + tax, tax-free after the
-   * long-stay night. Past departure it keeps the last night's rate.
+   * Payment calculator, by dates, never past the departure date:
+   *  - New stay: from the check-in date to the departure date.
+   *  - Extension: from where the guest is paid through (the reservation's
+   *    "next payment due", normally the old departure) to the new next
+   *    payment due, which can't be after departure.
+   * Every night not charged yet up to `to` is listed at the reservation's own
+   * rate + tax (tax-free after the long-stay night). Nights before `from` are
+   * flagged so the screen can show them as "owed before" (or covered by the
+   * credit already on the folio).
    */
   app.get("/reservations/:id/pay-calc", { preHandler: can("folio.view") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
-    const q = z.object({ nights: z.coerce.number().int().min(1).max(120).default(7) }).parse(req.query);
+    const q = z.object({ from: IsoDate.optional(), to: IsoDate.optional(), nights: z.coerce.number().int().min(1).max(400).optional() }).parse(req.query);
     const { res, folio } = await folioOfReservation(auth, id);
     const bd = await bdOf(auth);
     const balanceCents = await folioBalance(db, folio.id);
@@ -116,16 +142,25 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       .where(and(eq(s.folioEntries.folioId, folio.id), eq(s.folioEntries.kind, "room")))).map((x) => x.k));
     const lastRate = res.rateOverrideCents ?? known.filter((k) => k.date < res.departureDate).at(-1)?.cents ?? known.at(-1)?.cents ?? 0;
 
-    const nights: { date: string; rateCents: number; taxCents: number; exempt: boolean; exemptReason: string | null; afterDeparture: boolean }[] = [];
-    let date = res.arrivalDate > bd ? res.arrivalDate : bd;
-    for (let guard = 0; nights.length < q.nights && guard < 400; guard++, date = addDay(date)) {
+    // Paid through a date inside the stay (set when a payment was taken): an extension starts there.
+    const due = res.nextPaymentDue;
+    const extending = !!due && due > res.arrivalDate && due < res.departureDate;
+    const from = q.from ?? (extending ? due! : res.arrivalDate);
+    const to = q.to ?? res.departureDate;
+    if (to > res.departureDate) throw new HttpError(400, `Next payment due can't be after the departure date (${res.departureDate}). Extend the stay first.`);
+    if (to <= from) throw new HttpError(400, "The pay-through date must be after the start date.");
+
+    const nights: { date: string; rateCents: number; taxCents: number; exempt: boolean; exemptReason: string | null; beforeFrom: boolean }[] = [];
+    for (let date = res.arrivalDate > bd ? res.arrivalDate : bd; date < to && (!q.nights || nights.filter((n) => !n.beforeFrom).length < q.nights); date = addDay(date)) {
       if (posted.has(`room:${id}:${date}`)) continue;
-      const afterDeparture = date >= res.departureDate;
-      const rateCents = afterDeparture ? lastRate : rateOn.get(date) ?? lastRate;
+      const rateCents = rateOn.get(date) ?? lastRate;
       const [t] = await withTax(db, auth.propertyId, [{ date, rateCents }], nightsBetween(res.arrivalDate, date).length, res);
-      nights.push({ date, rateCents, taxCents: t!.taxCents, exempt: t!.taxes.length === 0 && t!.exempt.length > 0, exemptReason: t!.exemptReason, afterDeparture });
+      nights.push({ date, rateCents, taxCents: t!.taxCents, exempt: t!.taxes.length === 0 && t!.exempt.length > 0, exemptReason: t!.exemptReason, beforeFrom: date < from });
     }
-    return { balanceCents, departureDate: res.departureDate, arrivalDate: res.arrivalDate, taxExempt: res.taxExempt, taxExemptReason: res.taxExemptReason, nights };
+    return {
+      balanceCents, arrivalDate: res.arrivalDate, departureDate: res.departureDate, nextPaymentDue: res.nextPaymentDue, extending, from, to,
+      taxExempt: res.taxExempt, taxExemptReason: res.taxExemptReason, nights,
+    };
   });
 
   // ---------------------------------------------------------------- Charges & corrections
@@ -186,12 +221,29 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   app.post("/folio-entries/:id/adjust", { preHandler: can("folio.adjust") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
-    const b = z.object({ amountCents: Money, reason: z.string().trim().min(3, "give a reason").max(300), idempotencyKey: Key }).parse(req.body);
+    const b = z.object({
+      amountCents: Money, reason: z.string().trim().min(3, "give a reason").max(300), idempotencyKey: Key,
+      /** Also send the money back to the card this folio was paid with (a card refund on that payment). */
+      refundToPaymentId: z.uuid().optional(),
+    }).parse(req.body);
     const bd = await bdOf(auth);
-    return db.transaction(async (tx) => {
+    // Check the card refund can happen before taking anything off.
+    let refundTo: typeof s.paymentTransactions.$inferSelect | null = null;
+    if (b.refundToPaymentId) {
+      if (!auth.permissions.has("folio.refund")) throw new HttpError(403, "You can't refund payments");
+      const [entry] = await db.select({ folioId: s.folioEntries.folioId }).from(s.folioEntries).where(and(eq(s.folioEntries.id, id), eq(s.folioEntries.propertyId, auth.propertyId)));
+      const [p] = await db.select().from(s.paymentTransactions).where(and(eq(s.paymentTransactions.id, b.refundToPaymentId), eq(s.paymentTransactions.propertyId, auth.propertyId)));
+      if (!entry || !p || p.folioId !== entry.folioId || p.method !== "card" || p.status !== "approved" || p.purpose !== "folio" || !["sale", "capture"].includes(p.type)) {
+        throw new HttpError(400, "That card payment isn't on this folio");
+      }
+      const left = await refundableCents(db, p.id);
+      if (left < b.amountCents) throw new HttpError(400, `Only ${(left / 100).toFixed(2)} can still go back to ${cardLabel(p.cardBrand, p.cardLast4)}`);
+      refundTo = p;
+    }
+    const adjusted = await db.transaction(async (tx) => {
       const [e] = await tx.select().from(s.folioEntries).where(and(eq(s.folioEntries.id, id), eq(s.folioEntries.propertyId, auth.propertyId)));
       if (!e) throw new HttpError(404, "Entry not found");
-      if (await postedKey(tx, auth.propertyId, `adjust:${b.idempotencyKey}`)) return { ok: true, duplicate: true };
+      if (await postedKey(tx, auth.propertyId, `adjust:${b.idempotencyKey}`)) return { ok: true, duplicate: true, taxCents: 0, folioId: e.folioId };
       if (!["room", "fee", "incidental"].includes(e.kind) || e.reversesEntryId || e.amountCents <= 0) throw new HttpError(400, "Only room nights and charges can be adjusted");
       const [folio] = await tx.select().from(s.folios).where(eq(s.folios.id, e.folioId));
       requireOpen(folio!);
@@ -203,10 +255,10 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         description: `Adjustment: ${e.description} (${b.reason})`, amountCents: -b.amountCents, businessDate: bd, stayDate: e.stayDate,
         reversesEntryId: e.id, postingKey: `adjust:${b.idempotencyKey}`, postedBy: auth.user.id,
       });
-      if (!adj) return { ok: true, duplicate: true };
+      if (!adj) return { ok: true, duplicate: true, taxCents: 0, folioId: e.folioId };
 
       let taxCents = 0;
-      if (e.kind === "room" && e.stayDate) {
+      if (e.kind === "room" && e.stayDate && (await adminSetting(tx, auth.propertyId, "taxes")).autoAdjustTaxes) {
         const taxes = await tx.select().from(s.folioEntries).where(and(eq(s.folioEntries.folioId, e.folioId), eq(s.folioEntries.kind, "tax"),
           eq(s.folioEntries.stayDate, e.stayDate), sql`${s.folioEntries.reversesEntryId} is null`));
         for (const t of taxes) {
@@ -224,9 +276,24 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
           taxCents += share;
         }
       }
-      await writeAudit(tx, audit(auth, req, "folio.entry_adjusted", e.folioId, { entryId: e.id, amountCents: b.amountCents, taxCents, reason: b.reason }));
-      return { ok: true, taxCents };
+      await writeAudit(tx, audit(auth, req, "folio.entry_adjusted", e.folioId, { entryId: e.id, amountCents: b.amountCents, taxCents, reason: b.reason, refundToPaymentId: refundTo?.id ?? null }));
+      return { ok: true, duplicate: false, taxCents, folioId: e.folioId };
     });
+    if (!refundTo || adjusted.duplicate) return adjusted;
+
+    // The adjustment (and its tax) goes back to the card, as far as that payment allows.
+    const total = Math.min(b.amountCents + adjusted.taxCents, await refundableCents(db, refundTo.id));
+    const txn = await runPayment(db, processor, actor(auth, req), {
+      folioId: adjusted.folioId, type: "refund", method: "card", purpose: "folio", amountCents: total, idempotencyKey: `${b.idempotencyKey}:refund`,
+      businessDate: bd, cardBrand: refundTo.cardBrand, cardLast4: refundTo.cardLast4, parent: refundTo, reason: b.reason,
+      folioEntry: { kind: "refund", code: payCode("card"), description: `Refund ${cardLabel(refundTo.cardBrand, refundTo.cardLast4)} (adjustment: ${b.reason})`, signedCents: total },
+    }, (tx, t) => writeAudit(tx, audit(auth, req, "payment.refunded", adjusted.folioId, { paymentId: t.id, originalId: refundTo!.id, amountCents: total, reason: b.reason, fromAdjustment: id })));
+    // The adjustment stays either way; if the card refund didn't go through, the money is a credit on the folio.
+    return {
+      ...adjusted, refund: { status: txn.status, amountCents: total, card: cardLabel(refundTo.cardBrand, refundTo.cardLast4), paymentId: txn.id },
+      message: txn.status === "approved" ? `Adjusted and ${(total / 100).toFixed(2)} refunded to ${cardLabel(refundTo.cardBrand, refundTo.cardLast4)}`
+        : `Adjusted, but the refund to ${cardLabel(refundTo.cardBrand, refundTo.cardLast4)} was ${txn.status}. The money is a credit on the folio.`,
+    };
   });
 
   /** Moves money owed from this folio to another guest's folio (e.g. one guest pays for a friend's room). */
@@ -278,18 +345,48 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
     const b = z.discriminatedUnion("method", [
-      z.object({ method: z.literal("card"), amountCents: Money, idempotencyKey: Key, ...Card, useAuthorizationId: z.uuid().optional() }),
-      z.object({ method: z.literal("cash"), amountCents: Money, idempotencyKey: Key }),
-      z.object({ method: z.literal("check"), amountCents: Money, idempotencyKey: Key, checkNumber: z.string().trim().max(30).optional() }),
+      z.object({
+        method: z.literal("card"), amountCents: Money, idempotencyKey: Key, cardBrand: Card.cardBrand, cardLast4: Card.cardLast4.optional(),
+        useAuthorizationId: z.uuid().optional(), paysThrough: IsoDate.optional(), reference: Reference,
+        /** terminal = card present on the station's Shift4 terminal; on_file = saved card (token). Omitted = older API: brand + last 4 given. */
+        entry: z.enum(["terminal", "on_file"]).optional(),
+        paymentMethodId: z.uuid().optional(),
+        /** Test terminal only: which test card is "tapped" (0002 declines, 0119 no answer). */
+        testCardLast4: Card.cardLast4.optional(),
+      }),
+      z.object({ method: z.literal("cash"), amountCents: Money, idempotencyKey: Key, paysThrough: IsoDate.optional(), reference: Reference }),
+      z.object({ method: z.literal("check"), amountCents: Money, idempotencyKey: Key, checkNumber: z.string().trim().max(30).optional(), paysThrough: IsoDate.optional(), reference: Reference }),
     ]).parse(req.body);
     const folio = await loadFolio(auth, id);
     requireOpen(folio);
+    // From the payment calculator: this payment covers the stay up to this date.
+    let paysFor: { id: string; departureDate: string; nextPaymentDue: string | null } | null = null;
+    if (b.paysThrough) {
+      if (!folio.reservationId) throw new HttpError(400, "This folio isn't a guest stay");
+      const [r] = await db.select({ id: s.reservations.id, departureDate: s.reservations.departureDate, nextPaymentDue: s.reservations.nextPaymentDue }).from(s.reservations)
+        .where(and(eq(s.reservations.id, folio.reservationId), eq(s.reservations.propertyId, auth.propertyId)));
+      if (!r) throw new HttpError(404, "Reservation not found");
+      if (b.paysThrough > r.departureDate) throw new HttpError(400, `Next payment due can't be after the departure date (${r.departureDate}). Extend the stay first.`);
+      paysFor = r;
+    }
     const bd = await bdOf(auth);
     const shift = b.method === "cash" ? await cashShiftOrFail(auth) : null;
 
     let parent = null;
     let type: "sale" | "capture" | "cash" | "check" = b.method === "card" ? "sale" : b.method;
-    let brand = b.method === "card" ? b.cardBrand : null, last4 = b.method === "card" ? b.cardLast4 : null;
+    let brand: string | null = b.method === "card" ? b.cardBrand : null, last4: string | null = b.method === "card" ? b.cardLast4 ?? null : null;
+    let saved: { id: string; token: string } | null = null;
+    if (b.method === "card" && b.entry === "on_file" && !b.useAuthorizationId) {
+      if (!b.paymentMethodId) throw new HttpError(400, "Choose the card on file");
+      const [pm] = await db.select().from(s.paymentMethods).where(and(eq(s.paymentMethods.id, b.paymentMethodId), eq(s.paymentMethods.propertyId, auth.propertyId), eq(s.paymentMethods.isActive, true)));
+      if (!pm || (folio.guestId && pm.guestId !== folio.guestId)) throw new HttpError(404, "That card isn't on file for this guest");
+      saved = { id: pm.id, token: pm.processorToken }; brand = pm.brand; last4 = pm.last4;
+    } else if (b.method === "card" && b.entry === "terminal") {
+      // The terminal reads the card. The test terminal "reads" the chosen test card.
+      last4 = b.testCardLast4 ?? "4242";
+    } else if (b.method === "card" && !b.useAuthorizationId && !last4) {
+      throw new HttpError(400, "cardLast4: last 4 digits only");
+    }
     if (b.method === "card" && b.useAuthorizationId) {
       const auths = await openAuthorizations(db, id);
       const a = auths.find((x) => x.auth.id === b.useAuthorizationId);
@@ -297,12 +394,20 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       if (b.amountCents > a.remainingCents) throw new HttpError(400, `Only ${(a.remainingCents / 100).toFixed(2)} is left on that authorization`);
       parent = a.auth; type = "capture"; brand = a.auth.cardBrand as any; last4 = a.auth.cardLast4;
     }
-    const label = b.method === "card" ? `${type === "capture" ? "Card capture" : "Card payment"} ${cardLabel(brand, last4)}` : b.method === "cash" ? "Cash payment" : `Check payment${b.method === "check" && b.checkNumber ? ` #${b.checkNumber}` : ""}`;
-    const txn = await runPayment(db, processor, actor(auth), {
+    const how = b.method === "card" ? (saved ? " (card on file)" : b.entry === "terminal" ? " (terminal)" : "") : "";
+    const label = (b.method === "card" ? `${type === "capture" ? "Card capture" : "Card payment"} ${cardLabel(brand, last4)}${how}` : b.method === "cash" ? "Cash payment" : `Check / money order${b.method === "check" && b.checkNumber ? ` #${b.checkNumber}` : ""}`)
+      + (b.reference ? ` · ref ${b.reference}` : "");
+    const txn = await runPayment(db, processor, actor(auth, req), {
       folioId: id, type, method: b.method, purpose: "folio", amountCents: b.amountCents, idempotencyKey: b.idempotencyKey, businessDate: bd,
-      cardBrand: brand, cardLast4: last4, parent, cashShiftId: shift?.id ?? null,
+      cardBrand: brand, cardLast4: last4, parent, cashShiftId: shift?.id ?? null, paymentMethod: saved, requireTerminal: b.method === "card" && b.entry === "terminal" && !parent,
       folioEntry: { kind: "payment", code: payCode(b.method), description: label, signedCents: -b.amountCents },
     }, (tx, t) => writeAudit(tx, audit(auth, req, "payment.taken", id, { paymentId: t.id, method: b.method, amountCents: b.amountCents, status: t.status })));
+    if (paysFor && b.paysThrough && txn.status === "approved" && paysFor.nextPaymentDue !== b.paysThrough) {
+      await db.transaction(async (tx) => {
+        await tx.update(s.reservations).set({ nextPaymentDue: b.paysThrough!, updatedAt: new Date() }).where(eq(s.reservations.id, paysFor!.id));
+        await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "reservation.next_payment_due_set", subjectType: "reservation", subjectId: paysFor!.id, before: { nextPaymentDue: paysFor!.nextPaymentDue }, after: { nextPaymentDue: b.paysThrough, paymentId: txn.id }, ipAddress: req.ip });
+      });
+    }
     return paymentReply(txn);
   });
 
@@ -312,10 +417,31 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const b = z.object({ amountCents: Money, idempotencyKey: Key, ...Card }).parse(req.body);
     const folio = await loadFolio(auth, id);
     requireOpen(folio);
-    const txn = await runPayment(db, processor, actor(auth), {
+    const txn = await runPayment(db, processor, actor(auth, req), {
       folioId: id, type: "authorization", method: "card", purpose: "folio", amountCents: b.amountCents, idempotencyKey: b.idempotencyKey,
       businessDate: await bdOf(auth), cardBrand: b.cardBrand, cardLast4: b.cardLast4, folioEntry: null,
     }, (tx, t) => writeAudit(tx, audit(auth, req, "payment.authorized", id, { paymentId: t.id, amountCents: b.amountCents })));
+    return paymentReply(txn);
+  });
+
+  /**
+   * Incremental authorization: raise an open card authorization (e.g. the stay
+   * is extended) on the same Shift4 invoice instead of a new, unrelated charge.
+   * TODO(SHIFT4-DOCS): confirm the lodging incremental flow with the API Analyst.
+   */
+  app.post("/payments/:id/increment", { preHandler: can("payment.take") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const b = z.object({ amountCents: Money, idempotencyKey: Key }).parse(req.body);
+    const [orig] = await db.select().from(s.paymentTransactions).where(and(eq(s.paymentTransactions.id, id), eq(s.paymentTransactions.propertyId, auth.propertyId)));
+    if (!orig || orig.type !== "authorization" || orig.status !== "approved" || orig.method !== "card" || !orig.folioId) throw new HttpError(400, "Only an approved card authorization on a folio can be increased");
+    const folio = await loadFolio(auth, orig.folioId);
+    requireOpen(folio);
+    if (!(await openAuthorizations(db, folio.id)).some((a) => a.auth.id === id)) throw new HttpError(409, "That authorization is no longer open");
+    const txn = await runPayment(db, processor, actor(auth, req), {
+      folioId: folio.id, type: "incremental_authorization", method: "card", purpose: "folio", amountCents: b.amountCents, idempotencyKey: b.idempotencyKey,
+      businessDate: await bdOf(auth), cardBrand: orig.cardBrand, cardLast4: orig.cardLast4, parent: orig, folioEntry: null,
+    }, (tx, t) => writeAudit(tx, audit(auth, req, "payment.authorization_increased", folio.id, { paymentId: t.id, authorizationId: id, amountCents: b.amountCents })));
     return paymentReply(txn);
   });
 
@@ -331,7 +457,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const folio = await loadFolio(auth, orig.folioId!);
     requireOpen(folio);
     const shift = orig.method === "cash" ? await cashShiftOrFail(auth) : null;
-    const txn = await runPayment(db, processor, actor(auth), {
+    const txn = await runPayment(db, processor, actor(auth, req), {
       folioId: folio.id, type: "refund", method: orig.method as any, purpose: "folio", amountCents: b.amountCents, idempotencyKey: b.idempotencyKey,
       businessDate: await bdOf(auth), cardBrand: orig.cardBrand, cardLast4: orig.cardLast4, parent: orig, cashShiftId: shift?.id ?? null, reason: b.reason,
       folioEntry: { kind: "refund", code: payCode(orig.method), description: `Refund ${orig.method === "card" ? cardLabel(orig.cardBrand, orig.cardLast4) : orig.method} (${b.reason})`, signedCents: b.amountCents },
@@ -353,7 +479,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     if (left !== orig.amountCents) throw new HttpError(409, "Part of this payment was already refunded or captured. Use Refund instead.");
     const onFolio = orig.type !== "authorization" && orig.purpose === "folio";
     if (onFolio) requireOpen(await loadFolio(auth, orig.folioId!));
-    const txn = await runPayment(db, processor, actor(auth), {
+    const txn = await runPayment(db, processor, actor(auth, req), {
       folioId: orig.folioId, type: "void", method: "card", purpose: orig.purpose as any, amountCents: orig.amountCents, idempotencyKey: b.idempotencyKey,
       businessDate: bd, cardBrand: orig.cardBrand, cardLast4: orig.cardLast4, parent: orig, reason: b.reason,
       folioEntry: onFolio ? { kind: "reversal", code: "PMT-CARD", description: `Void ${cardLabel(orig.cardBrand, orig.cardLast4)} (${b.reason})`, signedCents: orig.amountCents } : null,
@@ -381,7 +507,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const bd = await bdOf(auth);
     const dep = existing?.deposit ?? (await db.insert(s.securityDeposits).values({ propertyId: auth.propertyId, reservationId: id, requiredCents: amount }).returning())[0]!;
     const isCard = b.method === "card" || b.method === "card_auth";
-    const txn = await runPayment(db, processor, actor(auth), {
+    const txn = await runPayment(db, processor, actor(auth, req), {
       folioId: null, type: b.method === "card" ? "sale" : b.method === "card_auth" ? "authorization" : "cash",
       method: isCard ? "card" : "cash", purpose: "deposit", amountCents: amount, idempotencyKey: b.idempotencyKey,
       businessDate: bd, cardBrand: isCard ? b.cardBrand : null, cardLast4: isCard ? b.cardLast4 : null, cashShiftId: shift?.id ?? null, folioEntry: null,
@@ -405,7 +531,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   });
 
   const returnDeposit = async (auth: AuthContext, reservationId: string, key: string, req: FastifyRequest) =>
-    returnDepositNow(db, processor, actor(auth), reservationId, key, await bdOf(auth), () => cashShiftOrFail(auth),
+    returnDepositNow(db, processor, actor(auth, req), reservationId, key, await bdOf(auth), () => cashShiftOrFail(auth),
       (tx, amountCents, method) => writeAudit(tx, audit(auth, req, "deposit.returned", reservationId, { amountCents, method })));
 
   // ---------------------------------------------------------------- Cash drawer
@@ -430,23 +556,59 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     });
   });
 
+  /** Count and close a drawer. A difference beyond the tolerance needs a manager; a note when the rules ask for one. */
+  async function closeShift(tx: Db, auth: AuthContext, shift: typeof s.cashShifts.$inferSelect, b: { countedCashCents: number; note?: string | undefined }, ip: string, byManager: boolean) {
+    const { expectedCents } = await expectedCash(tx, shift);
+    const variance = b.countedCashCents - expectedCents;
+    const rules = await adminSetting(tx, auth.propertyId, "shiftClose");
+    if (variance !== 0) {
+      if (Math.abs(variance) > rules.toleranceCents && !auth.permissions.has("cash.variance")) throw new HttpError(403, `The drawer is ${variance > 0 ? "over" : "short"} by $${(Math.abs(variance) / 100).toFixed(2)}. Recount, or ask a manager to close it.`);
+      if (!b.note && (rules.requireNoteForAnyDifference || Math.abs(variance) > rules.toleranceCents)) throw new HttpError(400, "Explain the difference in the note");
+    }
+    const [row] = await tx.update(s.cashShifts).set({
+      closedAt: new Date(), closedBy: auth.user.id, expectedCashCents: expectedCents, countedCashCents: b.countedCashCents, varianceCents: variance, varianceNote: b.note ?? null,
+    }).where(and(eq(s.cashShifts.id, shift.id), isNull(s.cashShifts.closedAt))).returning();
+    if (!row) throw new HttpError(409, "That drawer was already closed");
+    await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "cash.shift_closed", subjectType: "cash_shift", subjectId: shift.id, after: { expectedCents, countedCashCents: b.countedCashCents, varianceCents: variance, note: b.note ?? null, closedForUserId: byManager ? shift.userId : null }, ipAddress: ip });
+    return row;
+  }
+  const CloseBody = z.object({ countedCashCents: z.number().int().min(0).max(10_000_000), note: z.string().trim().max(300).optional() });
+
   app.post("/cash-shift/close", { preHandler: can("cash.shift") }, async (req) => {
     const auth = requireAuth(req);
-    const b = z.object({ countedCashCents: z.number().int().min(0).max(10_000_000), note: z.string().trim().max(300).optional() }).parse(req.body);
+    const b = CloseBody.parse(req.body);
     return db.transaction(async (tx) => {
       const shift = await openShiftFor(tx, auth.propertyId, auth.user.id);
       if (!shift) throw new HttpError(409, "Your drawer isn't open");
-      const { expectedCents } = await expectedCash(tx, shift);
-      const variance = b.countedCashCents - expectedCents;
-      if (variance !== 0) {
-        if (!auth.permissions.has("cash.variance")) throw new HttpError(403, `The drawer is ${variance > 0 ? "over" : "short"} by $${(Math.abs(variance) / 100).toFixed(2)}. Recount, or ask a manager to close it.`);
-        if (!b.note) throw new HttpError(400, "Explain the difference in the note");
-      }
-      const [row] = await tx.update(s.cashShifts).set({
-        closedAt: new Date(), closedBy: auth.user.id, expectedCashCents: expectedCents, countedCashCents: b.countedCashCents, varianceCents: variance, varianceNote: b.note ?? null,
-      }).where(eq(s.cashShifts.id, shift.id)).returning();
-      await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "cash.shift_closed", subjectType: "cash_shift", subjectId: shift.id, after: { expectedCents, countedCashCents: b.countedCashCents, varianceCents: variance, note: b.note ?? null }, ipAddress: req.ip });
-      return row;
+      return closeShift(tx, auth, shift, b, req.ip, false);
+    });
+  });
+
+  /**
+   * Someone else's open drawer (e.g. left open at shift change, blocking
+   * Night Audit): the night auditor or a manager counts and closes it.
+   */
+  const mayCloseOthers = (auth: AuthContext) => auth.permissions.has("night_audit.run") || auth.permissions.has("cash.variance");
+  app.get("/cash-shifts/:id", async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const [r] = await db.select({ shift: s.cashShifts, user: s.users.displayName }).from(s.cashShifts).innerJoin(s.users, eq(s.users.id, s.cashShifts.userId))
+      .where(and(eq(s.cashShifts.id, id), eq(s.cashShifts.propertyId, auth.propertyId)));
+    if (!r) throw new HttpError(404, "Drawer not found");
+    if (r.shift.userId !== auth.user.id && !mayCloseOthers(auth)) throw new HttpError(403, "You can only see your own drawer");
+    return { ...r.shift, userName: r.user, ...(await expectedCash(db, r.shift)) };
+  });
+  app.post("/cash-shifts/:id/close", async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const b = CloseBody.parse(req.body);
+    return db.transaction(async (tx) => {
+      const [shift] = await tx.select().from(s.cashShifts).where(and(eq(s.cashShifts.id, id), eq(s.cashShifts.propertyId, auth.propertyId))).for("update");
+      if (!shift || shift.closedAt) throw new HttpError(409, "That drawer isn't open");
+      const mine = shift.userId === auth.user.id;
+      if (!mine && !mayCloseOthers(auth)) throw new HttpError(403, "Only the night auditor or a manager can close someone else's drawer");
+      if (mine && !auth.permissions.has("cash.shift")) throw new HttpError(403, "You can't close drawers");
+      return closeShift(tx, auth, shift, b, req.ip, !mine);
     });
   });
 

@@ -1,0 +1,29 @@
+[Unit]
+Description=OnePMS hotel management
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=onepms
+Group=onepms
+WorkingDirectory=/opt/onepms
+Environment=HOME=/var/lib/onepms
+EnvironmentFile=/etc/onepms.env
+ExecStart=/opt/onepms/node_modules/.bin/tsx apps/api/src/main.ts
+Restart=always
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/onepms
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

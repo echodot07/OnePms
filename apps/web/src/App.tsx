@@ -2,11 +2,13 @@ import { flushSync } from "react-dom";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
-  RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, Wrench,
+  Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, Wrench,
 } from "lucide-react";
 import { api, longDate, type Me } from "./api";
-import { MeCtx, useMe, useToast } from "./ui";
-import { Login, Setup } from "./pages/Auth";
+import { MeCtx, useLoad, useMe, useToast } from "./ui";
+import { ForcedPasswordChange, Login, Setup, Signup, SuperAdminSetup } from "./pages/Auth";
+import { PlatformConsole } from "./pages/Platform";
+import { ChannelManager } from "./pages/ChannelManager";
 import { RoomRack } from "./pages/RoomRack";
 import { Settings } from "./pages/Settings";
 import { History } from "./pages/History";
@@ -22,6 +24,9 @@ import { Availability, RatesCalendar } from "./pages/Calendars";
 import { Import } from "./pages/Import";
 import { Bell } from "./pages/Bell";
 import { Dashboard } from "./pages/Dashboard";
+import { Settlement } from "./pages/Settlement";
+import { PhoneCapture } from "./pages/PhoneCapture";
+import { StationPicker } from "./pages/FrontDesk";
 
 type NavItem = { id: string; label: string; ico: ComponentType<{ size?: number; strokeWidth?: number }>; perm?: string; ready?: boolean; group?: string };
 
@@ -31,15 +36,16 @@ const NAV: NavItem[] = [
   { id: "reservations", label: "Reservations", ico: CalendarDays, ready: true, perm: "reservation.view" },
   { id: "availability", label: "Availability", ico: CalendarRange, ready: true, perm: "rate.view" },
   { id: "rates", label: "Rates & Restrictions", ico: BadgeDollarSign, ready: true, perm: "rate.view" },
-  { id: "channels", label: "Channel Manager", ico: RefreshCcw },
+  { id: "channels", label: "Channel Manager", ico: RefreshCcw, ready: true, perm: "rate.view" },
   { id: "guests", label: "Guests", ico: Users, ready: true, perm: "guest.view" },
   { id: "folios", label: "Folios & Payments", ico: Receipt, ready: true, perm: "folio.view" },
   { id: "housekeeping", label: "Housekeeping", ico: Sparkles, group: "Operations", ready: true, perm: "housekeeping.view" },
   { id: "maintenance", label: "Maintenance", ico: Wrench, ready: true, perm: "maintenance.view" },
   { id: "audit", label: "Night Audit", ico: MoonStar, ready: true, perm: "night_audit.run" },
   { id: "reports", label: "Reports", ico: ChartColumn, group: "Management", ready: true, perm: "report.view" },
+  { id: "settlement", label: "Settlement", ico: Landmark, ready: true, perm: "settlement.view" },
   { id: "import", label: "Jonas Import", ico: Upload, ready: true, perm: "data.import" },
-  { id: "settings", label: "Settings", ico: SettingsIcon, ready: true },
+  { id: "settings", label: "Administration", ico: SettingsIcon, ready: true },
   { id: "history", label: "Change History", ico: ScrollText, ready: true, perm: "audit_log.view" },
 ];
 
@@ -55,25 +61,36 @@ function useHashRoute() {
 }
 
 export function App() {
-  const [state, setState] = useState<"loading" | "setup" | "login" | "in">("loading");
+  const [state, setState] = useState<"loading" | "setup" | "superadmin-setup" | "login" | "signup" | "in">(window.location.hash.startsWith("#/signup") ? "signup" : "loading");
   const [me, setMe] = useState<Me | null>(null);
+  const [adminSetup, setAdminSetup] = useState(false);
+
+  // The phone's one-time capture page works without signing in.
+  const capture = window.location.hash.match(/^#\/capture\/([\w-]{40,50})$/);
 
   const load = useCallback(async () => {
     try {
       setMe(await api<Me>("GET", "/me"));
       setState("in");
     } catch {
-      const { needsSetup } = await api<{ needsSetup: boolean }>("GET", "/setup/status");
-      setState(needsSetup ? "setup" : "login");
+      const { needsSetup, needsSuperAdmin, hasUsers } = await api<{ needsSetup: boolean; needsSuperAdmin: boolean; hasUsers: boolean }>("GET", "/setup/status");
+      setAdminSetup(needsSuperAdmin);
+      // A brand-new server starts with the Super Admin; where hotel staff already exist, sign-in stays first.
+      setState((cur) => (cur === "signup" ? cur : needsSuperAdmin && !hasUsers ? "superadmin-setup" : needsSetup ? "setup" : "login"));
     }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (!capture && state !== "signup") load(); }, [load, capture]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (capture) return <PhoneCapture token={capture[1]!} />;
   if (state === "loading") return null;
+  if (state === "signup") return <Signup onBack={() => { window.location.hash = "#/"; setState("login"); load(); }} />;
+  if (state === "superadmin-setup") return <SuperAdminSetup onDone={load} />;
   if (state === "setup") return <Setup onDone={load} />;
-  if (state === "login" || !me) return <Login onDone={load} />;
+  if (state === "login" || !me) return <Login onDone={load} onSignup={() => { window.location.hash = "#/signup"; setState("signup"); }} onSuperAdminSetup={adminSetup ? () => setState("superadmin-setup") : undefined} />;
 
   const signOut = async () => { await api("POST", "/auth/logout", {}).catch(() => {}); setMe(null); setState("login"); };
+  if (me.mustChangePassword) return <ForcedPasswordChange onDone={load} onSignOut={signOut} />;
+  if (me.superAdmin) return <PlatformConsole me={me} onSignOut={signOut} />;
   if (me.mfaSetupRequired) return <ForcedMfaSetup name={me.user.displayName} onDone={load} onSignOut={signOut} />;
 
   const can = (p: string) => me.permissions.includes(p);
@@ -143,7 +160,8 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           </div>
           <div className="toptools">
             <button className="icon-btn" onClick={toggleDark} aria-label={dark ? "Light mode" : "Dark mode"} title={dark ? "Light mode" : "Dark mode"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
-            <span className="live-badge" title="Real database. SHR and Shift4 are not connected yet.">Live data · integrations off</span>
+            <CrsLight />
+            <StationPicker />
             <Bell />
             <div style={{ position: "relative" }}>
               <button className="avatar" onClick={() => setProfileOpen((v) => !v)} aria-label="Account">{initials}</button>
@@ -170,7 +188,9 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "guests" && can("guest.view") && <Guests sub={sub} />}
           {section === "availability" && can("rate.view") && <Availability tab={sub} />}
           {section === "rates" && can("rate.view") && <RatesCalendar />}
+          {section === "channels" && can("rate.view") && <ChannelManager />}
           {section === "import" && can("data.import") && <Import sub={sub} />}
+          {section === "settlement" && can("settlement.view") && <Settlement tab={sub} />}
           {section === "settings" && <Settings tab={sub} />}
           {section === "history" && can("audit_log.view") && <History />}
           {item && !item.ready && <ComingSoon label={item.label} />}
@@ -190,5 +210,18 @@ function ComingSoon({ label }: { label: string }) {
         It's still available in the demo (test prototype) while we build it.
       </div>
     </div>
+  );
+}
+
+/** Green = CRS (SHR) connected; red = offline. Changes wait in the queue until it's connected. */
+function CrsLight() {
+  const { data, reload } = useLoad<{ crs: string; connected: boolean; waiting: number; note: string }>("/crs/status");
+  useEffect(() => { const t = setInterval(reload, 60_000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!data) return null;
+  const tip = `${data.crs}: ${data.connected ? "online" : "offline"}. ${data.note}${data.waiting ? ` ${data.waiting} change${data.waiting === 1 ? "" : "s"} waiting to send.` : ""}`;
+  return (
+    <span className={`crs-light ${data.connected ? "on" : "off"}`} title={tip} aria-label={tip}>
+      <i /><span className="crs-text">CRS {data.connected ? "online" : "offline"}{!data.connected && data.waiting > 0 && <small> · {data.waiting} waiting</small>}</span>
+    </span>
   );
 }

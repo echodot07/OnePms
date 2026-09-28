@@ -118,9 +118,13 @@ describe("night audit reports", () => {
 
   it("Tax Exempt shows the tax not charged", async () => {
     const r = await report("tax-exempt", `from=${BD}&to=${BD}`);
-    const row = r.sections[0].rows[0];
-    assert.match(row.reason, /Manager: Government/);
-    assert.equal(row.notCharged, 1668);
+    const rows = r.sections[0].rows;
+    assert.match(rows[0].reason, /Manager: Government/);
+    assert.ok(rows.length > 1, "one line per tax code, like Jonas");
+    assert.equal(rows.reduce((a: number, x: any) => a + x.exempt, 0), 1668);
+    assert.equal(r.sections[0].totals.exempt, 1668);
+    assert.equal(r.sections[1].title, "Tax Code Summary");
+    assert.equal(r.sections[1].totals.exempt, 1668);
   });
 
   it("Managers Report and Tax Report", async () => {

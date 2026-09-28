@@ -15,7 +15,11 @@ Property information:
 - Payments: Shift4
 - Current PMS during transition: Jonas Chorum
 
-## Current implementation
+## Update 2026-09-26: production app status
+
+The production app (`apps/api`, `apps/web`, `packages/db`) has replaced most of the prototype; see README "Built so far". Stations and devices, ID scanning, keys, signatures and documents, settlement, the Administration menu and night-audit archives are documented in `docs/devices-payments-documents.md`, including what is real, what is Test mode, and the vendor details still needed. The section below describes the original static prototype.
+
+## Current implementation (original prototype)
 
 This package is a responsive, single-page HTML/CSS/JavaScript prototype located at `dist/index.html`.
 

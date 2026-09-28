@@ -3,7 +3,7 @@
  * Every report has the same controls (date or date range), Print and CSV.
  */
 import { useEffect, useState } from "react";
-import { Download, FileText, Printer } from "lucide-react";
+import { Download, FileDown, FileText, Printer } from "lucide-react";
 import { Loading, useLoad, useMe } from "../ui";
 
 type Col = { key: string; label: string; type?: "text" | "money" | "int" | "pct" | "bool" };
@@ -41,12 +41,19 @@ export function AuditReports() {
   const [to, setTo] = useState(last);
   const [days, setDays] = useState("7");
   const [limit, setLimit] = useState("500");
+  const [source, setSource] = useState<"live" | "archive">("live");
+  const archive = useLoad<{ businessDate: string; versions: { version: number; createdAt: string; by: string | null }[] }[]>(source === "archive" ? "/reports/audit-archive" : null);
+  const [archDate, setArchDate] = useState<string | null>(null);
+  const [archVersion, setArchVersion] = useState<number | null>(null);
   if (!list) return <Loading error={error} />;
   const def = list.find((d) => d.id === id) ?? list[0]!;
   const qs = new URLSearchParams(def.period === "date" ? { date } : def.period === "range" ? { from, to } : {});
   if (def.id === "credit-limit") qs.set("limit", limit);
   if (def.id === "deposits" || def.id === "expiring-rates") qs.set("days", days);
-  const url = `/reports/audit/${def.id}?${qs.toString()}`;
+  const archDay = archive.data?.find((a) => a.businessDate === archDate) ?? archive.data?.[0];
+  const url = source === "archive" && archDay
+    ? `/reports/audit-archive/${archDay.businessDate}/${def.id}?${archVersion && archDay.versions.some((v) => v.version === archVersion) ? `version=${archVersion}` : ""}`
+    : `/reports/audit/${def.id}?${qs.toString()}`;
   const pick = (x: string) => { setId(x); save("auditReports.id", x); };
 
   const print = () => {
@@ -72,8 +79,17 @@ export function AuditReports() {
           <div className="field ar-picker"><label>Report</label>
             <select value={def.id} onChange={(e) => pick(e.target.value)}>{list.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}</select>
           </div>
-          {def.period === "date" && <div className="field sm"><label>Business date</label><input type="date" value={date} max={me.businessDate} onChange={(e) => e.target.value && setDate(e.target.value)} /></div>}
-          {def.period === "range" && <>
+          <div className="field sm"><label>Show</label>
+            <select value={source} onChange={(e) => setSource(e.target.value as "live" | "archive")}><option value="live">Live from the database</option><option value="archive">Archived at close day</option></select>
+          </div>
+          {source === "archive" && (!archive.data ? <span className="muted">Loading archive…</span> : !archive.data.length ? <span className="muted">Nothing archived yet. Reports are archived when a day is closed.</span> : <>
+            <div className="field sm"><label>Closed date</label>
+              <select value={archDay?.businessDate} onChange={(e) => { setArchDate(e.target.value); setArchVersion(null); }}>{archive.data.map((a) => <option key={a.businessDate}>{a.businessDate}</option>)}</select></div>
+            {archDay && archDay.versions.length > 1 && <div className="field sm"><label>Version</label>
+              <select value={archVersion ?? archDay.versions[0]!.version} onChange={(e) => setArchVersion(Number(e.target.value))}>{archDay.versions.map((v) => <option key={v.version} value={v.version}>v{v.version} · {new Date(v.createdAt).toLocaleString()}</option>)}</select></div>}
+          </>)}
+          {source === "live" && def.period === "date" && <div className="field sm"><label>Business date</label><input type="date" value={date} max={me.businessDate} onChange={(e) => e.target.value && setDate(e.target.value)} /></div>}
+          {source === "live" && def.period === "range" && <>
             <div className="field sm"><label>From</label><input type="date" value={from} max={me.businessDate} onChange={(e) => e.target.value && setFrom(e.target.value)} /></div>
             <div className="field sm"><label>To</label><input type="date" value={to} max={me.businessDate} onChange={(e) => e.target.value && setTo(e.target.value)} /></div>
           </>}
@@ -82,6 +98,7 @@ export function AuditReports() {
           <div className="ar-actions">
             <button className="btn" onClick={print}><Printer size={16} /> Print / PDF</button>
             <a className="btn" href={`/api${url}&format=csv`} download><Download size={16} /> CSV</a>
+            <a className="btn" href={`/api${url}&format=pdf`} download><FileDown size={16} /> PDF</a>
           </div>
         </div>
         <ReportView url={url} description={def.description} />

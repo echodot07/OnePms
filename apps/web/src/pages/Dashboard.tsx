@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, dollars } from "../api";
-import { Loading, Sheet, useDialog, useLoad, useMe, useToast } from "../ui";
-import { ArrowLeftFromLine, ArrowRightToLine, BedDouble, DollarSign, Footprints, Percent, Plus, RotateCw, X } from "lucide-react";
+import { Loading, Sheet, useDialog, useDnrGuard, useLoad, useMe, useToast } from "../ui";
+import { ArrowLeftFromLine, ArrowRightToLine, BedDouble, DollarSign, Footprints, Percent, Plus, RotateCw, Users, X } from "lucide-react";
 import { PayForm } from "./FolioPanel";
 import { addDays, searchLink } from "./Reservations";
 
@@ -19,6 +19,7 @@ export function Dashboard() {
   const [date, setDate] = useState(me.businessDate);
   const { data, error, reload } = useLoad<any>(`/dashboard?date=${date}`);
   const [checkout, setCheckout] = useState<any>(null);
+  const [inHouse, setInHouse] = useState(false);
   useEffect(() => { const t = setInterval(reload, 60_000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -28,6 +29,7 @@ export function Dashboard() {
         <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
         <button className="btn sm" onClick={reload} title="Refresh" aria-label="Refresh"><RotateCw /></button>
         {date !== me.businessDate && <button className="btn sm" onClick={() => setDate(me.businessDate)}>Back to today</button>}
+        <button className="btn" onClick={() => setInHouse(true)}><Users /> In house</button>
         <span className="muted" style={{ marginLeft: "auto" }}>Business date {me.businessDate}</span>
         {can("reservation.create") && <>
           <a className="btn walkin-btn" href="#/reservations/walkin"><Footprints /> Walk-in</a>
@@ -38,6 +40,7 @@ export function Dashboard() {
         <Tiles t={data.tiles} date={data.date} />
         <Arrivals data={data} onChanged={reload} />
         <Departures data={data} onCheckout={setCheckout} />
+        <Sheet open={inHouse} onClose={() => setInHouse(false)} wide>{inHouse && <InHouseList />}</Sheet>
       </>}
       <Sheet open={!!checkout} onClose={() => setCheckout(null)}>
         {checkout && <CheckoutSheet row={checkout} onDone={() => { setCheckout(null); reload(); }} />}
@@ -83,12 +86,21 @@ function Arrivals({ data, onChanged }: { data: any; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const rows = data.arrivals.filter((x: any) => matches(q, x));
 
+  const dnrGuard = useDnrGuard();
   const checkIn = async (x: any) => {
     const dirty = x.housekeepingStatus === "dirty" || x.housekeepingStatus === "in_progress";
     if (dirty && !(await dialog.confirm({ title: `Room ${x.roomNumber} isn't clean yet`, message: "Housekeeping hasn't finished this room. Check the guest in anyway?", ok: "Check in anyway" }))) return;
     setBusy(x.id);
-    try { await api("POST", `/reservations/${x.id}/check-in`, { allowDirty: dirty }); toast(`${x.firstName} ${x.lastName} checked in to ${x.roomNumber}`); onChanged(); }
-    catch (e: any) { toast(e.message, "error"); } finally { setBusy(null); }
+    try {
+      const r = await dnrGuard((ack) => api("POST", `/reservations/${x.id}/check-in`, { allowDirty: dirty, ...(ack ? { dnrAcknowledged: true } : {}) }));
+      if (r !== null) { toast(`${x.firstName} ${x.lastName} checked in to ${x.roomNumber}`); onChanged(); }
+    }
+    catch (e: any) {
+      const need = e?.data?.paymentNeeded;
+      if (need) {
+        if (await dialog.confirm({ title: "💳 Payment needed before check-in", message: <p>{need.message}</p>, ok: "Take payment", cancel: "Not now" })) window.location.hash = `#/reservations/${x.id}?pay=${need.neededCents}`;
+      } else toast(e.message, "error");
+    } finally { setBusy(null); }
   };
 
   return (
@@ -100,7 +112,7 @@ function Arrivals({ data, onChanged }: { data: any; onChanged: () => void }) {
           {!rows.length && <tr><td colSpan={6} className="muted">{q ? "No matches." : "No arrivals left."}</td></tr>}
           {rows.map((x: any) => (
             <tr key={x.id} className="clickable" onClick={() => open(x.id)}>
-              <td><b>{x.lastName}</b>{x.arrivalDate < data.date && <span className="pill orange" style={{ marginLeft: 6 }}>Late, due {x.arrivalDate}</span>}</td>
+              <td><b>{x.lastName}</b>{x.isTest && <span className="test-badge" title="SHR mock test reservation. Not counted in any number.">Test</span>}{x.arrivalDate < data.date && <span className="pill orange" style={{ marginLeft: 6 }}>Late, due {x.arrivalDate}</span>}</td>
               <td>{x.firstName}</td>
               <td>{x.roomNumber ?? <span className="pill orange">Unassigned</span>}</td>
               <td>{x.roomTypeCode}</td>
@@ -133,7 +145,7 @@ function Departures({ data, onCheckout }: { data: any; onCheckout: (row: any) =>
             const due = x.checkout?.dueCents ?? null;
             return (
               <tr key={x.id} className="clickable" onClick={() => open(x.id)}>
-                <td><b>{x.lastName}</b>{x.departureDate < data.date && <span className="pill red" style={{ marginLeft: 6 }}>Overdue, was {x.departureDate}</span>}</td>
+                <td><b>{x.lastName}</b>{x.isTest && <span className="test-badge" title="SHR mock test reservation. Not counted in any number.">Test</span>}{x.departureDate < data.date && <span className="pill red" style={{ marginLeft: 6 }}>Overdue, was {x.departureDate}</span>}</td>
                 <td>{x.firstName}</td>
                 <td>{x.roomNumber}</td>
                 <td style={{ textAlign: "right" }} className={due > 0 ? "amt-due" : due < 0 ? "amt-credit" : ""}>
@@ -203,7 +215,7 @@ function CheckoutSheet({ row, onDone }: { row: any; onDone: () => void }) {
       ) : p.payNowCents > 0 ? (
         can("payment.take") ? (
           <div className="inline-form">
-            <PayForm key={p.payNowCents} balance={p.payNowCents} auths={folio.data.authorizations} shiftOpen={folio.data.myShiftOpen} busy={busy}
+            <PayForm key={p.payNowCents} balance={p.payNowCents} folioBalance={folio.data.balanceCents} auths={folio.data.authorizations} cards={folio.data.cardsOnFile} shiftOpen={folio.data.myShiftOpen} busy={busy}
               title={`Collect ${dollars(p.payNowCents)}`} label={`Pay & Check Out`} onSave={payAndCheckOut} onCancel={onDone} />
           </div>
         ) : <div className="info-box warn-box">Balance due. You don't have permission to take payments.</div>
@@ -214,6 +226,32 @@ function CheckoutSheet({ row, onDone }: { row: any; onDone: () => void }) {
         </div>
       )}
       <p style={{ marginTop: 16 }}><a href={`#/reservations/${row.id}`}>Open the full reservation and folio →</a></p>
+    </div>
+  );
+}
+
+/** Everyone checked in right now: name, room, check-in and check-out. */
+function InHouseList() {
+  const { data, error } = useLoad<{ rows: any[] }>("/reservation-search?status=checked_in&sort=room&limit=1000");
+  const [q, setQ] = useState("");
+  const d = (x: string) => new Date(x + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric", year: "numeric" });
+  const rows = (data?.rows ?? []).filter((r) => !q || `${r.firstName} ${r.lastName} ${r.roomNumber ?? ""}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="sheet-form">
+      <div className="sheet-title-row"><h2>In house {data ? `(${data.rows.length})` : ""}</h2><input className="search-sm" placeholder="Find name or room" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
+      {!data ? <Loading error={error} /> : !rows.length ? <div className="empty-note">{q ? "No one matches." : "No guests are checked in."}</div> : (
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Room</th><th>First name</th><th>Last name</th><th>Check-in</th><th>Check-out</th><th style={{ textAlign: "right" }}>Balance</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.id} className="clickable" onClick={() => open(r.id)}>
+              <td><b>{r.roomNumber ?? "—"}</b> <small className="muted">{r.roomTypeCode}</small></td>
+              <td>{r.firstName}</td><td><b>{r.lastName}</b></td>
+              <td>{d(r.arrivalDate)}</td><td>{d(r.departureDate)}</td>
+              <td style={{ textAlign: "right" }} className={r.balanceCents > 0 ? "amt-owed" : r.balanceCents < 0 ? "amt-credit" : ""}>{dollars(r.balanceCents)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
     </div>
   );
 }

@@ -66,7 +66,8 @@ export const reservationSearchRoutes = (ctx: Ctx): FastifyPluginAsync => async (
     const folioSql = sql<string | null>`(select f.folio_number from folios f where f.reservation_id = ${r.id} order by f.created_at limit 1)`;
     const jonasFolioSql = sql<string | null>`(select e.details->>'jonasFolio' from reservation_events e where e.reservation_id = ${r.id} and e.event_type = 'imported' limit 1)`;
 
-    const w: (SQL | undefined)[] = [eq(r.propertyId, auth.propertyId)];
+    // Retired SHR mock test reservations never appear.
+    const w: (SQL | undefined)[] = [eq(r.propertyId, auth.propertyId), sql`${r.integrationEnvironment} is distinct from 'mock_removed'`];
     if (q.conf) {
       const c = like(q.conf);
       const by = { onepms: [ilike(r.confirmationNumber, c)], jonas: [ilike(r.legacyConfirmation, c)], shr: [ilike(r.crsConfirmation, c)] };
@@ -106,8 +107,8 @@ export const reservationSearchRoutes = (ctx: Ctx): FastifyPluginAsync => async (
     const order = q.dir === "desc" ? sql`${sortCol} desc nulls last` : sql`${sortCol} asc nulls last`;
 
     const rows = await db.select({
-      id: r.id, confirmationNumber: r.confirmationNumber, legacyConfirmation: r.legacyConfirmation, crsConfirmation: r.crsConfirmation,
-      status: r.status, lastName: g.lastName, firstName: g.firstName, vip: g.vipCode,
+      id: r.id, confirmationNumber: r.confirmationNumber, legacyConfirmation: r.legacyConfirmation, crsConfirmation: r.crsConfirmation, isTest: r.isTest,
+      status: r.status, guestId: g.id, lastName: g.lastName, firstName: g.firstName, vip: g.vipCode, isDoNotRent: g.isDoNotRent,
       arrivalDate: r.arrivalDate, departureDate: r.departureDate, payDue: r.nextPaymentDue, holdType: r.guaranteeType, paymentType: r.paymentType,
       roomNumber: s.rooms.number, roomTypeCode: s.roomTypes.code, ratePlanCode: s.ratePlans.code,
       rateCents: sql<number | null>`(select n.amount_cents from reservation_nightly_rates n where n.reservation_room_id = ${s.reservationRooms.id} and n.stay_date = ${tonight})`,

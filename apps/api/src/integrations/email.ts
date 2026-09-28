@@ -5,7 +5,7 @@
 import nodemailer from "nodemailer";
 
 export type SmtpConfig = { host: string; port: number; secure: boolean; user: string | null; password: string | null; from: string; fromName: string | null };
-export type MailMessage = { to: string[]; subject: string; html: string; text: string; attachments?: { filename: string; content: string }[] };
+export type MailMessage = { to: string[]; subject: string; html: string; text: string; attachments?: { filename: string; content: string | Buffer; contentType?: string }[] };
 export interface MailSender { send(cfg: SmtpConfig, msg: MailMessage): Promise<{ messageId: string }> }
 
 export const smtpSender: MailSender = {
@@ -19,7 +19,7 @@ export const smtpSender: MailSender = {
       const info = await transport.sendMail({
         from: cfg.fromName ? { name: cfg.fromName, address: cfg.from } : cfg.from,
         to: msg.to.join(", "), subject: msg.subject, html: msg.html, text: msg.text,
-        attachments: msg.attachments?.map((a) => ({ filename: a.filename, content: a.content, contentType: "text/csv; charset=utf-8" })),
+        attachments: msg.attachments?.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType ?? "text/csv; charset=utf-8" })),
       });
       return { messageId: info.messageId };
     } finally {

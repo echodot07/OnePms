@@ -10,3 +10,11 @@ out/
 data/
 exports/
 apps/web/dist/
+# Never commit keys, certificates or database backups
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+backups/

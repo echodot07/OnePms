@@ -10,6 +10,7 @@
  * Everything comes from the posted ledger, so it always matches the folios.
  */
 import { eq, sql } from "drizzle-orm";
+import { adminFromProperty, fiscalYearStart } from "./adminSettings.js";
 import * as s from "@onepms/db";
 import type { Db } from "@onepms/db";
 import { addDays, nightsBetween } from "./dates.js";
@@ -83,7 +84,7 @@ async function metrics(db: Db, pid: string, from: string, to: string, activeRoom
       count(*) filter (where departure_date between ${from} and ${to} and status = 'checked_out')::int as departures,
       count(*) filter (where departure_date between ${from} and ${to} and status = 'checked_out' and group_block_id is not null)::int as group_departures,
       count(*) filter (where arrival_date between ${from} and ${to} and status = 'no_show')::int as no_shows
-    from reservations where property_id = ${pid}`));
+    from reservations where property_id = ${pid} and not is_test`));
 
   const days = nightsBetween(from, to).length + 1;
   const totalRooms = activeRooms * days;
@@ -129,7 +130,7 @@ async function forecast(db: Db, pid: string, date: string, activeRooms: number) 
   const start = addDays(date, 1), end = addDays(date, 8);
   const stays = rowsOf(await db.execute(sql`
     select rr.id, r.arrival_date::text as arrival, r.departure_date::text as departure, rr.start_date::text as s, rr.end_date::text as e
-    from reservations r join reservation_rooms rr on rr.reservation_id = r.id and rr.state = 'active'
+    from reservations r join reservation_rooms rr on rr.reservation_id = r.id and rr.state = 'active' and not r.is_test
     where r.property_id = ${pid} and r.status in ('confirmed', 'checked_in') and rr.start_date < ${end} and rr.end_date > ${start}`));
   const rates = stays.length ? rowsOf(await db.execute(sql`
     select nr.reservation_room_id as id, nr.stay_date::text as d, nr.amount_cents as c
@@ -138,7 +139,7 @@ async function forecast(db: Db, pid: string, date: string, activeRooms: number) 
   const rate = new Map(rates.map((r: any) => [`${r.id}|${r.d}`, n(r.c)]));
   const deps = rowsOf(await db.execute(sql`
     select departure_date::text as d, count(*)::int as c from reservations
-    where property_id = ${pid} and status in ('confirmed', 'checked_in') and departure_date >= ${start} and departure_date < ${end}
+    where property_id = ${pid} and not is_test and status in ('confirmed', 'checked_in') and departure_date >= ${start} and departure_date < ${end}
     group by departure_date`));
   const depBy = new Map(deps.map((r: any) => [r.d, n(r.c)]));
   return nightsBetween(start, end).map((d) => {
@@ -245,9 +246,10 @@ export async function buildAuditReport(db: Db, propertyId: string, date: string)
   const [rooms] = rowsOf(await db.execute(sql`select count(*)::int as c from rooms where property_id = ${propertyId} and is_active`));
   const activeRooms = n(rooms?.c);
   const ly = lastYear(date);
+  const fy = adminFromProperty(prop!, "fiscal").yearStartMonth;
   const periods = {
-    today: [date, date], ptd: [date.slice(0, 8) + "01", date], ytd: [date.slice(0, 5) + "01-01", date],
-    lyToday: [ly, ly], lyPtd: [ly.slice(0, 8) + "01", ly], lyYtd: [ly.slice(0, 5) + "01-01", ly],
+    today: [date, date], ptd: [date.slice(0, 8) + "01", date], ytd: [fiscalYearStart(date, fy), date],
+    lyToday: [ly, ly], lyPtd: [ly.slice(0, 8) + "01", ly], lyYtd: [fiscalYearStart(ly, fy), ly],
   } as const;
   const cols = {} as Record<keyof typeof periods, Metrics>;
   for (const [k, [from, to]] of Object.entries(periods) as [keyof typeof periods, readonly [string, string]][]) {

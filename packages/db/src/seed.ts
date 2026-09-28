@@ -5,6 +5,7 @@
 import { and, eq } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as s from "./schema/index.js";
+import { DEFAULT_TEMPLATES } from "./templates.js";
 
 type AnyDb = PgDatabase<PgQueryResultHKT, typeof s>;
 
@@ -51,7 +52,28 @@ export const PERMISSIONS: [code: string, description: string, requiresApproval?:
   ["settings.users", "Manage staff accounts and roles"],
   ["audit_log.view", "View the change history"],
   ["data.import", "Import data from Jonas Chorum", true],
+  ["guest.id_scan", "Scan guest IDs and approve the details"],
+  ["guest.id_view", "See ID images and full ID numbers"],
+  ["key.issue", "Make, update and cancel room keys"],
+  ["document.sign", "Collect guest signatures"],
+  ["document.templates", "Edit registration card, agreement, folio and receipt templates"],
+  ["settings.devices", "Set up stations, devices and interfaces"],
+  ["settlement.view", "View card settlement, batches and reconciliation"],
+  ["settlement.batch", "Close card batches", true],
+  ["settlement.reconcile", "Record processor and bank totals for batches", true],
+  ["integration.view", "View SHR interface status, activity and mapping errors"],
+  ["integration.retry", "Retry or ignore failed SHR messages"],
+  ["integration.logs", "See SHR message XML and test details (secrets masked)"],
+  ["integration.config", "Set up the SHR interface: environment, mappings, mock tests", true],
+  ["integration.credentials", "Enter or replace SHR passwords", true],
+  ["shift4.view", "View Shift4 status, payments, activity and errors"],
+  ["shift4.reconcile", "Check unknown card payments with Shift4; void partial approvals"],
+  ["shift4.logs", "See sanitized Shift4 requests and responses"],
+  ["shift4.config", "Set up Shift4: environment, Auth Token, devices, tests and certification", true],
 ];
+
+/** Integration settings, raw XML and passwords are Owner-only unless the owner gives them to a role. */
+const OWNER_ONLY = ["settings.users", "data.import", "integration.logs", "integration.config", "integration.credentials", "shift4.logs", "shift4.config"];
 
 const ALL = PERMISSIONS.map(([c]) => c);
 const pick = (...prefixes: string[]) =>
@@ -59,7 +81,7 @@ const pick = (...prefixes: string[]) =>
 
 export const ROLES: Record<string, string[]> = {
   Owner: ALL,
-  Manager: ALL.filter((c) => c !== "settings.users" && c !== "data.import"),
+  Manager: ALL.filter((c) => !OWNER_ONLY.includes(c)),
   "Front Desk": [
     "dashboard.view",
     ...pick("reservation"),
@@ -73,6 +95,9 @@ export const ROLES: Record<string, string[]> = {
     "housekeeping.view",
     "maintenance.view",
     "maintenance.update",
+    "guest.id_scan",
+    "key.issue",
+    "document.sign",
   ],
   Housekeeping: pick("housekeeping").concat("maintenance.view", "maintenance.update"),
   Maintenance: pick("maintenance").concat("housekeeping.view", "room.block"),
@@ -88,6 +113,11 @@ export const ROLES: Record<string, string[]> = {
     "night_audit.run",
     "report.view",
     "report.financial",
+    "guest.id_scan",
+    "key.issue",
+    "document.sign",
+    "settlement.view",
+    "settlement.batch",
   ],
 };
 
@@ -120,6 +150,23 @@ export const LOOKUPS: Record<string, [code: string, label: string][]> = {
   phone_type: [["MOBILE", "Mobile"], ["HOME", "Home"], ["WORK", "Work"]],
   opt_out_reason: [["REQUEST", "Guest request"], ["BOUNCED", "Email bounced"], ["OTHER", "Other"]],
   id_type: [["DL", "Driver's license"], ["STATEID", "State ID"], ["PASSPORT", "Passport"], ["MILITARY", "Military ID"]],
+  cancel_reason: [["PLANS", "Change of plans"], ["PRICE", "Found a better price"], ["DUP", "Duplicate booking"], ["HOTEL", "Hotel cancelled"], ["NOSHOWCC", "Card declined"], ["OTHER", "Other"]],
+  denial_reason: [["SOLDOUT", "Sold out"], ["PRICE", "Rate too high"], ["ROOMTYPE", "Room type not available"], ["LOS", "Length of stay restriction"], ["PETS", "Pet policy"], ["OTHER", "Other"]],
+  group_booking_method: [["ROOMING", "Rooming list"], ["CALLIN", "Guests call in"], ["LINK", "Booking link"]],
+  ooo_reason: [["MAINT", "Maintenance"], ["RENO", "Renovation"], ["PEST", "Pest treatment"], ["SMOKE", "Smoke treatment"], ["OWNER", "Owner hold"], ["OTHER", "Other"]],
+  common_area: [["LOBBY", "Lobby"], ["LAUNDRY", "Guest laundry"], ["FITNESS", "Fitness room"], ["HALLS", "Hallways"], ["PARKING", "Parking lot"], ["POOL", "Pool"]],
+  guarantee_policy: [["CC", "Guaranteed by credit card"], ["DEP", "Deposit required"], ["DB", "Direct bill approved"], ["6PM", "6 PM hold (not guaranteed)"]],
+  cancel_policy: [["24H", "Cancel 24 hours before arrival"], ["48H", "Cancel 48 hours before arrival"], ["NONREF", "Non-refundable"], ["30D", "Monthly stays: 30 days notice"]],
+  waitlist_priority: [["HIGH", "High"], ["NORMAL", "Normal"], ["LOW", "Low"]],
+  estimated_arrival: [["AM", "Before 12 PM"], ["EARLYPM", "12 PM – 3 PM"], ["PM", "3 PM – 6 PM"], ["EVE", "6 PM – 10 PM"], ["LATE", "After 10 PM"]],
+  tax_exempt_reason: [["GOV", "Government"], ["LONG", "Long stay (31+ nights)"], ["NONPROFIT", "Non-profit"], ["DIPLO", "Diplomatic"], ["OTHER", "Other (manager)"]],
+  accounting_group: [["ROOM", "Room revenue"], ["TAX", "Taxes"], ["FEES", "Fees & other revenue"], ["PAY", "Payments"], ["DEP", "Deposits"]],
+  hk_zone: [["F1", "Floor 1"], ["F2", "Floor 2"], ["F3", "Floor 3"]],
+  hk_plan: [["STAY7", "Stayover clean every 7 nights"], ["TOWEL", "Towel & trash every 3 nights"], ["DEEP", "Deep clean at checkout"]],
+  room_class: [["SUITE", "Studio suite"], ["ADA", "Accessible"], ["PREM", "Premium"]],
+  room_feature: [["KITCHEN", "Full kitchen"], ["SOFA", "Sofa bed"], ["ROLLIN", "Roll-in shower"], ["NOSMOKE", "Non-smoking"], ["PETOK", "Pet friendly"], ["VIEW", "Good view"]],
+  arc_partner: [],
+  loyalty_program: [],
 };
 
 /** Starting chart of accounts. Codes can be matched to the owner's accounting system later. */
@@ -154,8 +201,19 @@ export const TRANSACTION_CODES: { code: string; name: string; credit: string; ca
 
 export const LOOKUP_LISTS: Record<string, string> = {
   source: "Reservation sources", market: "Markets", vip: "VIP codes", hold_type: "Hold types",
-  payment_type: "Payment types", phone_type: "Phone types", opt_out_reason: "Opt-out reasons", id_type: "ID types",
+  payment_type: "Payment types", phone_type: "Phone types", opt_out_reason: "Email opt-out reasons", id_type: "ID types",
+  cancel_reason: "Cancellation reasons", denial_reason: "Denial (turn-away) reasons", group_booking_method: "Group booking methods",
+  ooo_reason: "Maintenance / out-of-order reasons", common_area: "Common areas", guarantee_policy: "Guarantee policies",
+  cancel_policy: "Cancellation policies", waitlist_priority: "Wait-list priorities", estimated_arrival: "Estimated arrival times",
+  tax_exempt_reason: "Tax-exempt reasons", accounting_group: "Accounting groups", hk_zone: "Housekeeping zones", hk_plan: "Housekeeping plans",
+  room_class: "Room classes", room_feature: "Room features", arc_partner: "ARC / IATA travel agency partners", loyalty_program: "Loyalty programs",
 };
+
+export const STATIONS: [code: string, name: string, location: string][] = [
+  ["FD1", "Front Desk 1", "Lobby, left"],
+  ["FD2", "Front Desk 2", "Lobby, right"],
+  ["BO", "Back Office", "Manager's office"],
+];
 
 /**
  * From Jonas Chorum tax setup (screenshot 2026-09-25). Total 22.238%.
@@ -202,10 +260,29 @@ export async function seed(db: AnyDb) {
 export async function ensureDefaults(db: AnyDb, propertyId: string) {
   await db.transaction(async (tx) => {
     // New permissions added in later versions; the Owner role always gets them all.
+    const known = new Set((await tx.select({ code: s.permissions.code }).from(s.permissions)).map((p) => p.code));
     await tx.insert(s.permissions).values(PERMISSIONS.map(([code, description, requiresApproval]) => ({ code, description, requiresApproval: !!requiresApproval }))).onConflictDoNothing();
     const [prop] = await tx.select({ org: s.properties.organizationId }).from(s.properties).where(eq(s.properties.id, propertyId));
     const [owner] = await tx.select().from(s.roles).where(and(eq(s.roles.organizationId, prop!.org), eq(s.roles.name, "Owner")));
     if (owner) await tx.insert(s.rolePermissions).values(PERMISSIONS.map(([code]) => ({ roleId: owner.id, permissionCode: code }))).onConflictDoNothing();
+    // A brand-new permission also goes to the standard roles that include it by default
+    // (only the first time it appears, so the owner's later changes are kept).
+    if (known.size) {
+      const fresh = PERMISSIONS.map(([c]) => c).filter((c) => !known.has(c));
+      for (const role of await tx.select().from(s.roles).where(eq(s.roles.organizationId, prop!.org))) {
+        const give = fresh.filter((c) => ROLES[role.name]?.includes(c));
+        if (give.length && role.name !== "Owner") await tx.insert(s.rolePermissions).values(give.map((permissionCode) => ({ roleId: role.id, permissionCode }))).onConflictDoNothing();
+      }
+    }
+
+    const stations = await tx.select({ id: s.stations.id }).from(s.stations).where(eq(s.stations.propertyId, propertyId));
+    if (!stations.length) await tx.insert(s.stations).values(STATIONS.map(([code, name, location]) => ({ propertyId, code, name, location })));
+
+    const templates = await tx.select({ kind: s.documentTemplates.kind }).from(s.documentTemplates).where(eq(s.documentTemplates.propertyId, propertyId));
+    for (const t of DEFAULT_TEMPLATES.filter((d) => !templates.some((x) => x.kind === d.kind))) {
+      const [row] = await tx.insert(s.documentTemplates).values({ propertyId, kind: t.kind, name: t.name }).returning();
+      await tx.insert(s.documentTemplateVersions).values({ templateId: row!.id, version: 1, content: t.content, note: "Starting template" });
+    }
 
     const plans = await tx.select().from(s.ratePlans).where(eq(s.ratePlans.propertyId, propertyId));
     const types = await tx.select().from(s.roomTypes).where(eq(s.roomTypes.propertyId, propertyId));
@@ -298,4 +375,27 @@ async function createHotel(db: AnyDb) {
 
     return { skipped: false as const, propertyId };
   });
+}
+
+/**
+ * A new, empty hotel for a customer who signed up with an access code:
+ * account + one property + the standard roles, permissions, stations,
+ * pick-lists, transaction codes and templates. Rooms, room types, rates and
+ * taxes are entered by the hotel.
+ */
+export async function provisionHotel(db: AnyDb, h: { name: string; code: string; timezone: string; city?: string | null; region?: string | null; planPriceCents?: number | null; accessCodeId?: string | null }) {
+  const out = await db.transaction(async (tx) => {
+    const [org] = await tx.insert(s.organizations).values({ name: h.name, planPriceCents: h.planPriceCents ?? null, accessCodeId: h.accessCodeId ?? null }).returning();
+    const [prop] = await tx.insert(s.properties).values({ organizationId: org!.id, code: h.code, name: h.name, timezone: h.timezone, city: h.city ?? null, region: h.region ?? null }).returning();
+    await tx.insert(s.permissions).values(PERMISSIONS.map(([code, description, requiresApproval]) => ({ code, description, requiresApproval: !!requiresApproval }))).onConflictDoNothing();
+    const roles: Record<string, string> = {};
+    for (const [name, codes] of Object.entries(ROLES)) {
+      const [role] = await tx.insert(s.roles).values({ organizationId: org!.id, name }).returning();
+      roles[name] = role!.id;
+      await tx.insert(s.rolePermissions).values(codes.map((permissionCode) => ({ roleId: role!.id, permissionCode })));
+    }
+    return { organizationId: org!.id, propertyId: prop!.id, ownerRoleId: roles.Owner! };
+  });
+  await ensureDefaults(db, out.propertyId);
+  return out;
 }

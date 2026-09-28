@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { BedDouble, ChevronDown, ChevronRight, Columns3, FileSpreadsheet, Footprints, Info, Plus, RotateCw } from "lucide-react";
-import { api, dollars } from "../api";
+import { api, dollars, downloadJonasCsv, jonasMoney } from "../api";
 import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { ReservationEditor } from "./ReservationEditor";
 
@@ -139,7 +139,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
   const sourceLabel = (c: string | null) => (c ? opts?.source?.find((x: any) => x.code === c)?.label ?? c : "");
   const COLS: Col[] = useMemo(() => [
     { key: "conf", label: "Confirmation", show: true, val: (r) => r.confirmationNumber,
-      cell: (r) => <><b>{r.legacyConfirmation ? `PMS ${r.legacyConfirmation}` : r.confirmationNumber}</b>{r.crsConfirmation && <small className="muted" style={{ display: "block" }}>SHR {r.crsConfirmation}</small>}{r.legacyConfirmation && <small className="muted" style={{ display: "block" }}>{r.confirmationNumber}</small>}</> },
+      cell: (r) => <><b>{r.legacyConfirmation ? `PMS ${r.legacyConfirmation}` : r.confirmationNumber}</b>{r.isTest && <span className="test-badge">Test reservation</span>}{r.crsConfirmation && <small className="muted" style={{ display: "block" }}>SHR {r.crsConfirmation}</small>}{r.legacyConfirmation && <small className="muted" style={{ display: "block" }}>{r.confirmationNumber}</small>}</> },
     { key: "guest", label: "Guest", show: true, wrap: true, val: (r) => `${r.lastName}, ${r.firstName}`,
       cell: (r) => <><b>{r.lastName}</b>, {r.firstName}{r.sharers && <small className="muted" style={{ display: "block" }}>+ {r.sharers}</small>}</> },
     { key: "last", label: "Last Name", show: false, val: (r) => r.lastName },
@@ -172,7 +172,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
   const [hidden, setHidden] = useState<Set<string>>(() => new Set(load("resSearch.hidden2", COLS.filter((c) => !c.show).map((c) => c.key).join(",")).split(",").filter(Boolean)));
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const [preAssign, setPreAssign] = useState(false);
-  const { can } = useMe();
+  const { me, can } = useMe();
   const cols = COLS.filter((c) => !hidden.has(c.key));
   const toggle = (k: string) => { const n = new Set(hidden); n.has(k) ? n.delete(k) : n.add(k); setHidden(n); save("resSearch.hidden2", [...n].join(",")); };
 
@@ -188,12 +188,11 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
   const exportCsv = () => {
     const safe = (v: unknown) => { const t = String(v ?? ""); const x = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
     const money = (c: Col, r: any) => (c.key === "bal" ? (r.balanceCents / 100).toFixed(2) : c.key === "rate" ? `${r.ratePlanCode ?? ""}${r.rateCents != null ? ` ${(r.rateCents / 100).toFixed(2)}` : ""}` : c.key === "pay" ? [r.paymentType, r.payDue && `due ${r.payDue}`].filter(Boolean).join(" ") : c.key === "stay" ? `${r.arrivalDate} to ${r.departureDate}` : c.key === "room" ? [r.roomNumber, r.roomTypeCode].filter(Boolean).join(" ") : c.key === "conf" ? [r.confirmationNumber, r.legacyConfirmation && `PMS ${r.legacyConfirmation}`, r.crsConfirmation && `SHR ${r.crsConfirmation}`].filter(Boolean).join(" / ") : c.val(r));
-    const csv = [cols.map((c) => safe(c.label)).join(","), ...rows.map((r: any) => cols.map((c) => safe(money(c, r))).join(","))].join("\r\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
-    a.download = `reservations-${data?.businessDate ?? "export"}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    void safe;
+    downloadJonasCsv(`reservations-${data?.businessDate ?? "export"}.csv`, {
+      hotel: me.property.name, timezone: me.property.timezone, businessDate: data?.businessDate ?? me.businessDate, title: "Reservations",
+      columns: cols.map((c) => c.label), rows: rows.map((r: any) => cols.map((c) => (c.key === "bal" ? jonasMoney(r.balanceCents) : money(c, r)))),
+    });
   };
 
   return (

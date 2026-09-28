@@ -13,5 +13,14 @@ export const nightsBetween = (from: string, to: string) => {
   return out;
 };
 
-export const maxDate = (a: string, b: string) => (a > b ? a : b);
+/** The moment a hotel-local date and "HH:MM" happens, e.g. check-out 11:00 in America/Chicago. */
+export function localInstant(date: string, time: string, tz: string) {
+  const guess = new Date(`${date}T${time}:00Z`);
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(guess).map((x) => [x.type, x.value]));
+  const local = Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour!, +p.minute!);
+  return new Date(guess.getTime() - (local - guess.getTime()));
+}
+
+export const maxDate =(a: string, b: string) => (a > b ? a : b);
 export const minDate = (a: string, b: string) => (a < b ? a : b);

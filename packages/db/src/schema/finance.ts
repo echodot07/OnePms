@@ -214,6 +214,9 @@ export const paymentTransactions = pgTable(
     idempotencyKey: text("idempotency_key").notNull(),
     cardPresent: boolean("card_present").notNull().default(false),
     terminalId: text("terminal_id"),
+    /** Front-desk station and payment terminal (devices row) used, if any. */
+    stationId: uuid("station_id"),
+    deviceId: uuid("device_id"),
     processorReference: text("processor_reference"), // Shift4 invoice / transaction id
     authCode: text("auth_code"),
     responseCode: text("response_code"),
@@ -265,14 +268,50 @@ export const paymentTransactionUpdates = pgTable("payment_transaction_updates", 
 export const settlementBatches = pgTable("settlement_batches", {
   id: id(),
   propertyId: uuid("property_id").notNull().references(() => properties.id),
+  /** OnePMS batch number, 1, 2, 3 … per property. */
+  pmsBatchNumber: integer("pms_batch_number"),
   businessDate: date("business_date", { mode: "string" }).notNull(),
   processorBatchId: text("processor_batch_id"),
+  /** PMS totals when the batch was closed (sales + captures, refunds, voids). */
   expectedTotalCents: cents("expected_total_cents").notNull(),
+  grossSalesCents: cents("gross_sales_cents"),
+  refundsCents: cents("refunds_cents"),
+  voidsCents: cents("voids_cents"),
+  transactionCount: integer("transaction_count"),
   processorTotalCents: cents("processor_total_cents"),
   bankDepositCents: cents("bank_deposit_cents"),
-  status: text("status").notNull().default("open"), // open | submitted | settled | mismatch
+  bankDepositDate: date("bank_deposit_date", { mode: "string" }),
+  /** open | submitted | settled | mismatch (processor/bank differs) | held (night audit check: card transactions don't match the folios) */
+  status: text("status").notNull().default("open"),
+  mode: text("mode").notNull().default("simulate"),
+  closedBy: uuid("closed_by").references(() => users.id),
+  closedAt: tstz("closed_at"),
+  settledAt: tstz("settled_at"),
   reconciledBy: uuid("reconciled_by").references(() => users.id),
   reconciledAt: tstz("reconciled_at"),
+  /** Night audit check before settling: every card transaction matched against the folios and deposits. */
+  matchCheck: jsonb("match_check"),
+  createdAt: createdAt(),
+});
+
+/**
+ * Append-only reconciliation notes: what the processor and the bank said
+ * for a batch, and the difference against OnePMS. Recording a difference
+ * never changes a payment or folio.
+ */
+export const settlementReconciliations = pgTable("settlement_reconciliations", {
+  id: id(),
+  propertyId: uuid("property_id").notNull().references(() => properties.id),
+  batchId: uuid("batch_id").notNull().references(() => settlementBatches.id),
+  pmsTotalCents: cents("pms_total_cents").notNull(),
+  processorTotalCents: cents("processor_total_cents"),
+  bankDepositCents: cents("bank_deposit_cents"),
+  bankDepositDate: date("bank_deposit_date", { mode: "string" }),
+  processorDifferenceCents: cents("processor_difference_cents"),
+  bankDifferenceCents: cents("bank_difference_cents"),
+  source: text("source").notNull().default("manual"), // manual | processor_api
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id),
   createdAt: createdAt(),
 });
 

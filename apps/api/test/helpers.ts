@@ -2,22 +2,28 @@ process.env.LOG_LEVEL ??= "warn";
 import { connectPglite, seed, type Db } from "@onepms/db";
 import { buildApp } from "../src/app.js";
 import type { MailSender } from "../src/integrations/email.js";
+import type { PlatformMailer } from "../src/loginCode.js";
+import type { Transport } from "../src/integrations/shift4/client.js";
 
 export const OWNER_PW = "correct horse battery";
 
 /** Fresh in-memory hotel with an owner signed in. */
-export async function testHotel(businessDate?: string, opts: { mail?: MailSender } = {}) {
+export async function testHotel(businessDate?: string, opts: { mail?: MailSender; checkInPaymentRule?: boolean; shift4Transport?: Transport; shift4SandboxTransport?: Transport; emailLoginCode?: boolean; platformMailer?: PlatformMailer } = {}) {
   const db = (await connectPglite()) as unknown as Db;
   await seed(db);
-  const app = await buildApp({ db, setupCode: "SETUP123", ...(opts.mail ? { mail: opts.mail } : {}) });
+  const app = await buildApp({ db, setupCode: "SETUP123", emailLoginCode: !!opts.emailLoginCode, platformMailer: opts.platformMailer ?? null, ...(opts.mail ? { mail: opts.mail } : {}), ...(opts.shift4Transport ? { shift4Transport: opts.shift4Transport } : {}), ...(opts.shift4SandboxTransport ? { shift4SandboxTransport: opts.shift4SandboxTransport } : {}) });
   const pg = (db as any).$client;
+  // Most tests check guests in without paying first; the payment rule has its own tests.
+  if (!opts.checkInPaymentRule) {
+    await pg.query(`update properties set settings = coalesce(settings, '{}'::jsonb) || jsonb_build_object('admin', coalesce(settings->'admin', '{}'::jsonb) || '{"checkIn":{"minPaymentPercent":0}}'::jsonb)`);
+  }
   if (businessDate) {
     const [p] = (await pg.query(`select id from properties where code='WELHAZ'`)).rows;
     await pg.query(`insert into business_dates(property_id, "current_date") values($1,$2)`, [p.id, businessDate]);
   }
 
-  async function call(method: string, url: string, body?: unknown, cookie?: string) {
-    const headers: Record<string, string> = {};
+  async function call(method: string, url: string, body?: unknown, cookie?: string, extra: Record<string, string> = {}) {
+    const headers: Record<string, string> = { ...extra };
     if (cookie) headers.cookie = cookie;
     if (body !== undefined) headers["content-type"] = "application/json";
     const r = await app.inject({ method: method as any, url, headers, ...(body !== undefined ? { payload: JSON.stringify(body) } : {}) });

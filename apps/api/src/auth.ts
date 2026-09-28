@@ -55,6 +55,10 @@ export interface AuthContext {
   permissions: Set<string>;
   /** Hotel requires two-factor and this user hasn't set it up yet. */
   mfaSetupRequired: boolean;
+  /** OnePMS platform operator (no hotel). Hotel routes refuse this session; /platform routes need it. */
+  superAdmin?: boolean;
+  /** Set when an interface acts (e.g. { source: "SHR", messageId }); added to reservation events and the change history. */
+  origin?: Record<string, unknown>;
 }
 
 declare module "fastify" {
@@ -73,13 +77,18 @@ export async function loadAuth(db: Db, req: FastifyRequest): Promise<AuthContext
     .innerJoin(s.users, eq(s.users.id, s.sessions.userId))
     .where(and(eq(s.sessions.tokenHash, sha256(token)), isNull(s.sessions.revokedAt), gt(s.sessions.expiresAt, new Date())));
   if (!row || !row.user.isActive) return;
+  if (row.user.isSuperAdmin) {
+    return { sessionId: row.session.id, user: row.user, propertyId: "", roleName: "Super Admin", permissions: new Set<string>(), mfaSetupRequired: false, superAdmin: true };
+  }
 
   const [m] = await db
     .select({ propertyId: s.memberships.propertyId, roleId: s.roles.id, roleName: s.roles.name, mfaRequired: s.properties.mfaRequired })
     .from(s.memberships)
     .innerJoin(s.roles, eq(s.roles.id, s.memberships.roleId))
     .innerJoin(s.properties, eq(s.properties.id, s.memberships.propertyId))
-    .where(and(eq(s.memberships.userId, row.user.id), eq(s.memberships.isActive, true)));
+    .innerJoin(s.organizations, eq(s.organizations.id, s.properties.organizationId))
+    // A suspended hotel account can't be used, whatever sessions exist.
+    .where(and(eq(s.memberships.userId, row.user.id), eq(s.memberships.isActive, true), eq(s.organizations.status, "active")));
   if (!m) return;
 
   const perms = await db
@@ -98,13 +107,32 @@ export async function loadAuth(db: Db, req: FastifyRequest): Promise<AuthContext
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  /** `details` are sent with the error (e.g. the do-not-rent matches to show). */
+  constructor(public status: number, message: string, public details?: Record<string, unknown>) {
     super(message);
   }
 }
 
+/** The front-desk station this browser is set to (header x-onepms-station), if any. */
+export function stationOf(req: FastifyRequest | undefined): string | null {
+  const v = req?.headers["x-onepms-station"];
+  return typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
+}
+
+/** A signed-in hotel user (Super Admin sessions can't open a hotel). */
 export function requireAuth(req: FastifyRequest): AuthContext {
   if (!req.auth) throw new HttpError(401, "Please sign in");
+  if (req.auth.superAdmin) throw new HttpError(403, "Super Admin accounts manage OnePMS; they don't open a hotel.");
+  return req.auth;
+}
+/** Any signed-in user, hotel staff or Super Admin (sign-out, password, /me). */
+export function requireUser(req: FastifyRequest): AuthContext {
+  if (!req.auth) throw new HttpError(401, "Please sign in");
+  return req.auth;
+}
+export function requireSuperAdmin(req: FastifyRequest): AuthContext {
+  if (!req.auth) throw new HttpError(401, "Please sign in");
+  if (!req.auth.superAdmin) throw new HttpError(403, "Super Admin only");
   return req.auth;
 }
 

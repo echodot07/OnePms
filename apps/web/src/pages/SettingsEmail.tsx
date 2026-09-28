@@ -3,7 +3,7 @@
  * report after every Close day.
  */
 import { useEffect, useState, type FormEvent } from "react";
-import { Mail, Send } from "lucide-react";
+import { Mail, Plus, Send, X } from "lucide-react";
 import { api } from "../api";
 import { Field, Loading, Switch, useDialog, useLoad, useToast } from "../ui";
 
@@ -27,13 +27,27 @@ export function EmailTab() {
   const [f, setF] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (data) setF({ ...data.settings, recipientsText: data.settings.auditReportRecipients.join("\n"), smtpPassword: "" });
+    if (data) setF({ ...data.settings, emails: [...data.settings.auditReportRecipients], newEmail: "", smtpPassword: "", reports: { ...data.reports } });
   }, [data]);
   if (!f) return <Loading error={error} />;
 
   const set = (k: string) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const provider = PROVIDERS.find((p) => p.host && p.host === f.smtpHost) ?? PROVIDERS[2]!;
-  const recipients = String(f.recipientsText).split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  // Typed-but-not-added address counts too, so it isn't lost on Save.
+  const recipients: string[] = [...new Set([...f.emails, ...String(f.newEmail).split(/[\s,;]+/)].map((x: string) => x.trim().toLowerCase()).filter(Boolean))];
+  const addEmail = () => {
+    const add = String(f.newEmail).split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    if (!add.length) return;
+    const bad = add.find((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    if (bad) return toast(`"${bad}" isn't a valid email address`, "error");
+    setF({ ...f, emails: [...new Set([...f.emails, ...add])].slice(0, 20), newEmail: "" });
+  };
+  const toggleReport = (id: string, on: boolean) => {
+    const cur: string[] = f.reports.reports;
+    const next = on ? [...cur, id] : cur.filter((x) => x !== id);
+    if (!next.length) return toast("Keep at least one report", "error");
+    setF({ ...f, reports: { ...f.reports, reports: next } });
+  };
 
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -44,6 +58,7 @@ export function EmailTab() {
         smtpHost: f.smtpHost?.trim() || null, smtpPort: Number(f.smtpPort) || 587, smtpSecure: !!f.smtpSecure,
         smtpUser: f.smtpUser?.trim() || null, fromAddress: f.fromAddress?.trim() || null, fromName: f.fromName?.trim() || null,
         ...(f.smtpPassword ? { smtpPassword: f.smtpPassword } : {}),
+        reports: f.reports,
       });
       toast("Email settings saved");
       reload();
@@ -72,12 +87,40 @@ export function EmailTab() {
         <div className="form-section">
           <div className="switch-row">
             <Switch label="Email the night audit report" on={f.auditReportEnabled} onChange={(v) => setF({ ...f, auditReportEnabled: v })} />
-            <div><b>{f.auditReportEnabled ? "On" : "Off"}</b><small>Managers report (today, month, year and last year), 7-day forecast, department audit and recap, with CSV copies attached.</small></div>
+            <div><b>{f.auditReportEnabled ? "On" : "Off"}</b><small>Sends the reports ticked below to everyone in the list.</small></div>
           </div>
           <div className="form-grid" style={{ marginTop: 14 }}>
-            <Field label="Send to" wide hint="One email address per line (up to 20).">
-              <textarea rows={3} value={f.recipientsText} onChange={set("recipientsText")} placeholder={"owner@example.com\nmanager@example.com"} />
+            <Field label={`Send to (${f.emails.length} of 20)`} wide hint="Add as many addresses as you need, one at a time (or paste several separated by commas).">
+              <div className="email-chips">
+                {f.emails.map((x: string) => (
+                  <span key={x} className="email-chip">{x}<button type="button" aria-label={`Remove ${x}`} title="Remove" onClick={() => setF({ ...f, emails: f.emails.filter((y: string) => y !== x) })}><X size={13} /></button></span>
+                ))}
+                {!f.emails.length && <span className="muted">No one yet.</span>}
+              </div>
+              <div className="with-btn" style={{ maxWidth: 520, marginTop: 8 }}>
+                <input type="email" value={f.newEmail} placeholder="manager@example.com" onChange={set("newEmail")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addEmail(); } }} />
+                <button type="button" className="btn" disabled={!String(f.newEmail).trim() || f.emails.length >= 20} onClick={addEmail}><Plus size={16} /> Add email</button>
+              </div>
             </Field>
+          </div>
+        </div>
+        <div className="form-section">
+          <h3>Reports to send <span>{f.reports.reports.length} picked</span></h3>
+          <div className="report-pick">
+            {data.reportChoices.map((c: any) => (
+              <label key={c.id} className="check" title={c.description}>
+                <input type="checkbox" checked={f.reports.reports.includes(c.id)} onChange={(e) => toggleReport(c.id, e.target.checked)} /> {c.title}
+              </label>
+            ))}
+          </div>
+          <div className="chk-row" style={{ marginTop: 12 }}>
+            <span className="muted">Attach reports as</span>
+            <label className="check"><input type="checkbox" checked={f.reports.attachPdf} onChange={(e) => setF({ ...f, reports: { ...f.reports, attachPdf: e.target.checked } })} /> PDF (printed layout)</label>
+            <label className="check"><input type="checkbox" checked={f.reports.attachCsv} onChange={(e) => setF({ ...f, reports: { ...f.reports, attachCsv: e.target.checked } })} /> CSV (Jonas layout)</label>
+          </div>
+          <div className="action-row" style={{ marginTop: 10 }}>
+            <button type="button" className="btn sm" onClick={() => setF({ ...f, reports: { ...f.reports, reports: data.reportChoices.map((c: any) => c.id) } })}>Pick all</button>
+            <button type="button" className="btn sm" onClick={() => setF({ ...f, reports: { ...f.reports, reports: ["summary"] } })}>Summary only</button>
           </div>
         </div>
       </div>

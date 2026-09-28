@@ -18,13 +18,22 @@ export function NightAudit() {
     catch (e: any) { toast(e.message, "error"); } finally { setSending(null); reload(); }
   };
   const ready = data.checks.every((c: any) => c.ok);
+  const open = data.checks.filter((c: any) => !c.ok);
 
   const close = async () => {
-    if (!(await dialog.confirm({ title: `Close ${data.businessDate}?`, message: "Room and tax are posted and the business date moves to the next day. This can't be undone.", ok: "Close day" }))) return;
+    const message = (
+      <>
+        <p>Room and tax are posted and the business date moves to the next day. This can't be undone.</p>
+        {open.length > 0 && <><p><b>Close day will also:</b></p><ul className="plain-list">{open.map((c: any) => <li key={c.key}>{c.items.length} × {c.then}</li>)}</ul></>}
+      </>
+    );
+    if (!(await dialog.confirm({ title: `Close ${data.businessDate}?`, message, ok: "Close day" }))) return;
     setBusy(true);
     try {
-      const r = await api<{ businessDate: string; reportEmail: string }>("POST", "/night-audit/close-day", {});
-      toast(`Day closed. Business date is now ${r.businessDate}.${r.reportEmail === "sending" ? " The report is being emailed." : ""}`);
+      const r = await api<{ businessDate: string; reportEmail: string; summary: any }>("POST", "/night-audit/close-day", {});
+      const x = r.summary ?? {};
+      const extra = [x.autoNoShows ? `${x.autoNoShows} no-show${x.autoNoShows === 1 ? "" : "s"}` : "", x.autoExtended ? `${x.autoExtended} kept one more night` : "", x.drawersAutoClosed ? `${x.drawersAutoClosed} drawer${x.drawersAutoClosed === 1 ? "" : "s"} closed (count ${x.drawersAutoClosed === 1 ? "it" : "them"})` : ""].filter(Boolean).join(" · ");
+      toast(`Day closed. Business date is now ${r.businessDate}.${extra ? ` ${extra}.` : ""}${r.reportEmail === "sending" ? " The report is being emailed." : ""}`);
       setTimeout(reload, 4000);
       reload();
       reloadMe();
@@ -38,7 +47,7 @@ export function NightAudit() {
   return (
     <>
       <PageHead eyebrow="Operations" title="Night Audit" sub={`Business date ${longDate(data.businessDate)}`}
-        actions={<button className="btn primary" disabled={!ready || busy} onClick={close}><Moon size={16} /> Close day</button>} />
+        actions={<button className="btn primary" disabled={busy} onClick={close}><Moon size={16} /> Close day</button>} />
       <div className="info-box" style={{ marginBottom: 18 }}>
         Close day posts room and tax for the <b>{data.inHouse}</b> in-house guest{data.inHouse === 1 ? "" : "s"}, writes the accounting journal,
         batches today's card payments (simulated), then moves to the next business date. Running it twice can't double-charge anyone.
@@ -50,22 +59,24 @@ export function NightAudit() {
         </small>
       </div>
       <div className="panel" style={{ marginBottom: 18 }}>
-        <div className="panel-head"><h2>Before closing</h2><span>{ready ? "All clear" : "Fix these first"}</span></div>
+        <div className="panel-head"><h2>Before closing</h2><span>{ready ? "All clear" : "Close day handles these, or fix them first"}</span></div>
         <div className="panel-body audit-steps">
           {data.checks.map((c: any) => (
             <div key={c.key} className="audit-step">
-              <div className={`step-ico ${c.ok ? "ok" : "bad"}`}>{c.ok ? "✓" : "!"}</div>
+              <div className={`step-ico ${c.ok ? "ok" : "warn"}`}>{c.ok ? "✓" : "!"}</div>
               <div>
                 <b>{c.label}</b>
+                {!c.ok && c.then && <small className="step-then">{c.then}</small>}
                 {!c.ok && (
                   <div className="step-items">
                     {c.items.map((i: any) => c.link === "reservation"
                       ? <a key={i.id} href={`#/reservations/${i.id}`}>{i.label}</a>
+                      : c.key === "drawers" ? <DrawerClose key={i.id} id={i.id} label={i.label} onClosed={reload} />
                       : <a key={i.id} href="#/folios">{i.label}</a>)}
                   </div>
                 )}
               </div>
-              <span className={`pill ${c.ok ? "green" : "red"}`}>{c.ok ? "OK" : `${c.items.length} open`}</span>
+              <span className={`pill ${c.ok ? "green" : "orange"}`}>{c.ok ? "OK" : `${c.items.length} open`}</span>
             </div>
           ))}
         </div>
@@ -96,5 +107,42 @@ export function NightAudit() {
         )}
       </div>
     </>
+  );
+}
+
+/** An open cash drawer blocking Close day: count it and close it right here. */
+function DrawerClose({ id, label, onClosed }: { id: string; label: string; onClosed: () => void }) {
+  const [open, setOpen] = useState(false);
+  const d = useLoad<any>(open ? `/cash-shifts/${id}` : null, [open]);
+  const [counted, setCounted] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  if (!open) return <div className="drawer-row"><span>{label}</span><button className="btn sm" onClick={() => setOpen(true)}>Count and close drawer</button></div>;
+  const diff = d.data && counted !== "" ? Math.round(Number(counted) * 100) - d.data.expectedCents : null;
+  const save = async () => {
+    setBusy(true);
+    try { await api("POST", `/cash-shifts/${id}/close`, { countedCashCents: Math.round(Number(counted) * 100), ...(note.trim() ? { note: note.trim() } : {}) }); toast("Drawer closed"); onClosed(); }
+    catch (e: any) { toast(e.message, "error"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="drawer-close">
+      <b>{label}</b>
+      {!d.data ? <Loading error={d.error} /> : (
+        <>
+          <span className="muted">Opened {new Date(d.data.openedAt).toLocaleString()} · cash expected in the drawer <b>{dollars(d.data.expectedCents)}</b></span>
+          <div className="drawer-close-row">
+            <label className="field"><span>Counted cash (USD)</span><input type="number" min="0" step="0.01" value={counted} onChange={(e) => setCounted(e.target.value)} autoFocus /></label>
+            <label className="field grow"><span>Note {diff ? "(required: explain the difference)" : "(optional)"}</span><input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} /></label>
+          </div>
+          {diff != null && <span className={diff === 0 ? "amt-credit" : "amt-owed"}>{diff === 0 ? "✓ Matches" : `${diff > 0 ? "Over" : "Short"} by ${dollars(Math.abs(diff))}`}</span>}
+          <div className="action-row">
+            <button className="btn primary" disabled={busy || counted === ""} onClick={save}>Close drawer</button>
+            <button className="btn" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

@@ -3,6 +3,7 @@ import * as s from "@onepms/db";
 import type { Db } from "@onepms/db";
 import { HttpError } from "../auth.js";
 import { nightsBetween } from "./dates.js";
+import { derivePrice, queueInventoryChange } from "./channels.js";
 
 // ---------------------------------------------------------------- Inventory
 
@@ -23,11 +24,21 @@ async function overbookLimit(tx: Db, propertyId: string) {
  * from `from` to `to`. Rows are locked, so two clerks can't both sell the
  * last room; the database CHECK constraint is the final backstop.
  */
-export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: string, from: string, to: string, delta: 1 | -1) {
+export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: string, from: string, to: string, delta: 1 | -1, opts: { force?: boolean } = {}) {
   const nights = nightsBetween(from, to);
   if (!nights.length) return;
   const { rows, limit } = await lockNights(tx, propertyId, roomTypeId, nights);
 
+  // The CRS gets the new counts for these nights (sent later by the background sender).
+  await queueInventoryChange(tx, propertyId, roomTypeId, from, to, delta > 0 ? "sold" : "released");
+
+  // Forced (night audit keeping a guest who didn't leave): the guest is already in the room, so allow an oversell.
+  if (delta > 0 && opts.force) {
+    await tx.update(s.roomTypeInventory)
+      .set({ sold: sql`${s.roomTypeInventory.sold} + 1`, overbookLimit: sql`greatest(${s.roomTypeInventory.overbookLimit}, ${s.roomTypeInventory.sold} + 1 - ${s.roomTypeInventory.physicalRooms} + ${s.roomTypeInventory.outOfOrder})`, updatedAt: new Date() })
+      .where(and(eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)));
+    return;
+  }
   if (delta > 0) {
     const full = rows.find((r) => r.sold + 1 > r.physicalRooms - r.outOfOrder + limit);
     if (full) throw new HttpError(409, `Sold out: no rooms of this type left on ${full.stayDate}.`);
@@ -98,6 +109,26 @@ export async function availability(db: Db, propertyId: string, arrival: string, 
   });
 }
 
+/**
+ * Rooms of one type still sellable on each night: the same rule as
+ * availability() (rooms − sold − out of order + overbooking allowance, so
+ * the overbooking switch is respected), capped by the channel allotment.
+ * This is what gets published to SHR.
+ */
+export async function sellableByNight(db: Db, propertyId: string, roomTypeId: string, nights: string[]) {
+  if (!nights.length) return [];
+  const limit = await overbookLimit(db, propertyId);
+  const physical = await sellableRooms(db, roomTypeId);
+  const inv = await db.select().from(s.roomTypeInventory)
+    .where(and(eq(s.roomTypeInventory.propertyId, propertyId), eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)));
+  return nights.map((date) => {
+    const row = inv.find((r) => r.stayDate === date);
+    let left = physical - (row?.sold ?? 0) - (row?.outOfOrder ?? 0) + limit;
+    if (row?.channelAllotment != null) left = Math.min(left, row.channelAllotment);
+    return { date, count: Math.max(0, left) };
+  });
+}
+
 const roomTypeCols = {
   id: s.roomTypes.id, code: s.roomTypes.code, name: s.roomTypes.name, maxOccupancy: s.roomTypes.maxOccupancy,
 };
@@ -119,11 +150,16 @@ export type Exemption = { taxExempt: boolean } | null | undefined;
  * Price for each night on a rate plan: a daily_rates row for that date if
  * set, else the plan's standard price for the room type.
  */
-export async function nightlyRates(db: Db, propertyId: string, roomTypeId: string, nights: string[], ratePlanId: string) {
+export async function nightlyRates(db: Db, propertyId: string, roomTypeId: string, nights: string[], ratePlanId: string): Promise<{ date: string; rateCents: number }[]> {
   const [type] = await db.select().from(s.roomTypes).where(and(eq(s.roomTypes.id, roomTypeId), eq(s.roomTypes.propertyId, propertyId)));
   if (!type) throw new HttpError(400, "Unknown room type");
   const [plan] = await db.select().from(s.ratePlans).where(and(eq(s.ratePlans.id, ratePlanId), eq(s.ratePlans.propertyId, propertyId)));
   if (!plan) throw new HttpError(400, "Unknown rate code");
+  // A linked rate (e.g. Expedia Weekly) is its parent's price that night ± the adjustment.
+  if (plan.parentRatePlanId) {
+    const base = await nightlyRates(db, propertyId, roomTypeId, nights, plan.parentRatePlanId);
+    return base.map((n) => ({ date: n.date, rateCents: derivePrice(n.rateCents, plan.derivedPercent, plan.derivedAmountCents) }));
+  }
   const [std] = await db.select().from(s.ratePlanPrices).where(and(eq(s.ratePlanPrices.ratePlanId, ratePlanId), eq(s.ratePlanPrices.roomTypeId, roomTypeId)));
   const daily = nights.length ? await db.select().from(s.dailyRates).where(and(
     eq(s.dailyRates.ratePlanId, ratePlanId), eq(s.dailyRates.roomTypeId, roomTypeId), inArray(s.dailyRates.stayDate, nights),
@@ -141,7 +177,13 @@ export type RatePlan = typeof s.ratePlans.$inferSelect;
 export async function ratePlansWithPrices(db: Db, propertyId: string) {
   const plans = await db.select().from(s.ratePlans).where(eq(s.ratePlans.propertyId, propertyId)).orderBy(asc(s.ratePlans.sortOrder), asc(s.ratePlans.code));
   const prices = plans.length ? await db.select().from(s.ratePlanPrices).where(inArray(s.ratePlanPrices.ratePlanId, plans.map((p) => p.id))) : [];
-  return plans.map((p) => ({ ...p, prices: Object.fromEntries(prices.filter((x) => x.ratePlanId === p.id).map((x) => [x.roomTypeId, x.nightlyCents])) }));
+  const own = (id: string) => Object.fromEntries(prices.filter((x) => x.ratePlanId === id).map((x) => [x.roomTypeId, x.nightlyCents]));
+  return plans.map((p) => {
+    const parent = p.parentRatePlanId ? plans.find((x) => x.id === p.parentRatePlanId) : null;
+    // Linked plans have no prices of their own: they follow the parent.
+    const list: Record<string, number> = parent ? Object.fromEntries(Object.entries(own(parent.id)).map(([t, c]) => [t, derivePrice(c, p.derivedPercent, p.derivedAmountCents)])) : own(p.id);
+    return { ...p, parentCode: parent?.code ?? null, prices: list };
+  });
 }
 
 /**

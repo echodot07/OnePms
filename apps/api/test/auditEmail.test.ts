@@ -183,3 +183,39 @@ describe("report after Close day", () => {
     assert.equal(outbox.length, before);
   });
 });
+
+describe("picking which reports go in the email", () => {
+  const { smtpPassword: _, ...rest } = SETTINGS;
+  it("offers the summary and every audit report; saves the pick with several addresses", async () => {
+    const put = await call("PUT", "/api/settings/email", {
+      ...rest, auditReportRecipients: ["a@example.com", "b@example.com", "c@example.com"],
+      reports: { reports: ["tax", "tax-exempt"], attachPdf: true, attachCsv: true },
+    }, owner);
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    const got = (await call("GET", "/api/settings/email", undefined, owner)).body;
+    assert.deepEqual(got.reports, { reports: ["tax", "tax-exempt"], attachPdf: true, attachCsv: true });
+    assert.equal(got.reportChoices.length, 21);
+    assert.deepEqual(got.settings.auditReportRecipients, ["a@example.com", "b@example.com", "c@example.com"]);
+  });
+
+  it("sends only the picked reports, as PDF and Jonas-layout CSV, to every address", async () => {
+    const before = outbox.length;
+    const r = await call("POST", `/api/night-audit/${BD}/email`, {}, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(outbox.length, before + 1);
+    const { msg } = outbox.at(-1)!;
+    assert.deepEqual(msg.to, ["a@example.com", "b@example.com", "c@example.com"]);
+    assert.deepEqual(msg.attachments?.map((a) => a.filename), [`tax-exempt-${BD}.csv`, `tax-exempt-${BD}.pdf`, `tax-${BD}.csv`, `tax-${BD}.pdf`], "in the Reports page order");
+    const csv = String(msg.attachments![0]!.content);
+    assert.match(csv, /^﻿HotelName,BusinessDateCaption,BusinessDateVal,PrintedCaption,PrintedValue/);
+    assert.match(csv, /Welcome Suites Hazelwood,Business Date:,"Thursday, September 24, 2026",Printed Date:/);
+    assert.equal((msg.attachments![1]!.content as Buffer).subarray(0, 4).toString(), "%PDF");
+    assert.ok(!msg.html.includes("Department Audit Recap"), "summary wasn't picked");
+    assert.ok(msg.html.includes("Tax Exempt"));
+  });
+
+  it("refuses unknown reports, or attachments with no format", async () => {
+    assert.equal((await call("PUT", "/api/settings/email", { ...rest, reports: { reports: ["nope"], attachPdf: true, attachCsv: true } }, owner)).status, 400);
+    assert.equal((await call("PUT", "/api/settings/email", { ...rest, reports: { reports: ["tax"], attachPdf: false, attachCsv: false } }, owner)).status, 400);
+  });
+});

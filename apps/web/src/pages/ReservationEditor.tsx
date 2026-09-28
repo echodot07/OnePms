@@ -3,10 +3,12 @@
  * toolbar, summary bar, stay details, guest info, billing, profiles, other names.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Plus, X } from "lucide-react";
+import { FileSignature, IdCard, KeyRound, Plus, X } from "lucide-react";
 import { api, dollars } from "../api";
-import { Loading, useDialog, useLoad, useMe, useToast } from "../ui";
+import { Loading, useDialog, useLoad, useMe, useToast, useDnrGuard } from "../ui";
 import { FolioPanel } from "./FolioPanel";
+import { StayGuests } from "./StayGuests";
+import { GuestIds, KeysSheet, ScanIdSheet, SignSheet, SignedDocs, printUrl, useKeyPrompt, type ApprovedId } from "./FrontDesk";
 import { RatesTaxes } from "./RatesTaxes";
 
 // ---------------------------------------------------------------- Form model
@@ -101,27 +103,52 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const { me, can } = useMe();
   const toast = useToast();
   const dialog = useDialog();
+  const dnrGuard = useDnrGuard();
   const lookups = useLoad<{ lists: Record<string, string>; values: any[] }>("/lookups");
+  const admin = useLoad<any>("/admin-settings");
   const detail = useLoad<any>(id ? `/reservations/${id}` : null);
   const [f, setF] = useState<Form | null>(null);
   const [saved, setSaved] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState<null | "rates" | "log" | "folio">(null);
+  const [panel, setPanel] = useState<null | "rates" | "log" | "folio" | "guests" | "docs">(null);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [pendingScan, setPendingScan] = useState<string | null>(null);
+  const [keys, setKeys] = useState<string | null>(null);
+  const [signOpen, setSignOpen] = useState(false);
+  const [scanN, setScanN] = useState(0);
+  const keyPrompt = useKeyPrompt();
   const folio = useLoad<any>(id && can("folio.view") ? `/reservations/${id}/folio` : null);
   const [guestSearch, setGuestSearch] = useState(false);
   const [overrideRestrictions, setOverrideRestrictions] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const guestRef = useRef<HTMLDivElement>(null);
+  const scanFields = useRef<Record<string, string | null>>({});
+
+  // Walk-in just checked in: open keys straight away. Walk-in waiting for payment: open Post Payment.
+  const [payStart, setPayStart] = useState<{ amount?: number; n: number } | null>(null);
+  useEffect(() => {
+    const m = window.location.hash.match(/\?keys=(\w+)/);
+    if (id && m) { setKeys(m[1]!); history.replaceState(null, "", `#/reservations/${id}`); }
+    const p = window.location.hash.match(/\?pay=(\d+)/);
+    if (id && p) { setPanel("folio"); setPayStart({ amount: Number(p[1]) || undefined, n: Date.now() }); history.replaceState(null, "", `#/reservations/${id}`); }
+    // Deep link to the folio (e.g. from the Shift4 Test Center's "Open folio").
+    if (id && /\?panel=folio\b/.test(window.location.hash)) { setPanel("folio"); history.replaceState(null, "", `#/reservations/${id}`); }
+  }, [id]);
 
   // Load form
   useEffect(() => {
     if (id && detail.data) { const x = fromDetail(detail.data); setF(x); setSaved(x); }
     if (!id) {
-      const x = { ...blank(me.businessDate, walkIn), ...(copySource ?? {}) };
+      if (!admin.data && !admin.error) return; // wait for the hotel's default settings
+      const dv = admin.data?.defaults.values;
+      const defaults: Partial<Form> = dv ? {
+        sourceCode: walkIn ? dv.walkInSourceCode : dv.sourceCode, marketCode: dv.marketCode, guaranteeType: dv.guaranteeType, paymentType: dv.paymentType, adults: dv.adults,
+      } : {};
+      const x = { ...blank(me.businessDate, walkIn), ...defaults, ...(copySource ?? {}) };
       copySource = null;
       setF(x); setSaved(null);
     }
-  }, [id, detail.data, walkIn, me.businessDate]);
+  }, [id, detail.data, walkIn, me.businessDate, admin.data, admin.error]);
 
   const status: string = detail.data?.reservation.status ?? "new";
   const isNew = !id;
@@ -170,31 +197,53 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
     if (f.walkIn && isNew && !f.roomId) return toast("Pick a room for the walk-in", "error");
     setBusy(true);
     try {
+      if (f.nextPaymentDue && f.nextPaymentDue > f.departureDate) throw new Error("Next payment due can't be after the departure date");
       if (isNew) {
-        const res = await api<{ id: string; confirmationNumber: string }>("POST", "/reservations", {
+        const res = await dnrGuard((ack) => api<{ id: string; confirmationNumber: string }>("POST", "/reservations", {
           ...detailPayload(f), guest: { ...(f.guestId ? { id: f.guestId } : {}), ...guestPayload(f) },
           arrivalDate: f.arrivalDate, departureDate: f.departureDate, roomTypeId: f.roomTypeId, roomId: f.roomId || null,
           channel: f.walkIn ? "walk_in" : f.sourceCode === "PHONE" ? "phone" : "direct",
           ratePlanId: f.ratePlanId || null, rateOverrideCents: overrideCents, checkInNow: f.walkIn,
-          overrideRestrictions,
-        });
+          overrideRestrictions, idScanId: pendingScan, ...(ack ? { dnrAcknowledged: true } : {}),
+        }));
+        if (!res) return;
+        if (pendingScan) {
+          // Stop warnings (expired, under age) were already accepted in the review.
+          try { await api("POST", `/id-scans/${pendingScan}/approve`, { fields: scanFields.current, reservationId: res.id, acknowledgeWarnings: true }); }
+          catch (e: any) { toast(`Saved, but the ID wasn't attached: ${e.message}`, "error"); }
+        }
+        const pending = (res as any).checkInPending as { message: string } | undefined;
+        if (pending) {
+          // Owner's rule: take the payment first, then check in from the reservation.
+          await dialog.confirm({ title: "💳 Take payment to check in", message: <><p>Walk-in saved · confirmation <b>{res.confirmationNumber}</b>, not checked in yet.</p><p>{pending.message}</p><p>Take the payment in the folio below, then press <b>Check In</b>.</p></>, ok: "Take payment", cancel: "Later" });
+          window.location.hash = `#/reservations/${res.id}?pay=${(pending as any).neededCents ?? 0}`;
+          return;
+        }
         toast(f.walkIn ? `Walk-in checked in · ${res.confirmationNumber}` : `Saved · confirmation ${res.confirmationNumber}`);
+        if (f.walkIn && (await keyPrompt(res.id, "check_in"))) { window.location.hash = `#/reservations/${res.id}?keys=check_in`; return; }
         window.location.hash = close ? "#/reservations" : `#/reservations/${res.id}`;
         return;
       }
       // Existing: send only what changed, in a safe order.
       const s = saved!;
       const steps: string[] = [];
-      await api("PATCH", `/reservations/${id}`, { ...detailPayload(f), guest: guestPayload(f) });
-      if (f.arrivalDate !== s.arrivalDate || f.departureDate !== s.departureDate) {
+      let keyAfter: "extension" | "room_move" | null = null;
+      const datesChange = f.arrivalDate !== s.arrivalDate || f.departureDate !== s.departureDate;
+      // Next payment due is checked against departure, so with new dates it's saved after them.
+      const { nextPaymentDue, ...details } = detailPayload(f);
+      await api("PATCH", `/reservations/${id}`, { ...(datesChange ? details : { ...details, nextPaymentDue }), guest: guestPayload(f) });
+      if (datesChange) {
         const x = await api<{ rateCode: string | null }>("POST", `/reservations/${id}/change-dates`, { arrivalDate: f.arrivalDate, departureDate: f.departureDate });
+        await api("PATCH", `/reservations/${id}`, { nextPaymentDue });
         steps.push(x.rateCode ? `dates (rate now ${x.rateCode})` : "dates");
+        if (inHouse && f.departureDate !== s.departureDate) keyAfter = "extension";
       }
       if (f.roomTypeId !== s.roomTypeId || f.roomId !== s.roomId) {
         if (inHouse) {
           if (!f.roomId) throw new Error("Pick the new room for the in-house guest");
           await api("POST", `/reservations/${id}/move`, { roomId: f.roomId, keepRate: true });
           steps.push("room move");
+          keyAfter = "room_move";
         } else if (f.roomTypeId !== s.roomTypeId) {
           await api("POST", `/reservations/${id}/move`, f.roomId ? { roomId: f.roomId, keepRate: false } : { roomTypeId: f.roomTypeId, keepRate: false });
           steps.push("room type");
@@ -208,8 +257,9 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
         steps.push("rate");
       }
       toast(`Saved${steps.length ? ` · ${steps.join(", ")}` : ""}`);
-      if (close) window.location.hash = "#/reservations";
-      else detail.reload();
+      if (keyAfter && (await keyPrompt(id!, keyAfter))) setKeys(keyAfter);
+      else if (close) window.location.hash = "#/reservations";
+      detail.reload();
     } catch (e: any) {
       toast(e.message, "error");
       if (!isNew) detail.reload();
@@ -220,11 +270,26 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
 
   const action = async (path: string, body: object, msg: string | ((r: any) => string)) => {
     setBusy(true);
-    try { const r = await api<any>("POST", `/reservations/${id}/${path}`, body); toast(typeof msg === "string" ? msg : msg(r)); detail.reload(); folio.reload(); }
+    try {
+      // Check-in: a do-not-rent match asks first.
+      const r = path === "check-in" ? await dnrGuard((ack) => api<any>("POST", `/reservations/${id}/${path}`, { ...body, ...(ack ? { dnrAcknowledged: true } : {}) }))
+        : await api<any>("POST", `/reservations/${id}/${path}`, body);
+      if (r === null) return false;
+      toast(typeof msg === "string" ? msg : msg(r)); detail.reload(); folio.reload(); return true;
+    }
     catch (e: any) {
+      // Not enough paid to check in: offer to take it now (in-app dialog, not a browser pop-up).
+      const need = e?.data?.paymentNeeded;
+      if (path === "check-in" && need) {
+        if (await dialog.confirm({ title: "💳 Payment needed before check-in", message: <p>{need.message}</p>, ok: `Take ${dollars(need.neededCents)} now`, cancel: "Not now" })) {
+          setPanel("folio"); folio.reload(); setPayStart({ amount: need.neededCents, n: Date.now() });
+        }
+        return false;
+      }
       toast(e.message, "error");
       // Balance or deposit problems at check-out: show the folio.
       if (path === "check-out") { setPanel("folio"); folio.reload(); }
+      return false;
     }
     finally { setBusy(false); }
   };
@@ -234,7 +299,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
     const hk = active?.housekeepingStatus;
     const dirtyRoom = hk === "dirty" || hk === "in_progress";
     if (dirtyRoom && !(await dialog.confirm({ title: `Room ${active.roomNumber} isn't clean yet`, message: "Housekeeping hasn't finished this room. Check the guest in anyway?", ok: "Check in anyway" }))) return;
-    await action("check-in", { allowDirty: dirtyRoom }, `${f.firstName} checked in to ${active?.roomNumber}`);
+    if (await action("check-in", { allowDirty: dirtyRoom }, `${f.firstName} checked in to ${active?.roomNumber}`) && (await keyPrompt(id!, "check_in"))) setKeys("check_in");
   };
 
   const autoAssign = () => {
@@ -261,12 +326,35 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
     setGuestSearch(false);
   };
 
+  const printRegCard = async () => {
+    try {
+      const p = await api<any>("GET", `/reservations/${id}/documents/prepare`);
+      printUrl(`/api/reservations/${id}/documents/print?templateId=${p.templateId}`);
+    } catch (e: any) { toast(e.message, "error"); }
+  };
+  const sendConfirmation = async () => {
+    const to = await dialog.ask({ title: "Email the confirmation", message: "Uses the confirmation template in Administration → Documents. Leave blank to use the guest's email.", ok: "Send", input: { label: "Send to", placeholder: f.email || "guest@example.com", required: !f.email } });
+    if (to === null) return;
+    try { const x = await api<{ to: string }>("POST", `/reservations/${id}/send-confirmation`, to ? { to } : {}); toast(`Sent to ${x.to}`); } catch (e: any) { toast(e.message, "error"); }
+  };
+  const applyScan = (x: ApprovedId) => {
+    const v = x.fields;
+    scanFields.current = v;
+    setPendingScan(x.scanId);
+    setF((p) => p && ({
+      ...p, firstName: v.firstName ?? p.firstName, lastName: v.lastName ?? p.lastName, address: v.address ?? p.address, city: v.city ?? p.city,
+      region: v.region ?? p.region, postalCode: v.postalCode ?? p.postalCode, country: v.country === "USA" ? "US" : v.country === "CAN" ? "CA" : (v.country ?? p.country),
+      idType: v.idType ?? p.idType, idNumber: v.idNumber && !v.idNumber.startsWith("••") ? v.idNumber : p.idNumber,
+    }));
+    toast("Details filled from the ID. The ID is attached when you save.");
+  };
+
   const canCheckIn = status === "confirmed" && r?.arrivalDate === me.businessDate && !!active?.roomId;
   const checkOut = async () => {
     if (dirty) return toast("Save your changes first", "error");
     const early = r.departureDate > me.businessDate;
     if (early && !(await dialog.confirm({ title: "Check out early?", message: `Departure is ${r.departureDate}. Checking out today releases the unused nights.`, ok: "Check out today" }))) return;
-    action("check-out", {}, `${f.firstName} checked out. Room ${active?.roomNumber} marked dirty.`);
+    if (await action("check-out", {}, `${f.firstName} checked out. Room ${active?.roomNumber} marked dirty.`)) await keyPrompt(id!, "check_out");
   };
 
   const reinstate = async () => {
@@ -291,7 +379,9 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
         : null;
   const more = [
     { label: "Staff note", run: async () => { const t = await dialog.ask({ title: "Add a staff note", message: "Only staff see this note.", ok: "Add note", input: { multiline: true, placeholder: "e.g. Late check-in, prefers a quiet room" } }); if (t) action("notes", { text: t }, "Note added"); }, disabled: false, danger: false },
-    { label: "Print registration card", run: () => printRegCard(f, r, active, me, d?.confidentialRate ? null : shownTotals), disabled: false, danger: false },
+    { label: "Print registration card", run: printRegCard, disabled: false, danger: false },
+    { label: "Print folio", run: () => printUrl(`/api/reservations/${id}/folio/print`), disabled: !can("folio.view"), danger: false },
+    { label: "Email confirmation", run: sendConfirmation, disabled: false, danger: false },
     { label: "Copy reservation", run: copy, disabled: false, danger: false },
     { label: "Undo check-in", run: async () => (await dialog.confirm({ title: "Undo this check-in?", message: "The reservation goes back to Reserved and the room is freed.", ok: "Undo check-in" })) && action("undo-check-in", {}, "Check-in undone"), disabled: !inHouse || r?.arrivalDate !== me.businessDate || !can("reservation.checkin"), danger: false },
     { label: "Flag as no-show", run: async () => (await dialog.confirm({ title: "Mark as no-show?", message: "The room is released for other guests.", ok: "Mark no-show", danger: true })) && action("no-show", {}, "Marked no-show"), disabled: status !== "confirmed" || !r || r.arrivalDate > me.businessDate || !can("reservation.no_show"), danger: true },
@@ -303,7 +393,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const bal = folio.data?.balanceCents ?? 0;
   const dep = folio.data?.deposit;
   const payBy = lookups.data.values.find((v) => v.list === "payment_type" && v.code === f.paymentType)?.label;
-  const tabs: [typeof panel, string, boolean][] = [[null, "Details", true], ["folio", "Folio", !isNew && can("folio.view")], ["rates", "Rates & taxes", true], ["log", "Change log", !isNew]];
+  const tabs: [typeof panel, string, boolean][] = [[null, "Details", true], ["folio", "Folio", !isNew && can("folio.view")], ["guests", "Guests", !isNew], ["rates", "Rates & taxes", true], ["docs", "ID & documents", !isNew], ["log", "Change log", !isNew]];
 
   return (
     <div className="rx">
@@ -315,6 +405,9 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
           <div className="rx-sub">
             {!isNew && <span className={`pill ${STATUS_LABEL[status]?.[1] ?? ""}`}>{STATUS_LABEL[status]?.[0] ?? status}</span>}
             {r && <span>Conf. <b>{r.confirmationNumber}</b></span>}
+            {r?.isTest && <span className="test-badge" title="Made by the SHR Mock Test Center. Not a real booking; left out of reports.">Test reservation</span>}
+            {r?.externalReservationId && <span>SHR <b>{r.externalReservationId}</b></span>}
+            {r?.otaConfirmation && <span>Channel <b>{r.otaConfirmation}</b></span>}
             {r?.legacyConfirmation && <span>Jonas <b>{r.legacyConfirmation}</b></span>}
             {active?.roomNumber && <span>Room <b>{active.roomNumber}</b></span>}
             {f.taxExempt && <span className="pill green">Tax exempt</span>}
@@ -333,6 +426,9 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
               )}
             </div>
           )}
+          {can("guest.id_scan") && (isNew || editable) && <button type="button" className="btn" onClick={() => setScanOpen(true)}><IdCard size={16} /> Scan ID{pendingScan ? " ✓" : ""}</button>}
+          {!isNew && (inHouse || status === "checked_out") && <button type="button" className="btn" onClick={() => setKeys("manual")}><KeyRound size={16} /> Keys</button>}
+          {!isNew && can("document.sign") && status !== "cancelled" && <button type="button" className="btn" onClick={() => setSignOpen(true)}><FileSignature size={16} /> Sign</button>}
           {!isNew && editable && <button type="button" className="btn" disabled={busy || !dirty} onClick={() => save(false)}>{busy ? "Saving…" : "Save"}</button>}
           {primary && <button type="button" className="btn primary" disabled={busy || primary.disabled} title={primary.title} onClick={primary.run}>{primary.label}</button>}
         </div>
@@ -357,7 +453,20 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
       {panel === "rates" && (isNew ? <RatesPanel nights={null} quote={typeRow} onClose={() => setPanel(null)} />
         : <RatesTaxes id={id!} onChanged={() => { detail.reload(); folio.reload(); }} onTaxExempt={() => { setPanel(null); setTimeout(() => document.getElementById("tax-exempt")?.scrollIntoView({ behavior: "smooth" }), 50); }} />)}
       {panel === "log" && d && <LogPanel events={d.events} onClose={() => setPanel(null)} />}
-      {panel === "folio" && <FolioPanel data={folio.data} onChanged={() => { folio.reload(); detail.reload(); }} />}
+      {panel === "folio" && <FolioPanel data={folio.data} startPay={payStart} onChanged={() => { folio.reload(); detail.reload(); }} />}
+      {panel === "guests" && id && <StayGuests reservationId={id} canAdd={editable} onChanged={() => detail.reload()} />}
+      {panel === "docs" && d && (
+        <div className="panel res-panel">
+          <div className="panel-head"><h2>ID on file</h2>{can("guest.id_scan") && <button className="btn sm" onClick={() => setScanOpen(true)}>Scan ID</button>}</div>
+          <div className="panel-body"><GuestIds guestId={d.guest.id} key={`ids-${scanN}`} /></div>
+          <div className="panel-head"><h2>Signed documents</h2>{can("document.sign") && <button className="btn sm" onClick={() => setSignOpen(true)}>Collect signature</button>}</div>
+          <div className="panel-body"><SignedDocs path={`/reservations/${id}/documents`} key={`docs-${scanN}`} /></div>
+        </div>
+      )}
+      <ScanIdSheet open={scanOpen} onClose={() => setScanOpen(false)} reservationId={id} mode={isNew ? "fill" : "attach"}
+        onApproved={(x) => { if (isNew) applyScan(x); else { setScanN((v) => v + 1); detail.reload(); } }} />
+      {id && <KeysSheet open={!!keys} onClose={() => setKeys(null)} reservationId={id} trigger={keys ?? "manual"} />}
+      {id && <SignSheet open={signOpen} onClose={() => setSignOpen(false)} reservationId={id} onSigned={() => setScanN((v) => v + 1)} />}
 
       {panel === null && (
         <fieldset disabled={!editable || busy} className="rx-form">
@@ -422,7 +531,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
                   placeholder={typeRow?.quote ? (typeRow.quote.avgRateCents / 100).toFixed(2) : "0.00"} onChange={(e) => set("rateOverride", e.target.value)} />
               </F>
 
-              <F label="Next payment due"><input type="date" value={f.nextPaymentDue} onChange={(e) => set("nextPaymentDue", e.target.value)} /></F>
+              <F label="Next payment due"><input type="date" value={f.nextPaymentDue} max={f.departureDate || undefined} onChange={(e) => set("nextPaymentDue", e.target.value)} /></F>
             </div>
             {isNew && typeRow?.restrictions?.length > 0 && (
               <div className="form-error" style={{ marginTop: 12 }}>
@@ -631,22 +740,4 @@ function describeEvent(e: any) {
   if (d.rateCode) return `· ${d.rateCode}${d.rateOverrideCents != null ? ` at ${dollars(d.rateOverrideCents)}` : ""}`;
   if (d.reason) return `· ${d.reason}`;
   return "";
-}
-
-/** Registration card for the guest to sign. */
-function printRegCard(f: Form, r: any, active: any, me: any, totals: any) {
-  const w = window.open("", "_blank", "width=800,height=900");
-  if (!w) return;
-  const esc = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
-  w.document.write(`<!doctype html><title>Registration ${esc(r?.confirmationNumber)}</title>
-<style>body{font:14px Arial;margin:32px;color:#111}h1{font-size:20px;margin:0}table{width:100%;border-collapse:collapse;margin:16px 0}td{border:1px solid #999;padding:8px;vertical-align:top}td b{display:block;font-size:11px;color:#555;text-transform:uppercase}.sig{margin-top:40px;border-top:1px solid #000;width:60%;padding-top:4px}</style>
-<h1>${esc(me.property.name)}</h1><p>Guest Registration · Confirmation ${esc(r?.confirmationNumber)}</p>
-<table><tr><td><b>Guest</b>${esc(f.lastName)}, ${esc(f.firstName)}</td><td><b>Phone</b>${esc(f.phone)}</td><td><b>Email</b>${esc(f.email)}</td></tr>
-<tr><td colspan="3"><b>Address</b>${esc(f.address)} ${esc(f.city)} ${esc(f.region)} ${esc(f.postalCode)}</td></tr>
-<tr><td><b>Arrival</b>${esc(f.arrivalDate)}</td><td><b>Departure</b>${esc(f.departureDate)}</td><td><b>Room</b>${esc(active?.roomNumber)} ${esc(active?.roomTypeCode)}</td></tr>
-<tr><td><b>Guests</b>${f.adults} adults, ${f.children + f.childrenUnder} children</td><td><b>Vehicle</b>${f.hasNoVehicle ? "None" : `${esc(f.licensePlate)} ${esc(f.plateRegion)} ${esc(f.vehicleDescription)}`}</td><td><b>Estimated total</b>${totals ? esc(dollars(totals.totalCents)) : "Confidential"}</td></tr>
-${f.otherNames.length ? `<tr><td colspan="3"><b>Other guests</b>${f.otherNames.map((o) => `${esc(o.firstName)} ${esc(o.lastName)}`).join(", ")}</td></tr>` : ""}</table>
-<p>I agree to pay all charges incurred during my stay. Check-out time is subject to hotel policy.</p>
-<div class="sig">Guest signature</div><script>window.print()</script>`);
-  w.document.close();
 }

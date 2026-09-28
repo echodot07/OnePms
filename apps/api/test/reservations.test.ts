@@ -326,18 +326,24 @@ describe("cancel, no-show, close day", () => {  it("cancel needs a reason and fr
     assert.equal((await get(r.body.id)).reservation.status, "confirmed");
     await call("POST", `/api/reservations/${r.body.id}/cancel`, { reason: "test" }, owner);
   });
-  it("close day is blocked until arrivals are handled", async () => {
+  it("open arrivals don't block close day; the page says what will happen", async () => {
     const audit = (await call("GET", "/api/night-audit", undefined, owner)).body;
-    assert.equal(audit.checks.find((c: any) => c.key === "arrivals").ok, false);
-    assert.equal((await call("POST", "/api/night-audit/close-day", {}, owner)).status, 409);
+    const arrivals = audit.checks.find((c: any) => c.key === "arrivals");
+    assert.equal(arrivals.ok, false);
+    assert.match(arrivals.then, /no-show/);
   });
 
-  it("after no-shows and check-ins, the day closes and the date moves on", async () => {
+  it("close day always runs: arrivals not checked in become no-shows (sent to the CRS) and the date moves on", async () => {
     const list = (await call("GET", "/api/reservations?view=arrivals", undefined, owner)).body.rows;
-    for (const r of list) assert.equal((await call("POST", `/api/reservations/${r.id}/no-show`, {}, owner)).status, 200);
+    assert.ok(list.length > 0);
+    await pg.query(`delete from crs_messages`);
     const r = await call("POST", "/api/night-audit/close-day", {}, owner);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.businessDate, "2026-10-02");
+    assert.equal(r.body.summary.autoNoShows, list.length);
+    for (const x of list) assert.equal((await get(x.id)).reservation.status, "no_show");
+    const sent = (await pg.query(`select payload from crs_messages where message_type = 'res_no_show'`)).rows;
+    assert.equal(sent.length, list.length);
     assert.equal((await call("GET", "/api/me", undefined, owner)).body.businessDate, "2026-10-02");
   });
 

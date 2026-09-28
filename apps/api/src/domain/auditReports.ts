@@ -77,7 +77,7 @@ const dailyActivity: Def = {
     const base = sql`select r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, ${typeCode} as type,
       r.arrival_date::text as arrival, r.departure_date::text as departure, (r.departure_date - r.arrival_date) as nights, r.channel,
       r.checked_in_at, r.checked_out_at, r.cancelled_at, r.cancellation_reason, r.created_at, r.adults, r.children, ${balanceOf} as balance
-      from reservations r where r.property_id = ${pid}`;
+      from reservations r where r.property_id = ${pid} and not r.is_test`;
     const arrivals = await q(db, sql`${base} and r.arrival_date = ${p.date} and r.status in ('checked_in','checked_out') order by room`);
     const departures = await q(db, sql`${base} and r.departure_date = ${p.date} and r.status = 'checked_out' order by room`);
     const noShows = await q(db, sql`${base} and r.arrival_date = ${p.date} and r.status = 'no_show' order by guest`);
@@ -85,7 +85,7 @@ const dailyActivity: Def = {
     const made = await q(db, sql`${base} and r.created_at > ${start} and r.created_at <= ${end} order by r.created_at`);
     const moves = await q(db, sql`
       select r.confirmation_number as conf, ${guestName} as guest, e.details, e.created_at, coalesce(u.display_name, e.actor_system, 'System') as by
-      from reservation_events e join reservations r on r.id = e.reservation_id left join users u on u.id = e.actor_user_id
+      from reservation_events e join reservations r on r.id = e.reservation_id and not r.is_test left join users u on u.id = e.actor_user_id
       where r.property_id = ${pid} and e.event_type in ('moved', 'room_moved') and e.created_at > ${start} and e.created_at <= ${end} order by e.created_at`);
     const res = (rows: any[], extra: (r: any) => Record<string, unknown>) => rows.map((r) => ({ room: r.room ?? "—", guest: r.guest, conf: r.conf, type: r.type, ...extra(r) }));
     return {
@@ -280,7 +280,7 @@ const depositsDue: Def = {
         (select max(sd.required_cents) from security_deposits sd where sd.reservation_id = r.id) as required,
         (select coalesce(sum(dt.amount_cents), 0) from deposit_transactions dt join security_deposits sd on sd.id = dt.security_deposit_id where sd.reservation_id = r.id) as held,
         r.payment_type
-      from reservations r where r.property_id = ${pid} and r.status = 'confirmed' and r.arrival_date > ${p.date} and r.arrival_date <= ${until}
+      from reservations r where r.property_id = ${pid} and not r.is_test and r.status = 'confirmed' and r.arrival_date > ${p.date} and r.arrival_date <= ${until}
       order by r.arrival_date, guest`)).map((r: any) => {
         const required = r.required == null ? n(prop?.dflt) : n(r.required);
         return { room: r.room ?? "—", guest: r.guest, conf: r.conf, arrival: short(r.arrival), departure: short(r.departure), payBy: r.payment_type ?? "", required, held: n(r.held), due: Math.max(0, required - n(r.held)) };
@@ -305,7 +305,7 @@ async function rateNights(db: Db, pid: string, date: string) {
       coalesce(dr.amount_cents, pp.nightly_cents) as standard,
       (select sum(e.amount_cents) from folio_entries e join folios f on f.id = e.folio_id where f.reservation_id = r.id and e.transaction_code = 'RM' and e.stay_date = ${date}) as charged
     from reservation_rooms rr
-    join reservations r on r.id = rr.reservation_id
+    join reservations r on r.id = rr.reservation_id and not r.is_test
     join reservation_nightly_rates nr on nr.reservation_room_id = rr.id and nr.stay_date = ${date}
     left join rooms rm on rm.id = rr.room_id
     join room_types rt on rt.id = rr.room_type_id
@@ -348,24 +348,45 @@ const roomRateVariance: Def = {
 
 const taxExempt: Def = {
   id: "tax-exempt", title: "Tax Exempt", period: "range",
-  description: "Nights charged without tax (stays past 30 nights, or marked exempt by a manager) and the tax not collected.",
+  description: "Tax exempt stays (long stays past 30 nights, or marked exempt by a manager): one line per stay, rate code and tax code, the revenue and the tax not charged, then a summary by tax code.",
   async run(db, pid, p) {
-    const rows = (await q(db, sql`
-      select e.stay_date::text as night, r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, max(t.exempt_reason) as reason,
-        max(t.taxable_amount_cents)::bigint as taxable, sum(round(t.taxable_amount_cents * coalesce(tr.rate_percent, 0) / 100.0) + coalesce(tr.flat_amount_cents, 0))::bigint as not_charged,
-        r.tax_exempt_id as exempt_id
+    const raw = await q(db, sql`
+      select f.folio_number as folio, ${guestName} as guest, ${roomNo} as room, coalesce(rp.code, '') as rate_code,
+        coalesce(rtc.name, e.transaction_code) as revenue_code, tr.code as tax_code, max(tr.name) as tax_name,
+        min(e.stay_date)::text as start_date, max(e.stay_date)::text as end_date,
+        sum(t.taxable_amount_cents)::bigint as revenue,
+        sum(round(t.taxable_amount_cents * coalesce(tr.rate_percent, 0) / 100.0) + coalesce(tr.flat_amount_cents, 0))::bigint as exempt,
+        max(t.exempt_reason) as reason, max(r.tax_exempt_id) as doc
       from tax_transactions t join tax_rules tr on tr.id = t.tax_rule_id join folio_entries e on e.id = t.folio_entry_id
       join folios f on f.id = e.folio_id join reservations r on r.id = f.reservation_id
+      left join reservation_rooms rr on rr.reservation_id = r.id and rr.state <> 'cancelled' and e.stay_date >= rr.start_date and e.stay_date < rr.end_date
+      left join rate_plans rp on rp.id = rr.rate_plan_id
+      left join transaction_codes rtc on rtc.property_id = e.property_id and rtc.code = e.transaction_code
       where t.property_id = ${pid} and t.is_exempt and t.business_date between ${p.from} and ${p.to}
-      group by e.id, r.id order by e.stay_date, room`)).map((r: any) => ({
-        night: short(r.night), room: r.room ?? "—", guest: r.guest, conf: r.conf,
-        reason: String(r.reason ?? "").startsWith("manual") ? `Manager: ${String(r.reason).replace(/^manual:\s*/, "") || "exempt"}` : "Long stay (night 31+)",
-        exemptId: r.exempt_id ?? "", taxable: n(r.taxable), notCharged: n(r.not_charged),
-      }));
+      group by r.id, f.folio_number, rp.code, rtc.name, e.transaction_code, tr.code
+      order by guest, start_date, tax_code`);
+    const why = (x: unknown) => (String(x ?? "").startsWith("manual") ? `Manager: ${String(x).replace(/^manual:\s*/, "") || "exempt"}` : "Long stay (night 31+)");
+    const rows = raw.map((r: any) => ({
+      guest: r.guest, room: r.room ?? "—", start: short(r.start_date), end: short(r.end_date), folio: r.folio, rateCode: r.rate_code, revenueCode: r.revenue_code,
+      revenue: n(r.revenue), taxCode: r.tax_code, exempt: n(r.exempt), document: r.doc ?? "", reason: why(r.reason),
+    }));
+    // Revenue counts once per stay line (it repeats on each tax code).
+    const seen = new Set<string>();
+    const revenueTotal = raw.reduce((a: number, r: any) => { const k = `${r.folio}|${r.rate_code}|${r.start_date}|${r.end_date}`; if (seen.has(k)) return a; seen.add(k); return a + n(r.revenue); }, 0);
+    const byCode = new Map<string, { taxCode: string; description: string; exempt: number }>();
+    for (const r of raw) { const x = byCode.get(r.tax_code) ?? { taxCode: r.tax_code, description: r.tax_name, exempt: 0 }; x.exempt += n(r.exempt); byCode.set(r.tax_code, x); }
+    const summary = [...byCode.values()].sort((x, y) => x.taxCode.localeCompare(y.taxCode));
     return {
       subtitle: p.from === p.to ? long(p.from) : `${short(p.from)} to ${short(p.to)}`,
-      sections: [{ columns: [{ key: "night", label: "Night" }, ...RES_COLS, { key: "reason", label: "Why" }, { key: "exemptId", label: "Exempt ID" }, { key: "taxable", label: "Room revenue", type: "money" }, { key: "notCharged", label: "Tax not charged", type: "money" }],
-        rows, totals: totalsOf(rows, ["taxable", "notCharged"], { guest: count(rows.length, "night") }), empty: "No tax-exempt nights." }],
+      sections: [
+        { title: "Tax Exempt Stays",
+          columns: [{ key: "guest", label: "Guest Name" }, { key: "room", label: "Room" }, { key: "start", label: "Start Date" }, { key: "end", label: "End Date" }, { key: "folio", label: "Folio #" },
+            { key: "rateCode", label: "Rate Code" }, { key: "revenueCode", label: "Revenue Code" }, { key: "revenue", label: "Revenue(Net)", type: "money" }, { key: "taxCode", label: "Tax Code" },
+            { key: "exempt", label: "Exempt Amount", type: "money" }, { key: "document", label: "Tax Document" }, { key: "reason", label: "Reason" }],
+          rows, totals: { guest: "Totals", revenue: revenueTotal, exempt: sum(rows, "exempt") }, empty: "No tax-exempt stays." },
+        { title: "Tax Code Summary", columns: [{ key: "taxCode", label: "Tax Code" }, { key: "description", label: "Tax Description" }, { key: "exempt", label: "Exempt Amount", type: "money" }],
+          rows: summary, totals: { taxCode: "Total", exempt: sum(summary, "exempt") }, empty: "No tax-exempt stays." },
+      ],
     };
   },
 };
@@ -421,7 +442,7 @@ const creditLimit: Def = {
       select r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, r.arrival_date::text as arrival, r.departure_date::text as departure,
         r.next_payment_due::text as pay_due, r.payment_type, ${balanceOf} as balance,
         (select max(pt.created_at) from payment_transactions pt join folios f on f.id = pt.folio_id where f.reservation_id = r.id and pt.status = 'approved' and pt.type in ('sale', 'capture', 'cash', 'check')) as last_paid
-      from reservations r where r.property_id = ${pid} and r.status = 'checked_in'`))
+      from reservations r where r.property_id = ${pid} and not r.is_test and r.status = 'checked_in'`))
       .map((r: any) => ({ room: r.room ?? "—", guest: r.guest, conf: r.conf, arrival: short(r.arrival), departure: short(r.departure), payBy: r.payment_type ?? "", payDue: short(r.pay_due),
         lastPaid: r.last_paid ? clock(r.last_paid, p.timezone) : "Never", balance: n(r.balance), over: n(r.balance) - p.limitCents }))
       .filter((r) => r.balance > p.limitCents).sort((a, b) => b.over - a.over);
@@ -474,7 +495,10 @@ const noHost: Def = {
       select m.created_at, m.direction, m.message_type, m.crs_confirmation, m.status, m.attempt_count, m.last_error, m.mode,
         r.confirmation_number as conf, ${guestName} as guest, r.arrival_date::text as arrival
       from crs_messages m left join reservations r on r.id = m.reservation_id
-      where m.property_id = ${pid} and m.status not in ('succeeded', 'ignored_duplicate') order by m.created_at`)).map((r: any) => ({
+      where m.property_id = ${pid} and not m.is_test and m.status not in ('succeeded', 'ignored_duplicate')
+        -- Rate / availability updates simply waiting in the outbox aren't a disagreement yet; failed ones are.
+        and not (left(m.message_type, 4) = 'ari_' and m.status in ('queued', 'processing'))
+      order by m.created_at`)).map((r: any) => ({
         at: clock(r.created_at, p.timezone), direction: r.direction === "inbound" ? "From SHR" : "To SHR", type: String(r.message_type).replace("res_", "reservation ").replace("ari_", "rates/availability ").replace("_", " "),
         shr: r.crs_confirmation ?? "", conf: r.conf ?? "", guest: r.guest ?? "", arrival: short(r.arrival), status: String(r.status).replace("_", " "), attempts: n(r.attempt_count), error: r.last_error ?? "", mode: r.mode,
       }));
@@ -496,7 +520,7 @@ const balancePayment: Def = {
         r.next_payment_due::text as pay_due, r.payment_type, ${balanceOf} as balance,
         (select pt.amount_cents from payment_transactions pt join folios f on f.id = pt.folio_id where f.reservation_id = r.id and pt.status = 'approved' and pt.type in ('sale', 'capture', 'cash', 'check') order by pt.created_at desc limit 1) as last_amount,
         (select pt.business_date::text from payment_transactions pt join folios f on f.id = pt.folio_id where f.reservation_id = r.id and pt.status = 'approved' and pt.type in ('sale', 'capture', 'cash', 'check') order by pt.created_at desc limit 1) as last_date
-      from reservations r where r.property_id = ${pid} and r.status = 'checked_in'`)).map((r: any) => {
+      from reservations r where r.property_id = ${pid} and not r.is_test and r.status = 'checked_in'`)).map((r: any) => {
         const days = r.pay_due ? Math.round((Date.parse(r.pay_due) - Date.parse(p.businessDate)) / 86_400_000) : null;
         return {
           room: r.room ?? "—", guest: r.guest, conf: r.conf, arrival: short(r.arrival), departure: short(r.departure), payBy: r.payment_type ?? "",
@@ -520,20 +544,36 @@ const balancePayment: Def = {
 
 const taxReport: Def = {
   id: "tax", title: "Tax Report", period: "range",
-  description: "Tax collected by tax code, taxable revenue, and revenue exempt from tax.",
+  description: "By tax code: tax posted, expired, exempted and the exempted revenue; then a summary of tax-exempt reasons.",
   async run(db, pid, p) {
     const rows = (await q(db, sql`
       select tr.code, max(tr.name) as name, max(tr.rate_percent)::float as rate,
         coalesce(sum(t.taxable_amount_cents) filter (where not t.is_exempt), 0)::bigint as taxable, coalesce(sum(t.tax_amount_cents), 0)::bigint as tax,
+        coalesce(sum(round(t.taxable_amount_cents * coalesce(tr.rate_percent, 0) / 100.0) + coalesce(tr.flat_amount_cents, 0)) filter (where t.is_exempt), 0)::bigint as exempted,
         coalesce(sum(t.taxable_amount_cents) filter (where t.is_exempt), 0)::bigint as exempt, count(*) filter (where t.is_exempt)::int as exempt_nights
       from tax_transactions t join tax_rules tr on tr.id = t.tax_rule_id
       where t.property_id = ${pid} and t.business_date between ${p.from} and ${p.to} group by tr.code order by tr.code`)).map((r: any) => ({
-        code: r.code, name: r.name, rate: r.rate == null ? "" : `${n(r.rate)}%`, taxable: n(r.taxable), tax: n(r.tax), exempt: n(r.exempt), exemptNights: n(r.exempt_nights),
+        code: r.code, name: r.name, rate: r.rate == null ? "" : `${n(r.rate)}%`, taxable: n(r.taxable), tax: n(r.tax), expired: 0, exempted: n(r.exempted), exempt: n(r.exempt), exemptNights: n(r.exempt_nights),
       }));
+    // Exempt revenue once per room night (not once per tax code).
+    const reasons = (await q(db, sql`
+      select coalesce(x.reason, '') as reason, count(distinct x.res)::int as stays, coalesce(sum(x.taxable), 0)::bigint as revenue from (
+        select e.id, max(t.exempt_reason) as reason, max(f.reservation_id::text) as res, max(t.taxable_amount_cents) as taxable
+        from tax_transactions t join folio_entries e on e.id = t.folio_entry_id join folios f on f.id = e.folio_id
+        where t.property_id = ${pid} and t.is_exempt and t.business_date between ${p.from} and ${p.to} group by e.id) x
+      group by coalesce(x.reason, '') order by 1`)).map((r: any) => {
+        const manual = String(r.reason).startsWith("manual");
+        return { reasonCode: manual ? "Manager" : "Permanent Guest", description: manual ? String(r.reason).replace(/^manual:\s*/, "") || "Marked exempt" : "Perm Guest (night 31+)", stays: n(r.stays), revenue: n(r.revenue) };
+      });
     return {
       subtitle: p.from === p.to ? long(p.from) : `${short(p.from)} to ${short(p.to)}`,
-      sections: [{ columns: [{ key: "code", label: "Code" }, { key: "name", label: "Tax" }, { key: "rate", label: "Rate" }, { key: "taxable", label: "Taxable revenue", type: "money" }, { key: "tax", label: "Tax collected", type: "money" }, { key: "exempt", label: "Exempt revenue", type: "money" }, { key: "exemptNights", label: "Exempt nights", type: "int" }],
-        rows, totals: { name: "Total", tax: sum(rows, "tax") }, empty: "No tax in this period." }],
+      sections: [
+        { title: "Summary", columns: [{ key: "code", label: "Tax Code" }, { key: "name", label: "Description" }, { key: "rate", label: "Rate" }, { key: "taxable", label: "Taxable Revenue", type: "money" },
+            { key: "tax", label: "Posted", type: "money" }, { key: "expired", label: "Expired", type: "money" }, { key: "exempted", label: "Exempted", type: "money" }, { key: "exempt", label: "Exempted Revenue", type: "money" }, { key: "exemptNights", label: "Exempt Nights", type: "int" }],
+          rows, totals: { name: "Total", tax: sum(rows, "tax"), expired: 0, exempted: sum(rows, "exempted") }, empty: "No tax in this period." },
+        { title: "Tax Exempt Reason Code Summary", columns: [{ key: "reasonCode", label: "Tax Exempt Reason Code" }, { key: "description", label: "Description" }, { key: "stays", label: "Total", type: "int" }, { key: "revenue", label: "Exempted Revenue", type: "money" }],
+          rows: reasons, totals: { reasonCode: "Total", stays: sum(reasons, "stays"), revenue: sum(reasons, "revenue") }, empty: "No tax-exempt stays." },
+      ],
     };
   },
 };
@@ -545,7 +585,7 @@ const expiringRates: Def = {
     const until = addDays(p.businessDate, p.days);
     const stays = await q(db, sql`
       select rr.id, r.confirmation_number as conf, ${guestName} as guest, rm.number as room, r.status, r.departure_date::text as departure, rp.code as plan, ${balanceOf} as balance
-      from reservation_rooms rr join reservations r on r.id = rr.reservation_id join rate_plans rp on rp.id = rr.rate_plan_id left join rooms rm on rm.id = rr.room_id
+      from reservation_rooms rr join reservations r on r.id = rr.reservation_id and not r.is_test join rate_plans rp on rp.id = rr.rate_plan_id left join rooms rm on rm.id = rr.room_id
       where r.property_id = ${pid} and rr.state = 'active' and r.status in ('checked_in', 'confirmed') and rr.start_date <= ${until} and rr.end_date > ${p.businessDate}`);
     const nights = stays.length ? await q(db, sql`
       select nr.reservation_room_id as id, nr.stay_date::text as d, nr.amount_cents as c, coalesce(rp.code, '') as code
@@ -598,7 +638,7 @@ const systemOverrides: Def = {
     const dirty = await q(db, sql`
       select e.created_at, e.details, r.confirmation_number as conf, (select g.last_name || ', ' || g.first_name from guests g where g.id = r.primary_guest_id) as guest,
         coalesce(u.display_name, 'System') as by
-      from reservation_events e join reservations r on r.id = e.reservation_id left join users u on u.id = e.actor_user_id
+      from reservation_events e join reservations r on r.id = e.reservation_id and not r.is_test left join users u on u.id = e.actor_user_id
       where r.property_id = ${pid} and e.event_type = 'checked_in' and (e.details->>'allowDirty')::boolean and e.created_at > ${start} and e.created_at <= ${end}`);
     const detail = (a: any) => {
       const x = a.after ?? {};
@@ -720,18 +760,56 @@ export function cellText(v: unknown, type: ColType = "text") {
   return String(v);
 }
 
-export function reportCsv(r: ReportOut) {
-  const esc = (v: unknown) => { const x = String(v ?? ""); const safe = /^[=+\-@]/.test(x) && !/^-?\d/.test(x) ? `'${x}` : x; return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
-  const raw = (v: unknown, t?: ColType) => (t === "money" ? (v == null || v === "" ? "" : (n(v) / 100).toFixed(2)) : t === "bool" ? (v ? "Yes" : "") : v ?? "");
-  const lines: string[] = [esc(r.title), esc(r.subtitle), ""];
+/** Hotel, dates and time zone that go on every exported row (Jonas layout). */
+export type CsvMeta = { hotel: string; businessDate: string; timezone: string; printedAt?: Date };
+
+/** Section heading on each row, e.g. "Acct Department:" like the Jonas exports. */
+const SECTION_CAPTION: Record<string, string> = {
+  "department-audit": "Acct Department:", "ledger-balance": "Ledger:", "transaction-totals": "Transaction Type:", managers: "Section:", deposits: "Deposits:",
+};
+
+/**
+ * CSV laid out like the Jonas exports the hotel is used to: one flat row per
+ * line, and every row repeats the hotel name, "Business Date:", the long
+ * business date, "Printed Date:" and when it was printed, then the report and
+ * section, the column captions, the values and the section totals. Money is
+ * "$1,253.22" and negatives "($20.00)", as on the printed reports.
+ */
+export function reportCsv(r: ReportOut, meta?: CsvMeta) {
+  const esc = (v: unknown) => { const x = String(v ?? ""); const safe = /^[=+\-@]/.test(x) && !/^-?\d/.test(x) && !/^\(\$/.test(x) ? `'${x}` : x; return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
+  const val = (v: unknown, t?: ColType) => (t === "bool" ? (v ? "Y" : "N") : cellText(v, t));
+  const tz = meta?.timezone ?? "America/Chicago";
+  const printed = meta?.printedAt ?? new Date();
+  const printedText = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }).format(printed).replace(" at ", " ");
+  const bd = meta?.businessDate && /^\d{4}-\d{2}-\d{2}$/.test(meta.businessDate) ? long(meta.businessDate) : (meta?.businessDate ?? "");
+  // Every section's columns, by caption, in order of first use.
+  const labels: string[] = [];
+  for (const sct of r.sections) for (const c of sct.columns) if (!labels.includes(c.label)) labels.push(c.label);
+  const moneyTotals: string[] = [];
+  for (const sct of r.sections) for (const c of sct.columns) if (sct.totals && sct.totals[c.key] != null && sct.totals[c.key] !== "" && c.type && c.type !== "text" && !moneyTotals.includes(c.label)) moneyTotals.push(c.label);
+  const caption = SECTION_CAPTION[r.id] ?? "Section:";
+  const head = ["HotelName", "BusinessDateCaption", "BusinessDateVal", "PrintedCaption", "PrintedValue", "ReportTitle", "ReportPeriod", "SectionCaption", "SectionValue",
+    ...labels.map((l) => `${l} Caption`), ...labels, "TotalsCaption", ...moneyTotals.map((l) => `Total ${l}`), "Note"];
+  const lines: string[] = [head.map(esc).join(",")];
+  const base = [meta?.hotel ?? "", "Business Date:", bd, "Printed Date:", printedText, r.title, r.subtitle];
   for (const sct of r.sections) {
-    if (sct.title) lines.push(esc(sct.title));
-    lines.push(sct.columns.map((c) => esc(c.label)).join(","));
-    for (const row of sct.rows) lines.push(sct.columns.map((c) => esc(raw(row[c.key], c.type))).join(","));
-    if (sct.totals) lines.push(sct.columns.map((c) => esc(raw(sct.totals![c.key], c.type))).join(","));
-    lines.push("");
+    const byLabel = new Map(sct.columns.map((c) => [c.label, c]));
+    const sectionValue = (sct.title ?? "").replace(/ · /g, " - ");
+    const captions = labels.map((l) => (byLabel.has(l) ? l : ""));
+    const totals = moneyTotals.map((l) => { const c = byLabel.get(l); return c && sct.totals ? val(sct.totals[c.key], c.type) : ""; });
+    const tail = [sct.totals ? "Totals" : "", ...totals];
+    if (!sct.rows.length) { lines.push([...base, sct.title ? caption : "", sectionValue, ...captions, ...labels.map(() => ""), ...tail, sct.empty ?? "Nothing to show."].map(esc).join(",")); continue; }
+    for (const row of sct.rows) {
+      const values = labels.map((l) => { const c = byLabel.get(l); return c ? val(row[c.key], c.type) : ""; });
+      lines.push([...base, sct.title ? caption : "", sectionValue, ...captions, ...values, ...tail, ""].map(esc).join(","));
+    }
   }
-  return "﻿" + lines.join("\r\n");
+  return "\uFEFF" + lines.join("\r\n");
+}
+
+/** Simple lists (Reports page) exported the same Jonas way. */
+export function listCsv(title: string, subtitle: string, rows: Record<string, unknown>[], columns: [key: string, label: string][], meta?: CsvMeta) {
+  return reportCsv({ id: "list", title, subtitle, sections: [{ columns: columns.map(([key, label]) => ({ key, label })), rows }] }, meta);
 }
 
 export function reportHtml(r: ReportOut, hotel: string) {
