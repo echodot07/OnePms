@@ -30,3 +30,13 @@ Tick items off (`[x]`) as they get done.
 - [x] Code pushed to private GitHub repo echodot07/OnePms
 - [x] Switch server SSH to key-only login (no passwords)
 - [ ] Look over the new screens on a real browser (Channel Manager, Super Admin, Shift4 tabs)
+
+## 🆕 New features to set up
+- [ ] Website: Settings → Website & booking engine → add photos, text, then turn on **Published**
+- [ ] Booking engine: add your Shift4 sandbox **public key** (pk_test_) in Shift4 → Sandbox, so guests can save a card
+- [ ] Revenue: check the rules (Revenue → Rules), set lowest/highest prices per room type
+- [ ] Apply to be an Expedia connectivity partner (EG Connectivity Hub) and a Booking.com connectivity partner
+- [ ] Put your hotel link (pms.onedashboard.info/h/...) on Google Business profile and social pages
+- [ ] Later: real App Store / Google Play apps (Apple $99/year, Google $25 once)
+- [ ] Later: move Shift4 from sandbox to certified live cards
+
