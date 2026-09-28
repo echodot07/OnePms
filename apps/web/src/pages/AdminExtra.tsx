@@ -244,7 +244,7 @@ export function HousekeepingAdminTab() {
         try { await api("PATCH", "/property", { stayoverServiceDays: Number(days) }); toast("Saved"); setDays(null); prop.reload(); } catch (e: any) { toast(e.message, "error"); }
       }}>Save</button>}>
         <div className="form-section"><div className="form-grid">
-          <Field label="Stayover cleaning every … nights" hint="Used when the daily housekeeping board is made."><input type="number" min={1} max={30} disabled={!can("settings.property")} value={days ?? prop.data.stayoverServiceDays} onChange={(e) => setDays(e.target.value)} /></Field>
+          <Field label="Stayover cleaning (nights)" hint="7 = clean every 7th night. Used for the daily housekeeping board."><input type="number" min={1} max={30} disabled={!can("settings.property")} value={days ?? prop.data.stayoverServiceDays} onChange={(e) => setDays(e.target.value)} /></Field>
         </div></div>
       </Panel>
       <ListsTab only={["hk_zone", "hk_plan", "common_area"]} note="Used on the housekeeping board." />

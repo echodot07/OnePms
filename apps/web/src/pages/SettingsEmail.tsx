@@ -139,10 +139,10 @@ export function EmailTab() {
             <Field label="Port"><input type="number" min={1} max={65535} value={f.smtpPort} onChange={set("smtpPort")} /></Field>
             <Field label="Security">
               <select value={f.smtpSecure ? "ssl" : "starttls"} onChange={(e) => setF({ ...f, smtpSecure: e.target.value === "ssl" })}>
-                <option value="ssl">SSL (usually port 465)</option><option value="starttls">STARTTLS (usually port 587)</option>
+                <option value="ssl">SSL (port 465)</option><option value="starttls">STARTTLS (port 587)</option>
               </select>
             </Field>
-            <Field label="Username (full email address)">
+            <Field label="Username (email)">
               <input type="email" value={f.smtpUser ?? ""} onChange={set("smtpUser")} autoComplete="off" placeholder={f.fromAddress || "night-audit@gmail.com"} />
             </Field>
             <Field label="Password">

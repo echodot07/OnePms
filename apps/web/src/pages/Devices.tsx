@@ -318,20 +318,24 @@ function IdScanSettings() {
           <SaveInterface kind="id_scan" settings={body} onSaved={() => { setF(null); reload(); }} /></div>
         <div className="form-section">
           <h3>Scanning</h3>
-          {sw("enabled", "Guest ID scanning", "off = IDs are typed in by hand")}
-          {sw("allowPhone", "Allow phone scanner", "staff phone via QR code", !v.enabled)}
-          {sw("allowCamera", "Allow workstation camera", "the front desk computer's camera", !v.enabled)}
-          {sw("allowUsb", "Allow USB barcode scanner", "PDF417 scanner in keyboard mode", !v.enabled)}
-          {sw("requireIdAtCheckIn", "Require an approved ID before check-in")}
+          <div className="check-list">
+            {sw("enabled", "Guest ID scanning", "off = IDs are typed in by hand")}
+            {sw("allowPhone", "Allow phone scanner", "staff phone via QR code", !v.enabled)}
+            {sw("allowCamera", "Allow workstation camera", "the front desk computer's camera", !v.enabled)}
+            {sw("allowUsb", "Allow USB barcode scanner", "PDF417 scanner in keyboard mode", !v.enabled)}
+            {sw("requireIdAtCheckIn", "Require an approved ID before check-in")}
+          </div>
           <h3>What is kept</h3>
-          {sw("storeIdImage", "Store ID image", "encrypted; only staff with ID access can view")}
-          {sw("phoneFrontPhoto", "Phone also photographs the front", "off = the back picture is kept", !v.storeIdImage)}
-          <Field label="Delete ID images after" hint="Checked every hour. The typed details stay."><select value={v.keepImagesDays} disabled={!v.storeIdImage} onChange={(e) => setF({ ...v, keepImagesDays: e.target.value })}>{days.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select></Field>
-          {sw("storeFullIdNumber", "Store full ID number", "encrypted; off = only the last 4 digits")}
-          {sw("maskIdNumber", "Mask ID number", "shows ••••1234 until someone allowed presses Reveal (recorded)", !v.storeFullIdNumber)}
+          <div className="check-list">
+            {sw("storeIdImage", "Store ID image", "encrypted; only staff with ID access can view")}
+            {sw("phoneFrontPhoto", "Phone also photographs the front", "off = the back picture is kept", !v.storeIdImage)}
+            {sw("storeFullIdNumber", "Store full ID number", "encrypted; off = only the last 4 digits")}
+            {sw("maskIdNumber", "Mask ID number", "shows ••••1234 until someone allowed presses Reveal (recorded)", !v.storeFullIdNumber)}
+          </div>
           <div className="form-grid">
+            <Field label="Delete ID images after" hint="Checked every hour. Typed details stay."><select value={v.keepImagesDays} disabled={!v.storeIdImage} onChange={(e) => setF({ ...v, keepImagesDays: e.target.value })}>{days.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select></Field>
             <Field label="Minimum guest age" hint="Younger guests need a manager to accept."><input type="number" min={0} max={30} value={v.minimumAge} onChange={(e) => setF({ ...v, minimumAge: e.target.value })} /></Field>
-            <Field label="Phone link expires after (minutes)"><input type="number" min={5} max={60} value={v.phoneLinkMinutes} onChange={(e) => setF({ ...v, phoneLinkMinutes: e.target.value })} /></Field>
+            <Field label="Phone link expires (min)" hint="How long the QR code link works."><input type="number" min={5} max={60} value={v.phoneLinkMinutes} onChange={(e) => setF({ ...v, phoneLinkMinutes: e.target.value })} /></Field>
           </div>
           <p className="hint">Who can scan and approve, and who can see ID photos and full numbers, is set in Security roles ("Scan guest IDs…" and "See ID images…").</p>
         </div>

@@ -162,7 +162,7 @@ function HotelTab() {
           <Field label="Check-in"><input type="time" value={f.checkInTime} onChange={set("checkInTime")} required /></Field>
           <Field label="Check-out"><input type="time" value={f.checkOutTime} onChange={set("checkOutTime")} required /></Field>
           <Field label="Night audit runs at"><input type="time" value={f.nightAuditTime} onChange={set("nightAuditTime")} required /></Field>
-          <Field label="Stayover cleaning every … nights"><input type="number" min={1} max={30} value={f.stayoverServiceDays} onChange={set("stayoverServiceDays")} required /></Field>
+          <Field label="Stayover cleaning (nights)" hint="7 = clean every 7th night"><input type="number" min={1} max={30} value={f.stayoverServiceDays} onChange={set("stayoverServiceDays")} required /></Field>
         </div></div>
       </Panel>
 

@@ -858,3 +858,20 @@ a.kpi:hover { transform: translateY(-2px); }
   .channel-grid, .two-col { grid-template-columns: 1fr; }
   .kpi-mini { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Form grids: up to 4 columns, never narrower than 200px, so labels and
+   placeholders aren't cut off; fields stack on small screens. */
+.form-grid:not(.cols-4):not(.cols-2) {
+  grid-template-columns: repeat(auto-fill, minmax(max(200px, calc((100% - 3 * 16px) / 4)), 1fr));
+  gap: 16px; align-items: start;
+}
+.form-grid .field { min-width: 0; }
+.form-grid .field input, .form-grid .field select { width: 100%; min-width: 0; }
+.form-grid .field .hint { line-height: 1.4; }
+/* Settings checkbox lists */
+.check-list { display: grid; gap: 12px; margin: 0 0 8px; }
+.check-list .check { align-items: center; font-size: 14px; }
+.check-list .check input { margin-top: 0; width: 16px; height: 16px; accent-color: var(--primary); flex: none; }
+.check-list .check small { font-size: 12px; }
+.form-section h3:not(:first-child) { margin-top: 26px; }
+.form-section .form-grid + .hint, .form-section .check-list + .form-grid { margin-top: 16px; }
