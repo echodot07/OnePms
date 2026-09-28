@@ -76,10 +76,10 @@ export function History() {
           <thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
           <tbody>{rows.map((e) => (
             <tr key={e.seq} className={e.action === "auth.login_failed" ? "row-warn" : ""}>
-              <td style={{ whiteSpace: "nowrap" }}>{new Date(e.createdAt).toLocaleString()}</td>
-              <td>{e.actor ?? (e.action === "auth.login_failed" ? e.subjectId : "System")}</td>
-              <td><b>{LABELS[e.action] ?? e.action}</b></td>
-              <td className="details">{summarize(e)}</td>
+              <td style={{ whiteSpace: "nowrap" }}>{new Date(e.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })}</td>
+              <td style={{ whiteSpace: "nowrap" }}>{e.actor ?? (e.action === "auth.login_failed" ? e.subjectId : "System")}</td>
+              <td style={{ whiteSpace: "nowrap" }}><b>{LABELS[e.action] ?? e.action}</b></td>
+              <td className="cell-details">{summarize(e)}</td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -88,15 +88,30 @@ export function History() {
   );
 }
 
+const SKIP = ["id", "propertyId", "organizationId", "createdBy", "createdAt", "updatedAt", "sortOrder"];
+/** Plain names for common fields; others become "Room type id" style words. */
+const FIELD: Record<string, string> = { isActive: "Active", displayName: "Name", ratePlanId: "Rate code", roomTypeId: "Room type", amountCents: "Amount", priceCents: "Price", stopSell: "Stop selling", minStay: "Minimum stay" };
+const field = (k: string) => FIELD[k] ?? k.replace(/Cents$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+/** Which item it was, e.g. the option's name, when that didn't change. */
+const itemName = (a: any, b: any) => { for (const k of ["label", "name", "displayName", "code", "roomNumber", "confirmationNumber"]) { const v = a?.[k] ?? b?.[k]; if (typeof v === "string" && v) return v; } return ""; };
+
 function summarize(e: any): string {
   const a = e.after, b = e.before;
   if (!a) return e.ipAddress ? `from ${e.ipAddress}` : "";
   if (Array.isArray(a)) return `${a.length} permissions`;
   if (b && typeof b === "object" && !Array.isArray(b)) {
-    const keys = Object.keys(a).filter((k) => !["id", "updatedAt", "createdAt", "propertyId"].includes(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
-    if (keys.length) return keys.slice(0, 5).map((k) => `${k}: ${fmt(b[k])} → ${fmt(a[k])}`).join(" · ");
+    const keys = Object.keys(a).filter((k) => !SKIP.includes(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+    if (keys.length) {
+      const what = itemName(a, b);
+      const change = keys.slice(0, 5).map((k) => k === "isActive" && typeof a[k] === "boolean" ? (a[k] ? "turned on" : "turned off") : `${field(k)}: ${fmt(b[k], k)} → ${fmt(a[k], k)}`).join(" · ");
+      return what && !keys.some((k) => a[k] === what) ? `${what}: ${change}` : change;
+    }
   }
-  return Object.entries(a).filter(([k]) => !["id", "propertyId", "createdBy", "createdAt"].includes(k)).slice(0, 5).map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+  return Object.entries(a).filter(([k]) => !SKIP.includes(k)).slice(0, 5).map(([k, v]) => `${field(k)}: ${fmt(v, k)}`).join(" · ");
 }
 
-const fmt = (v: unknown) => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const fmt = (v: unknown, k = "") =>
+  v === null || v === undefined || v === "" ? "—"
+  : typeof v === "boolean" ? (v ? "Yes" : "No")
+  : typeof v === "number" && k.endsWith("Cents") ? `$${(v / 100).toFixed(2)}`
+  : typeof v === "object" ? JSON.stringify(v) : String(v);

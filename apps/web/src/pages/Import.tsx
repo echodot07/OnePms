@@ -182,7 +182,7 @@ function ImportBatch({ id }: { id: string }) {
             <tr key={r.id} className={r.status === "error" ? "row-warn" : r.status === "skipped" ? "row-muted" : ""}>
               <td>{r.rowNumber}</td>
               <td><span className={`pill ${r.status === "imported" || r.status === "mapped" ? "green" : r.status === "error" ? "red" : ""}`}>{r.status}</span></td>
-              <td className="details">{(r.errors ?? []).join("; ")}{r.targetId && <a href={`#/${b.entity === "guests" ? "guests" : "reservations"}/${r.targetId}`}> open →</a>}</td>
+              <td className="cell-details">{(r.errors ?? []).join("; ")}{r.targetId && <a href={`#/${b.entity === "guests" ? "guests" : "reservations"}/${r.targetId}`}> open →</a>}</td>
               {shown.map((h) => <td key={h}>{r.raw[h]}</td>)}
             </tr>
           ))}</tbody>

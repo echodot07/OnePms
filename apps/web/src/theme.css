@@ -875,3 +875,5 @@ a.kpi:hover { transform: translateY(-2px); }
 .check-list .check small { font-size: 12px; }
 .form-section h3:not(:first-child) { margin-top: 26px; }
 .form-section .form-grid + .hint, .form-section .check-list + .form-grid { margin-top: 16px; }
+/* Details column in tables (Change History, Import) */
+.cell-details { font-size: 13px; color: var(--text-secondary); max-width: 560px; overflow-wrap: anywhere; }
