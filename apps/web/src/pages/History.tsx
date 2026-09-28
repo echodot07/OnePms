@@ -22,6 +22,8 @@ const LABELS: Record<string, string> = {
   "company.updated": "Company account changed",
   "website.updated": "Website settings changed",
   "revenue.applied": "Revenue prices accepted",
+  "ota_direct.updated": "Direct OTA connection changed",
+  "ota_direct.test_booking": "Direct OTA test booking",
   "settings.revenue_updated": "Revenue rules changed",
   "room.updated": "Room changed",
   "room.status_changed": "Room status changed",

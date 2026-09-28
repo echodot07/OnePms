@@ -7,6 +7,7 @@ import { useState } from "react";
 import { CheckCircle2, CircleAlert, RefreshCw } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, Sheet, useDialog, useLoad, useToast } from "../ui";
+import { DirectConnections } from "./OtaDirect";
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -118,6 +119,8 @@ export function ChannelManager() {
           )}
         </div>
       </div>
+
+      <DirectConnections />
 
       <Sheet open={!!stop} onClose={() => setStop(null)}>{stop && (
         <div className="sheet-form">

@@ -10,7 +10,7 @@ import { roundPrice, suggest } from "../src/routes/revenue.js";
 import { ADMIN_SECTIONS } from "../src/domain/adminSettings.js";
 
 const { call, owner, pg } = await testHotel("2026-10-01");
-const rules = ADMIN_SECTIONS.revenue.defaults;
+const rules: any = ADMIN_SECTIONS.revenue.defaults;
 
 describe("Revenue management", () => {
   it("rules: bands, pace, last minute, floor, ceiling, rounding", () => {

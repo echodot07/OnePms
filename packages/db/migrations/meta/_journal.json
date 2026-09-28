@@ -176,6 +176,13 @@
       "when": 1790571956367,
       "tag": "0024_website_booking",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1790572922193,
+      "tag": "0025_ota_direct",
+      "breakpoints": true
     }
   ]
 }
