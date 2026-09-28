@@ -99,6 +99,37 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     });
   });
 
+  /** Add a run of rooms at once, e.g. 101–124. Numbers that already exist are skipped. */
+  app.post("/rooms/bulk", { preHandler: can("settings.rooms") }, async (req) => {
+    const auth = requireAuth(req);
+    const body = z.object({
+      from: z.string().trim().regex(/^\d{1,6}$/, "Room numbers must be digits"),
+      to: z.string().trim().regex(/^\d{1,6}$/, "Room numbers must be digits"),
+      prefix: z.string().trim().max(4).default(""),
+      roomTypeId: z.uuid(),
+      /** "auto" = the hundreds digit (101 → floor 1); a number sets every room; null = none. */
+      floor: z.union([z.literal("auto"), z.number().int(), z.null()]).default("auto"),
+    }).parse(req.body);
+    const a = Number(body.from), b = Number(body.to);
+    if (b < a) throw new HttpError(400, "The last room number must be the same as or after the first.");
+    if (b - a + 1 > 500) throw new HttpError(400, "Add at most 500 rooms at a time.");
+    await assertType(auth.propertyId, body.roomTypeId);
+    const width = body.from.length; // keeps leading zeros, e.g. 001–024
+    const numbers = Array.from({ length: b - a + 1 }, (_, i) => `${body.prefix}${String(a + i).padStart(width, "0")}`);
+    if (numbers.some((n) => n.length > 10)) throw new HttpError(400, "Room numbers can be at most 10 characters.");
+    return db.transaction(async (tx) => {
+      const existing = new Set((await tx.select({ number: s.rooms.number }).from(s.rooms).where(eq(s.rooms.propertyId, auth.propertyId))).map((r) => r.number));
+      const add = numbers.filter((n) => !existing.has(n));
+      const skipped = numbers.filter((n) => existing.has(n));
+      const floorOf = (i: number) => body.floor === "auto" ? (a + i >= 100 ? Math.floor((a + i) / 100) : null) : body.floor;
+      const rows = add.length ? await tx.insert(s.rooms).values(add.map((number) => ({
+        propertyId: auth.propertyId, number, roomTypeId: body.roomTypeId, floor: floorOf(numbers.indexOf(number)), notes: null, isActive: true,
+      }))).returning() : [];
+      if (rows.length) await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "room.bulk_created", subjectType: "room", subjectId: rows[0]!.id, after: { rooms: `${add[0]}–${add[add.length - 1]}`, count: rows.length, skipped: skipped.join(", ") || null }, ipAddress: req.ip });
+      return { created: rows.map((r) => r.number), skipped };
+    });
+  });
+
   app.patch("/rooms/:id", { preHandler: can("settings.rooms") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);

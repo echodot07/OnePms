@@ -877,3 +877,7 @@ a.kpi:hover { transform: translateY(-2px); }
 .form-section .form-grid + .hint, .form-section .check-list + .form-grid { margin-top: 16px; }
 /* Details column in tables (Change History, Import) */
 .cell-details { font-size: 13px; color: var(--text-secondary); max-width: 560px; overflow-wrap: anywhere; }
+
+/* Rooms list: act on several selected rooms */
+.bulk-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px; background: var(--primary-light, var(--surface-soft)); border-bottom: 1px solid var(--border); }
+.data-table td .select-sm { min-width: 170px; }

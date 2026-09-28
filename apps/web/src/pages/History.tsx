@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   "room_type.created": "Room type added",
   "room_type.updated": "Room type changed",
   "room.created": "Room added",
+  "room.bulk_created": "Rooms added",
   "room.updated": "Room changed",
   "room.status_changed": "Room status changed",
   "role.created": "Role added",

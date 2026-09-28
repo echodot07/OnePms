@@ -372,10 +372,32 @@ function RoomsTab() {
   const [newType, setNewType] = useState(false);
   const [block, setBlock] = useState<any | null>(null);
   const [q, setQ] = useState("");
+  const [bulk, setBulk] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkType, setBulkType] = useState("");
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const { can } = useMe();
   const toast = useToast();
   const dialog = useDialog();
   if (!rooms.data || !types.data) return <Loading error={rooms.error ?? types.error} />;
+  const canEdit = can("settings.rooms");
+  /** Change the type of one or more rooms. Rooms with bookings or blocks are refused and listed. */
+  const setType = async (list: any[], roomTypeId: string) => {
+    const todo = list.filter((r) => r.roomTypeId !== roomTypeId);
+    if (!todo.length) return;
+    setBusyIds(new Set(todo.map((r) => r.id)));
+    const failed: string[] = [];
+    for (const r of todo) {
+      try { await api("PATCH", `/rooms/${r.id}`, { roomTypeId }); } catch (e: any) { failed.push(todo.length === 1 ? e.message : r.number); }
+    }
+    setBusyIds(new Set());
+    const code = types.data!.find((t) => t.id === roomTypeId)?.code;
+    const done = todo.length - failed.length;
+    if (done) toast(todo.length === 1 ? `Room ${todo[0].number} is now ${code}` : `${done} room${done === 1 ? "" : "s"} changed to ${code}`);
+    if (failed.length) toast(todo.length === 1 ? failed[0]! : `Not changed (bookings or blocks): ${failed.join(", ")}. Move them first.`, "error");
+    setPicked(new Set()); setBulkType(""); rooms.reload(); types.reload();
+  };
+  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const unblock = async (r: any) => {
     if (!(await dialog.confirm({ title: `Unblock room ${r.number}?`, message: "It can be sold again from today. The change is sent to the CRS.", ok: "Unblock" }))) return;
     try { await api("PATCH", `/rooms/${r.id}/status`, { serviceStatus: "in_service", reason: "Unblocked in Settings" }); toast(`Room ${r.number} unblocked`); rooms.reload(); }
@@ -389,12 +411,33 @@ function RoomsTab() {
           <input className="search-sm" placeholder="Find room or type" value={q} onChange={(e) => setQ(e.target.value)} />
           <button className="btn" onClick={() => setNewType(true)}><Plus size={16} /> New room type</button>
           <button className="btn" onClick={() => setEdit({ number: "", roomTypeId: types.data![0]?.id, floor: null, notes: "", isActive: true })}><Plus size={16} /> New room</button>
+          {canEdit && <button className="btn primary" disabled={!types.data.length} onClick={() => setBulk(true)}><Plus size={16} /> Add rooms (range)</button>}
         </div>}>
+        {canEdit && picked.size > 0 && (
+          <div className="bulk-bar">
+            <b>{picked.size} selected</b>
+            <select className="select-sm" value={bulkType} onChange={(e) => setBulkType(e.target.value)} aria-label="New room type">
+              <option value="">Change type to…</option>
+              {types.data.filter((t) => t.isActive).map((t) => <option key={t.id} value={t.id}>{t.code} · {t.name}</option>)}
+            </select>
+            <button className="btn sm primary" disabled={!bulkType || busyIds.size > 0} onClick={() => setType(rooms.data!.filter((r) => picked.has(r.id)), bulkType)}>Apply</button>
+            <button className="btn sm" onClick={() => setPicked(new Set())}>Clear</button>
+          </div>
+        )}
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th>Availability</th><th></th></tr></thead>
+          <thead><tr>
+            {canEdit && <th style={{ width: 36 }}><input type="checkbox" aria-label="Select all shown" checked={list.length > 0 && list.every((r) => picked.has(r.id))} onChange={(e) => setPicked(e.target.checked ? new Set(list.map((r) => r.id)) : new Set())} /></th>}
+            <th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th>Availability</th><th></th>
+          </tr></thead>
           <tbody>{list.map((r) => (
             <tr key={r.id} className={r.isActive ? "" : "row-muted"}>
-              <td><b>{r.number}</b></td><td>{r.roomTypeCode} <small className="muted">{r.roomTypeName}</small></td>
+              {canEdit && <td><input type="checkbox" aria-label={`Select room ${r.number}`} checked={picked.has(r.id)} onChange={() => toggle(r.id)} /></td>}
+              <td><b>{r.number}</b></td>
+              <td>{canEdit ? (
+                <select className="select-sm" value={r.roomTypeId} disabled={busyIds.has(r.id)} aria-label={`Room ${r.number} type`} onChange={(e) => setType([r], e.target.value)}>
+                  {types.data!.filter((t) => t.isActive || t.id === r.roomTypeId).map((t) => <option key={t.id} value={t.id}>{t.code} · {t.name}</option>)}
+                </select>
+              ) : <>{r.roomTypeCode} <small className="muted">{r.roomTypeName}</small></>}</td>
               <td>{r.floor ?? "—"}</td><td>{r.notes ?? ""}</td>
               <td>{r.isActive ? <span className="pill green">Active</span> : <span className="pill">Removed</span>}</td>
               <td>{r.serviceStatus === "out_of_order" ? <span className="pill red">Blocked</span> : <span className="pill green">Open</span>}</td>
@@ -411,6 +454,9 @@ function RoomsTab() {
       <Sheet open={!!edit} onClose={() => setEdit(null)}>
         {edit && <RoomForm r={edit} types={types.data} onDone={() => { setEdit(null); rooms.reload(); types.reload(); }} />}
       </Sheet>
+      <Sheet open={bulk} onClose={() => setBulk(false)}>
+        {bulk && <BulkRoomsForm types={types.data.filter((t) => t.isActive)} onDone={() => { setBulk(false); rooms.reload(); types.reload(); }} />}
+      </Sheet>
       <Sheet open={newType} onClose={() => setNewType(false)}>
         {newType && <RoomTypeForm t={{ code: "", name: "", maxOccupancy: 2, isAccessible: false, sortOrder: types.data.length + 1, isActive: true }} onDone={() => { setNewType(false); types.reload(); }} />}
       </Sheet>
@@ -418,6 +464,57 @@ function RoomsTab() {
         {block && <BlockForm room={block} onDone={() => { setBlock(null); rooms.reload(); }} />}
       </Sheet>
     </>
+  );
+}
+
+function BulkRoomsForm({ types, onDone }: { types: any[]; onDone: () => void }) {
+  const [f, setF] = useState({ from: "", to: "", prefix: "", roomTypeId: types[0]?.id ?? "", floor: "auto" });
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const a = Number(f.from), b = Number(f.to);
+  const ok = /^\d+$/.test(f.from) && /^\d+$/.test(f.to) && b >= a;
+  const count = ok ? b - a + 1 : 0;
+  const pad = (n: number) => `${f.prefix}${String(n).padStart(f.from.length, "0")}`;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await api<{ created: string[]; skipped: string[] }>("POST", "/rooms/bulk", {
+        from: f.from, to: f.to, prefix: f.prefix, roomTypeId: f.roomTypeId,
+        floor: f.floor === "auto" ? "auto" : f.floor === "" ? null : Number(f.floor),
+      });
+      toast(`${r.created.length} room${r.created.length === 1 ? "" : "s"} added${r.skipped.length ? `. Already there, skipped: ${r.skipped.join(", ")}` : ""}`);
+      onDone();
+    } catch (err: any) { toast(err.message, "error"); } finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={submit} className="sheet-form">
+      <h2>Add rooms</h2>
+      <p className="muted">Add a run of rooms at once, e.g. 101 to 124. Rooms that already exist are skipped. Change a room's type in the list afterwards.</p>
+      <div className="shr-grid">
+        <Field label="First room"><input inputMode="numeric" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value.replace(/\D/g, "") })} placeholder="101" required autoFocus /></Field>
+        <Field label="Last room"><input inputMode="numeric" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value.replace(/\D/g, "") })} placeholder="124" required /></Field>
+      </div>
+      <Field label="Room type" hint="Used for all of them. Change single rooms in the list later.">
+        <select value={f.roomTypeId} onChange={(e) => setF({ ...f, roomTypeId: e.target.value })} required>
+          {types.map((t) => <option key={t.id} value={t.id}>{t.code} · {t.name}</option>)}
+        </select>
+      </Field>
+      <div className="shr-grid">
+        <Field label="Floor">
+          <select value={f.floor === "auto" ? "auto" : "set"} onChange={(e) => setF({ ...f, floor: e.target.value === "auto" ? "auto" : "" })}>
+            <option value="auto">From room number (101 = 1)</option><option value="set">Same for all / none</option>
+          </select>
+        </Field>
+        {f.floor === "auto" ? <div /> : <Field label="Floor number"><input type="number" value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value })} placeholder="None" /></Field>}
+      </div>
+      <Field label="Letter in front (optional)" hint="e.g. A makes A101, A102…"><input value={f.prefix} maxLength={4} onChange={(e) => setF({ ...f, prefix: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "") })} placeholder="None" /></Field>
+      <div className="info-box">
+        {!f.from || !f.to ? "Type the first and last room number." : !ok ? "The last room must be the same as or after the first." : count > 500 ? "Add at most 500 rooms at a time."
+          : <><b>{count} room{count === 1 ? "" : "s"}:</b> {count <= 6 ? Array.from({ length: count }, (_, i) => pad(a + i)).join(", ") : `${pad(a)}, ${pad(a + 1)}, ${pad(a + 2)} … ${pad(b)}`}</>}
+      </div>
+      <button className="btn primary block" disabled={busy || !ok || count > 500 || !f.roomTypeId}>{busy ? "Adding…" : `Add ${count || ""} room${count === 1 ? "" : "s"}`}</button>
+    </form>
   );
 }
 
