@@ -22,3 +22,8 @@ createRoot(document.getElementById("root")!).render(
     </ToastProvider>
   </StrictMode>,
 );
+
+// Installable app: the service worker keeps OnePMS's own files for fast start (never hotel data).
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => { /* not critical */ }); });
+}

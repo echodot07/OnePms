@@ -81,7 +81,7 @@ export async function buildApp(opts: AppOptions) {
   // Defense in depth behind Cloudflare. HSTS is deliberately set at the edge
   // only after the staging hostname and certificate have been validated.
   app.addHook("onSend", async (_req, reply, payload) => {
-    reply.header("content-security-policy", "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'");
+    reply.header("content-security-policy", "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
     reply.header("permissions-policy", "camera=(self), microphone=(), geolocation=(), payment=(), usb=()");
