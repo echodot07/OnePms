@@ -169,6 +169,13 @@
       "when": 1790571287775,
       "tag": "0023_groups_companies",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1790571956367,
+      "tag": "0024_website_booking",
+      "breakpoints": true
     }
   ]
 }

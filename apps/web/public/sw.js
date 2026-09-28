@@ -1,6 +1,6 @@
 // OnePMS installable app. Keeps the app's own files so it opens fast.
 // Hotel data (/api) is never stored on the device and always comes live from the server.
-const CACHE = "onepms-shell-v1";
+const CACHE = "onepms-shell-v2";
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => {
@@ -10,7 +10,8 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
-  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  // Hotel data (/api) and public hotel pages (/h/) are never kept.
+  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/h/")) return;
   // Pages: always the newest from the server; the saved copy only when offline.
   if (req.mode === "navigate") {
     e.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put("/", copy)); return res; })

@@ -9,6 +9,7 @@ import { LocalDevices } from "./Devices";
 import { Templates } from "./Templates";
 import { ShrPage } from "./SettingsShr";
 import { BillingTab } from "./Billing";
+import { WebsiteTab } from "./SettingsWebsite";
 import { Shift4Page } from "./SettingsShift4";
 import { AccountingOptionsTab, CreditCardTab, DefaultsTab, DepartmentCodesTab, HousekeepingAdminTab, LoyaltyTab, NightAuditSettingsTab } from "./AdminExtra";
 
@@ -21,6 +22,7 @@ const TABS: Tab[] = [
   { id: "cards", label: "Credit card settings", perm: "settings.property", group: "Property" },
   { id: "night-audit", label: "Night audit settings", perm: "settings.property", group: "Property" },
   { id: "documents", label: "Documents & signatures", perm: "document.templates", group: "Property" },
+  { id: "website", label: "Website & booking engine", perm: "settings.property", group: "Property", note: "Your hotel's public page, photos, and direct online booking" },
   { id: "staff", label: "Users", perm: "settings.users", group: "Security" },
   { id: "roles", label: "Security roles", perm: "settings.users", group: "Security" },
   { id: "email", label: "Email configuration", perm: "settings.property", group: "Messages" },
@@ -87,6 +89,7 @@ export function Settings({ tab }: { tab: string | undefined }) {
           {active.id === "staff" && <StaffTab />}
           {active.id === "roles" && <RolesTab />}
           {active.id === "billing" && <BillingTab />}
+          {active.id === "website" && <WebsiteTab />}
           {active.id === "account" && <AccountTab />}
         </div>
       </div>

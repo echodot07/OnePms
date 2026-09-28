@@ -268,6 +268,33 @@ export async function createCustomer(c: SbxCtx, p: { card: TestCardKey; email: s
   return { txn: txn!, duplicate: false as const };
 }
 
+/**
+ * Save a guest's card from a Shift4.js token made in the guest's browser
+ * (the card number never reaches OnePMS): POST /customers { email, card: tokenId }.
+ * Used by the booking engine to guarantee a web booking.
+ */
+export async function saveCardFromToken(c: SbxCtx, p: { tokenId: string; email: string; requestKey: string } & Links) {
+  const correlationId = c.correlationId ?? randomUUID();
+  const links = { reservationId: p.reservationId ?? null, folioId: p.folioId ?? null, guestId: p.guestId ?? null };
+  const row = await claim(c, p.requestKey, { kind: "customer", operation: "customer", status: "pending", ...links }, correlationId);
+  if (!row) return { ok: false as const, message: "This card was already sent", txn: null };
+  const client = await clientFor({ ...c, correlationId }, links);
+  const r = await client.createCustomer(p.email, p.tokenId, `${p.requestKey}:customer`);
+  const ok = r.kind === "ok" && typeof r.json?.id === "string";
+  const [txn] = await c.db.update(s.shift4SandboxTransactions).set(ok
+    ? { status: "created", shift4Id: r.json.id, reference: mask(r.json.id), ...cardInfo(r.json?.cards?.[0]), httpStatus: r.httpStatus, updatedAt: new Date() }
+    : { status: r.kind === "unknown" ? "unknown" : "failed", failureMessage: r.message, httpStatus: r.httpStatus, updatedAt: new Date() }).where(eq(s.shift4SandboxTransactions.id, row.id)).returning();
+  if (!ok) await recordError(c, r.errorKind ?? "invalid_request", r.message, "customer", row.id, correlationId);
+  return ok ? { ok: true as const, txn: txn! } : { ok: false as const, message: r.message, txn: txn! };
+}
+
+/** The hotel's Shift4 sandbox public key (pk_test_), for Shift4.js in the booking page. Public keys are meant to be public. */
+export async function sandboxPublicKey(db: Db, secrets: SecretBox, propertyId: string) {
+  const row = await sandboxSettings(db, propertyId);
+  if (!row.publicKeyEnc || !sandboxModeOk()) return null;
+  try { const k = secrets.open(row.publicKeyEnc); return PUBLIC_KEY_RE.test(k) && !isLiveKey(k) ? k : null; } catch { return null; }
+}
+
 /** Charge a saved customer (card on file) without the card. */
 export async function chargeCustomer(c: SbxCtx, customerTxnId: string, p: { amountCents: number; requestKey: string }) {
   const [cust] = await c.db.select().from(s.shift4SandboxTransactions).where(and(eq(s.shift4SandboxTransactions.id, customerTxnId), eq(s.shift4SandboxTransactions.propertyId, c.propertyId), eq(s.shift4SandboxTransactions.kind, "customer")));

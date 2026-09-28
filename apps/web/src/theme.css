@@ -907,3 +907,12 @@ a.kpi:hover { transform: translateY(-2px); }
 .pickup-bar > span { display: block; height: 100%; background: var(--primary); }
 .allot-grid input { width: 64px; height: 32px !important; text-align: right; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); padding: 0 6px; }
 .allot-grid td, .allot-grid th { white-space: nowrap; }
+
+/* Website settings */
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; padding: 16px 20px 20px; }
+.photo-grid figure { margin: 0; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: var(--surface-soft); }
+.photo-grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; }
+.photo-grid figcaption { display: grid; gap: 6px; padding: 8px; }
+.photo-grid figcaption .search-sm { width: 100%; }
+.cell-input { width: 100%; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); padding: 6px 8px; font: inherit; font-size: 13px; resize: vertical; }
+.sticky-save { position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--background) 30%); z-index: 2; }

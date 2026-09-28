@@ -20,6 +20,7 @@ const LABELS: Record<string, string> = {
   "group.released": "Group rooms released",
   "company.created": "Company account added",
   "company.updated": "Company account changed",
+  "website.updated": "Website settings changed",
   "room.updated": "Room changed",
   "room.status_changed": "Room status changed",
   "role.created": "Role added",

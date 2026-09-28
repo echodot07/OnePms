@@ -38,6 +38,7 @@ import { shift4SandboxRoutes } from "./routes/shift4Sandbox.js";
 import { platformRoutes } from "./routes/platform.js";
 import { billingRoutes } from "./routes/billing.js";
 import { groupRoutes } from "./routes/groups.js";
+import { websiteRoutes } from "./routes/website.js";
 import { channelManagerRoutes } from "./routes/channelManager.js";
 import { platformMailerFromEnv, type PlatformMailer } from "./loginCode.js";
 import { SecretBox } from "./mfa.js";
@@ -81,8 +82,11 @@ export async function buildApp(opts: AppOptions) {
 
   // Defense in depth behind Cloudflare. HSTS is deliberately set at the edge
   // only after the staging hostname and certificate have been validated.
-  app.addHook("onSend", async (_req, reply, payload) => {
-    reply.header("content-security-policy", "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'");
+  app.addHook("onSend", async (req, reply, payload) => {
+    // The public booking page (/h/…) also loads Shift4.js, which draws the card fields in Shift4's own frames.
+    const shift4 = req.url.startsWith("/h/") ? " https://js.dev.shift4.com" : "";
+    const shift4Api = req.url.startsWith("/h/") ? " https://api.shift4.com https://js.dev.shift4.com" : "";
+    reply.header("content-security-policy", `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'${shift4}; frame-src 'self'${shift4}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; connect-src 'self'${shift4Api}; font-src 'self' https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'`);
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
     reply.header("permissions-policy", "camera=(self), microphone=(), geolocation=(), payment=(), usb=()");
@@ -150,6 +154,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(platformRoutes(ctx), { prefix: "/api" });
   await app.register(billingRoutes(ctx), { prefix: "/api" });
   await app.register(groupRoutes(ctx), { prefix: "/api" });
+  await app.register(websiteRoutes(ctx, opts.shift4SandboxTransport), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
   await app.register(roomRoutes(ctx), { prefix: "/api" });
   await app.register(staffRoutes(ctx), { prefix: "/api" });
@@ -194,7 +199,7 @@ export async function buildApp(opts: AppOptions) {
   if (opts.webDist && existsSync(opts.webDist)) {
     await app.register(fastifyStatic, { root: opts.webDist });
     app.setNotFoundHandler((req, reply) =>
-      req.url.startsWith("/api/") ? reply.status(404).send({ error: "Not found" }) : reply.sendFile("index.html"),
+      req.url.startsWith("/api/") ? reply.status(404).send({ error: "Not found" }) : req.url.startsWith("/h/") ? reply.sendFile("book.html") : reply.sendFile("index.html"),
     );
   }
 
