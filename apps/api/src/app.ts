@@ -194,14 +194,19 @@ export async function buildApp(opts: AppOptions) {
 
   // Authenticated browser writes are same-origin only. Machine integrations
   // have no session cookie and use their own webhook/WS-Security controls.
+  // Addresses the app is also opened from (public URL, a tunnel that forwards as "localhost"): ONEPMS_PUBLIC_URL, ONEPMS_ALLOWED_ORIGINS (comma-separated).
+  const trustedHosts = new Set([process.env.ONEPMS_PUBLIC_URL, ...(process.env.ONEPMS_ALLOWED_ORIGINS ?? "").split(",")]
+    .map((u) => { try { return u?.trim() ? new URL(u.trim()).host.toLowerCase() : ""; } catch { return ""; } }).filter(Boolean));
   app.addHook("preHandler", async (req) => {
     if (!req.auth || ["GET", "HEAD", "OPTIONS"].includes(req.method)) return;
     const origin = req.headers.origin;
     if (!origin) return;
     let originHost = "";
     try { originHost = new URL(origin).host.toLowerCase(); } catch { throw new HttpError(403, "Origin is not allowed"); }
-    const requestHost = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0]!.trim().toLowerCase();
-    if (!requestHost || originHost !== requestHost) throw new HttpError(403, "Origin is not allowed");
+    const hosts = [req.headers["x-forwarded-host"], req.headers.host].flatMap((h) => String(h ?? "").split(",")).map((h) => h.trim().toLowerCase()).filter(Boolean);
+    if (hosts.includes(originHost) || trustedHosts.has(originHost)) return;
+    req.log.warn({ origin, hosts }, "write refused: page address doesn't match this server (add it to ONEPMS_ALLOWED_ORIGINS if it's yours)");
+    throw new HttpError(403, "Origin is not allowed");
   });
 
   if (opts.webDist && existsSync(opts.webDist)) {

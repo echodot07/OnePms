@@ -1144,3 +1144,6 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 2px 6px; border: 1px so
 .role-list + form .btn { flex: none; }
 .st-search input { border: 1px solid var(--border-strong) !important; color: var(--text-primary); font-size: 14px; outline: none; }
 .rooms-table select { max-width: 230px; }
+
+/* Messages always show above dialogs (e.g. an error while opening the drawer). */
+.toast { z-index: 100 !important; }

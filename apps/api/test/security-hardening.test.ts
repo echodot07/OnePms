@@ -44,3 +44,22 @@ describe("browser and request security", async () => {
     assert.equal(r.statusCode, 200);
   });
 });
+
+describe("a tunnel that forwards to this PC as localhost", async () => {
+  process.env.ONEPMS_ALLOWED_ORIGINS = "https://my-tunnel-3001.example.test";
+  const { app, owner } = await testHotel();
+  delete process.env.ONEPMS_ALLOWED_ORIGINS;
+  const write = (origin: string) => app.inject({
+    method: "PATCH", url: "/api/property",
+    headers: { cookie: owner, origin, host: "localhost:3001", "content-type": "application/json" },
+    payload: JSON.stringify({ overbookingEnabled: false }),
+  });
+
+  it("allows writes from the address listed in ONEPMS_ALLOWED_ORIGINS", async () => {
+    assert.equal((await write("https://my-tunnel-3001.example.test")).statusCode, 200);
+  });
+
+  it("still refuses any other site", async () => {
+    assert.equal((await write("https://other-tunnel-3001.example.test")).statusCode, 403);
+  });
+});
