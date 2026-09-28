@@ -12,6 +12,7 @@ import { checkLoginCode, dropLoginCode, hasLoginCode, maskEmail, sendLoginCode }
 import { provisionHotel } from "@onepms/db";
 import { normalizeAccessCode } from "./platform.js";
 import { ensureChannelRatePlans } from "../domain/channels.js";
+import { AUTO_SUSPEND } from "../domain/billing.js";
 import { writeAudit } from "../audit.js";
 import { timingSafeEqual } from "node:crypto";
 
@@ -142,11 +143,13 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     }
     clearFailures(key);
     if (!user.isSuperAdmin) {
-      const [acct] = await db.select({ status: s.organizations.status }).from(s.memberships)
+      const [acct] = await db.select({ status: s.organizations.status, reason: s.organizations.suspendReason }).from(s.memberships)
         .innerJoin(s.properties, eq(s.properties.id, s.memberships.propertyId)).innerJoin(s.organizations, eq(s.organizations.id, s.properties.organizationId))
         .where(and(eq(s.memberships.userId, user.id), eq(s.memberships.isActive, true)));
       if (!acct) throw new HttpError(403, "This account isn't linked to a hotel. Ask your hotel's Owner.");
-      if (acct.status !== "active") throw new HttpError(403, "This hotel's OnePMS account is suspended. Contact OnePMS support.");
+      if (acct.status !== "active") throw new HttpError(403, (acct.reason ?? "").startsWith(AUTO_SUSPEND)
+        ? "This hotel's OnePMS subscription has ended. Pay OnePMS using the details in the email we sent to your hotel's Owner; the account switches back on as soon as the payment is confirmed."
+        : "This hotel's OnePMS account is suspended. Contact OnePMS support.");
     }
     // Two-factor: password is right, but no session until the code is checked.
     if (ctx.emailLoginCode) {

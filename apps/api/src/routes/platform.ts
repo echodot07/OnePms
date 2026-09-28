@@ -2,7 +2,8 @@
  * OnePMS Super Admin (the platform operator, not a hotel):
  * - access codes: the only way a new hotel can sign up (shown once, stored hashed);
  *   revoking a used code suspends that hotel's account;
- * - hotel accounts: suspend / reactivate, plan price and billing status (flat monthly; provider later);
+ * - hotel accounts: suspend / reactivate, plan price and billing status (flat monthly);
+ * - billing: payments by cash / Cash App / Venmo / Zelle (reported by hotels or recorded here), renewal reminders;
  * - hotel users: reset password (temporary password, must change), sign out everywhere, disable / enable.
  * Every action is written to the change history.
  */
@@ -14,6 +15,7 @@ import * as s from "@onepms/db";
 import type { Ctx } from "../app.js";
 import { HttpError, hashPassword, requireSuperAdmin, sha256, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
+import { PAY_METHODS, billingSettings, billingState, confirmPayment, rejectPayment, saveBillingSettings } from "../domain/billing.js";
 
 const Id = z.object({ id: z.uuid() });
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
@@ -68,7 +70,9 @@ export const platformRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       .from(s.memberships).innerJoin(s.users, eq(s.users.id, s.memberships.userId)).innerJoin(s.roles, eq(s.roles.id, s.memberships.roleId)).where(eq(s.memberships.propertyId, h.prop.id)).orderBy(s.users.createdAt) : [];
     const [code] = h.org.accessCodeId ? await db.select({ label: s.accessCodes.label, codeHint: s.accessCodes.codeHint, status: s.accessCodes.status }).from(s.accessCodes).where(eq(s.accessCodes.id, h.org.accessCodeId)) : [];
     const history = h.prop ? await db.select().from(s.auditLog).where(and(eq(s.auditLog.propertyId, h.prop.id), sql`${s.auditLog.action} like 'platform.%'`)).orderBy(desc(s.auditLog.createdAt)).limit(50) : [];
-    return { org: h.org, property: h.prop, users, accessCode: code ?? null, history };
+    const payments = await db.select().from(s.platformPayments).where(eq(s.platformPayments.organizationId, id)).orderBy(desc(s.platformPayments.createdAt)).limit(100);
+    const b = await billingSettings(db);
+    return { org: h.org, property: h.prop, users, accessCode: code ?? null, history, payments, billing: billingState(h.org, h.prop?.timezone ?? "America/Chicago", b.reminderDays) };
   });
 
   /** Plan price, billing status, paid-through date, notes, name. */
@@ -98,6 +102,62 @@ export const platformRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const h = await hotelOf(id);
     await db.update(s.organizations).set({ status: "active", suspendedAt: null, suspendReason: null }).where(eq(s.organizations.id, id));
     await audit(auth, req, "hotel_reactivated", "organization", id, {}, h.prop?.id ?? null);
+    return { ok: true };
+  });
+
+  // ================================================================ Billing (cash / Cash App / Venmo / Zelle)
+  app.get("/platform/billing/settings", async (req) => {
+    requireSuperAdmin(req);
+    return billingSettings(db);
+  });
+  app.put("/platform/billing/settings", async (req) => {
+    const auth = requireSuperAdmin(req);
+    const t = (max: number) => z.string().trim().max(max).default("");
+    const b = z.object({
+      cashAppTag: t(60), venmoHandle: t(60), zelleContact: t(120), cashNote: t(200), otherNote: t(200),
+      reminderDays: z.number().int().min(1).max(60).default(7),
+      billingEmail: z.union([z.literal(""), z.email()]).default(""),
+      suspendAfterDays: z.number().int().min(0).max(90).nullable().default(null),
+    }).strict().parse(req.body);
+    await saveBillingSettings(db, b);
+    await audit(auth, req, "billing_settings_changed", "platform", "billing", b);
+    return b;
+  });
+
+  /** Payments from all hotels; pending first. */
+  app.get("/platform/payments", async (req) => {
+    requireSuperAdmin(req);
+    const { status } = z.object({ status: z.enum(["pending", "confirmed", "rejected", "all"]).default("all") }).parse(req.query);
+    const rows = await db.select({ p: s.platformPayments, hotel: s.organizations.name, reportedBy: s.users.email }).from(s.platformPayments)
+      .innerJoin(s.organizations, eq(s.organizations.id, s.platformPayments.organizationId)).leftJoin(s.users, eq(s.users.id, s.platformPayments.reportedBy))
+      .where(status === "all" ? undefined : eq(s.platformPayments.status, status))
+      .orderBy(sql`${s.platformPayments.status} = 'pending' desc`, desc(s.platformPayments.createdAt)).limit(300);
+    return rows.map((r) => ({ ...r.p, hotel: r.hotel, reportedBy: r.reportedBy }));
+  });
+
+  /** Money received by the Super Admin directly: recorded and confirmed at once. */
+  app.post("/platform/hotels/:id/payments", async (req) => {
+    const auth = requireSuperAdmin(req);
+    const { id } = Id.parse(req.params);
+    const b = z.object({
+      amountCents: z.number().int().min(1).max(10_000_000), method: z.enum(PAY_METHODS), months: z.number().int().min(1).max(24),
+      reference: z.string().trim().max(120).nullable().default(null), note: z.string().trim().max(500).nullable().default(null),
+    }).parse(req.body);
+    await hotelOf(id);
+    const [row] = await db.insert(s.platformPayments).values({ organizationId: id, ...b, reference: b.reference || null, note: b.note || null, status: "pending" }).returning();
+    const r = await confirmPayment(db, row!.id, { userId: auth.user.id, ip: req.ip }, { mailer: ctx.platformMailer, log: req.log });
+    return { ok: true, id: row!.id, ...r };
+  });
+  app.post("/platform/payments/:id/confirm", async (req) => {
+    const auth = requireSuperAdmin(req);
+    const { id } = Id.parse(req.params);
+    return { ok: true, ...(await confirmPayment(db, id, { userId: auth.user.id, ip: req.ip }, { mailer: ctx.platformMailer, log: req.log })) };
+  });
+  app.post("/platform/payments/:id/reject", async (req) => {
+    const auth = requireSuperAdmin(req);
+    const { id } = Id.parse(req.params);
+    const { reason } = z.object({ reason: z.string().trim().min(2).max(300) }).parse(req.body);
+    await rejectPayment(db, id, reason, { userId: auth.user.id, ip: req.ip }, { mailer: ctx.platformMailer, log: req.log });
     return { ok: true };
   });
 

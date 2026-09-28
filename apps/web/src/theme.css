@@ -887,3 +887,17 @@ a.kpi:hover { transform: translateY(-2px); }
 .rooms-table td, .rooms-table th { vertical-align: middle; }
 .rooms-table td input[type=checkbox], .rooms-table th input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); }
 .rooms-table td .select-sm { height: 34px; min-width: 190px; }
+
+/* OnePMS subscription */
+.billing-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; padding: 10px 14px; border-radius: var(--radius-md);
+  background: var(--warning-light); color: var(--text-primary); border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent); font-size: 14px; }
+.billing-banner > svg { color: var(--warning); flex: none; }
+.billing-banner > span { flex: 1; min-width: 220px; }
+.billing-banner.bad { background: var(--danger-light); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.billing-banner.bad > svg { color: var(--danger); }
+.pay-list { display: grid; gap: 10px; padding: 16px 20px 20px; }
+.pay-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-soft); }
+.pay-item small { display: block; font-size: 12px; }
+.pay-item b { font-size: 16px; overflow-wrap: anywhere; }
+.kpi-mini.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 700px) { .kpi-mini.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

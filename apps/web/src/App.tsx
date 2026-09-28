@@ -11,6 +11,7 @@ import { PlatformConsole } from "./pages/Platform";
 import { ChannelManager } from "./pages/ChannelManager";
 import { RoomRack } from "./pages/RoomRack";
 import { Settings } from "./pages/Settings";
+import { BillingBanner } from "./pages/Billing";
 import { History } from "./pages/History";
 import { Reservations } from "./pages/Reservations";
 import { NightAudit } from "./pages/NightAudit";
@@ -177,6 +178,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           </div>
         </header>
         <div className="content">
+          <BillingBanner />
           {section === "dashboard" && (can("reservation.view") ? <Dashboard /> : <RoomRack />)}
           {section === "rooms" && <RoomRack />}
           {section === "reservations" && can("reservation.view") && <Reservations sub={sub} />}

@@ -1,14 +1,16 @@
 /**
  * OnePMS Super Admin console (the platform operator, not a hotel):
- * Hotels · Access codes · Activity.
+ * Hotels · Billing · Access codes · Activity.
+ * - Billing: hotels pay by cash, Cash App, Venmo or Zelle; you confirm payments here and the paid-through date moves forward.
  * - Access codes are the only way a hotel can sign up; each is shown once.
  * - Revoking a used code suspends that hotel. Suspended hotels can't sign in.
  * - Password resets give a temporary password (shown once); the user must choose a new one.
  */
 import { useState, type ReactNode } from "react";
-import { Copy, KeyRound, LogOut, Plus, RefreshCw } from "lucide-react";
+import { Check, Copy, KeyRound, LogOut, Plus, RefreshCw, X } from "lucide-react";
 import { api, dollars, type Me } from "../api";
 import { Field, Loading, Sheet, useDialog, useLoad, useToast } from "../ui";
+import { METHOD, PAY_STATUS } from "./Billing";
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const day = (d: string | null | undefined) => (d ? new Date(d.length === 10 ? d + "T12:00:00" : d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
@@ -32,7 +34,7 @@ function ShownOnce({ title, value, note }: { title: string; value: string; note:
 }
 
 export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
-  const [tab, setTab] = useState<"hotels" | "codes" | "activity">("hotels");
+  const [tab, setTab] = useState<"hotels" | "billing" | "codes" | "activity">("hotels");
   return (
     <div style={{ minHeight: "100vh", background: "var(--background)" }}>
       <header className="topbar" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -41,9 +43,10 @@ export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => vo
       </header>
       <main style={{ maxWidth: 1280, margin: "0 auto", padding: "24px 16px" }}>
         <nav className="subnav" aria-label="Super Admin">
-          {([["hotels", "Hotels"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}</a>)}
+          {([["hotels", "Hotels"], ["billing", "Billing"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}</a>)}
         </nav>
         {tab === "hotels" && <Hotels />}
+        {tab === "billing" && <BillingAdmin />}
         {tab === "codes" && <AccessCodes />}
         {tab === "activity" && <Activity />}
       </main>
@@ -107,9 +110,9 @@ function HotelDetail({ id }: { id: string }) {
       <h3>Billing</h3>
       <div className="shr-grid">
         <Field label="Hotel name"><input value={v.name} onChange={(e) => setF({ ...v, name: e.target.value })} /></Field>
-        <Field label="Monthly price (USD)" hint="Flat per hotel. Payment provider: decided later."><input inputMode="decimal" value={v.price} onChange={(e) => setF({ ...v, price: e.target.value })} placeholder="199.00" /></Field>
+        <Field label="Monthly price (USD)" hint="Flat per hotel. Used for renewal emails."><input inputMode="decimal" value={v.price} onChange={(e) => setF({ ...v, price: e.target.value })} placeholder="199.00" /></Field>
         <Field label="Billing status"><select value={v.billingStatus} onChange={(e) => setF({ ...v, billingStatus: e.target.value })}><option value="trial">Trial</option><option value="active">Paying</option><option value="past_due">Past due</option><option value="cancelled">Cancelled</option></select></Field>
-        <Field label="Paid through"><input type="date" value={v.paidThrough} onChange={(e) => setF({ ...v, paidThrough: e.target.value })} /></Field>
+        <Field label="Paid through" hint="Moves forward by itself when you confirm a payment. Set it by hand for a free trial."><input type="date" value={v.paidThrough} onChange={(e) => setF({ ...v, paidThrough: e.target.value })} /></Field>
         <Field label="Notes" wide><textarea rows={2} value={v.billingNotes} onChange={(e) => setF({ ...v, billingNotes: e.target.value })} /></Field>
       </div>
       <div className="action-row" style={{ margin: "12px 0 20px", flexWrap: "wrap" }}>
@@ -122,7 +125,11 @@ function HotelDetail({ id }: { id: string }) {
           : <button className="btn" disabled={busy} onClick={() => run(() => api("POST", `/platform/hotels/${id}/reactivate`, {}), "Hotel reactivated")}>Reactivate hotel</button>}
       </div>
 
-      <h3>Users</h3>
+      <h3>Payments</h3>
+      <RecordPayment id={id} name={o.name} priceCents={o.planPriceCents} billing={data.billing} onDone={reload} />
+      <PaymentsTable rows={data.payments} onChange={reload} />
+
+      <h3 style={{ marginTop: 20 }}>Users</h3>
       {temp && <ShownOnce title={`Temporary password for ${temp.email}`} value={temp.password} note="Shown once. They sign in with it (plus the emailed code) and must choose a new password." />}
       <div className="table-wrap"><table className="data-table compact">
         <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
@@ -148,6 +155,162 @@ function HotelDetail({ id }: { id: string }) {
       <h3 style={{ marginTop: 20 }}>Super Admin history for this hotel</h3>
       {!data.history.length ? <p className="muted">Nothing yet.</p> : <ul className="plain-list">{data.history.map((a: any) => <li key={a.id}>{when(a.createdAt)} · {a.action.replace("platform.", "").replace(/_/g, " ")}{a.after?.reason ? `: ${a.after.reason}` : ""}</li>)}</ul>}
     </div>
+  );
+}
+
+// ================================================================ Billing
+const leftText = (n: number | null) => (n == null ? "no paid period" : n < 0 ? `ended ${-n} day${n === -1 ? "" : "s"} ago` : n === 0 ? "ends today" : `${n} day${n === 1 ? "" : "s"} left`);
+
+/** Money you received yourself (cash in hand, a Zelle you saw): recorded and confirmed at once. */
+function RecordPayment({ id, name, priceCents, billing, onDone }: { id: string; name: string; priceCents: number | null; billing: any; onDone: () => void }) {
+  const toast = useToast();
+  const dialog = useDialog();
+  const blank = { months: 1, method: "cash", amount: priceCents != null ? (priceCents / 100).toFixed(2) : "", reference: "", note: "" };
+  const [f, setF] = useState(blank);
+  const [busy, setBusy] = useState(false);
+  const setMonths = (m: number) => setF({ ...f, months: m, amount: priceCents != null ? ((priceCents * m) / 100).toFixed(2) : f.amount });
+  const save = async () => {
+    const cents = toCents(f.amount);
+    if (!cents || cents <= 0) { toast("Type the amount received", "error"); return; }
+    if (!(await dialog.confirm({ title: `Record ${dollars(cents)} from ${name}?`, message: `${METHOD[f.method]} · ${f.months} month${f.months === 1 ? "" : "s"}. The paid-through date moves forward and the hotel gets a receipt email.`, ok: "Record payment" }))) return;
+    setBusy(true);
+    try {
+      const r = await api<{ periodTo: string; reactivated: boolean }>("POST", `/platform/hotels/${id}/payments`, { amountCents: cents, method: f.method, months: f.months, reference: f.reference.trim() || null, note: f.note.trim() || null });
+      toast(`Paid through ${day(r.periodTo)}${r.reactivated ? ". Hotel reactivated" : ""}`); setF(blank); onDone();
+    } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  return (
+    <div className="form-section" style={{ padding: "0 0 12px" }}>
+      <p className="muted" style={{ margin: "0 0 10px" }}>Paid through <b>{day(billing?.paidThrough)}</b> · {leftText(billing?.daysLeft ?? null)}. A new payment starts {day(billing?.nextStart)}.</p>
+      <div className="form-grid">
+        <Field label="Months"><select value={f.months} onChange={(e) => setMonths(Number(e.target.value))}>{Array.from({ length: 24 }, (_, i) => i + 1).map((m) => <option key={m} value={m}>{m}</option>)}</select></Field>
+        <Field label="Amount (USD)"><input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
+        <Field label="Paid with"><select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{Object.entries(METHOD).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+        <Field label="Reference (optional)"><input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field>
+      </div>
+      <button className="btn primary" style={{ marginTop: 10 }} disabled={busy} onClick={save}><Plus size={16} /> Record payment received</button>
+    </div>
+  );
+}
+
+function PaymentsTable({ rows, onChange, showHotel }: { rows: any[]; onChange: () => void; showHotel?: boolean }) {
+  const toast = useToast();
+  const dialog = useDialog();
+  const [busy, setBusy] = useState<string | null>(null);
+  const act = async (p: any, confirm: boolean) => {
+    if (confirm) {
+      if (!(await dialog.confirm({ title: `Confirm ${dollars(p.amountCents)} by ${METHOD[p.method]}?`, message: `Only confirm once you see the money${p.reference ? ` (reference ${p.reference})` : ""}. ${p.hotel ?? "The hotel"} is extended by ${p.months} month${p.months === 1 ? "" : "s"} and gets a receipt email.`, ok: "Confirm payment" }))) return;
+    }
+    const reason = confirm ? null : await dialog.ask({ title: "Reject this payment?", message: "The hotel gets an email with your reason. Their paid-through date doesn't change.", ok: "Reject", danger: true, input: { label: "Reason, e.g. not found in Venmo" } });
+    if (!confirm && !reason) return;
+    setBusy(p.id);
+    try {
+      if (confirm) { const r = await api<{ periodTo: string }>("POST", `/platform/payments/${p.id}/confirm`, {}); toast(`Confirmed. Paid through ${day(r.periodTo)}`); }
+      else { await api("POST", `/platform/payments/${p.id}/reject`, { reason }); toast("Rejected. The hotel was emailed"); }
+      onChange();
+    } catch (e: any) { toast(e.message, "error"); } finally { setBusy(null); }
+  };
+  if (!rows.length) return <div className="empty-note" style={{ padding: 24 }}>No payments yet.</div>;
+  return (
+    <div className="table-wrap"><table className="data-table compact">
+      <thead><tr><th>Date</th>{showHotel && <th>Hotel</th>}<th className="num">Amount</th><th>Paid with</th><th className="num">Months</th><th>Covers</th><th>Status</th><th className="num" /></tr></thead>
+      <tbody>{rows.map((p) => (
+        <tr key={p.id}>
+          <td>{when(p.createdAt)}{p.reportedBy && <small className="muted" style={{ display: "block" }}>by {p.reportedBy}</small>}</td>
+          {showHotel && <td><b>{p.hotel}</b></td>}
+          <td className="num">{dollars(p.amountCents)}</td>
+          <td>{METHOD[p.method] ?? p.method}{p.reference && <small className="muted" style={{ display: "block" }}>{p.reference}</small>}{p.note && <small className="muted" style={{ display: "block" }}>{p.note}</small>}</td>
+          <td className="num">{p.months}</td>
+          <td>{p.periodFrom ? `${day(p.periodFrom)} – ${day(p.periodTo)}` : "—"}</td>
+          <td>{pill(PAY_STATUS, p.status)}{p.rejectReason && <small className="muted" style={{ display: "block" }}>{p.rejectReason}</small>}</td>
+          <td className="num">{p.status === "pending" && <span className="row-actions">
+            <button className="btn sm primary" disabled={busy === p.id} onClick={() => act(p, true)}><Check size={14} /> Confirm</button>
+            <button className="btn sm" disabled={busy === p.id} onClick={() => act(p, false)}><X size={14} /> Reject</button>
+          </span>}</td>
+        </tr>
+      ))}</tbody>
+    </table></div>
+  );
+}
+
+function BillingAdmin() {
+  const [status, setStatus] = useState("pending");
+  const pays = useLoad<any[]>(`/platform/payments?status=${status}`);
+  const hotels = useLoad<any>("/platform/hotels");
+  return (
+    <>
+      <Panel title="Payments" sub="Hotels report payments here after paying you. Confirm once you see the money." actions={
+        <span className="action-row">
+          <select className="select-sm" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Show"><option value="pending">Waiting to confirm</option><option value="confirmed">Confirmed</option><option value="rejected">Rejected</option><option value="all">All</option></select>
+          <button className="btn sm" onClick={pays.reload}><RefreshCw size={14} /> Refresh</button>
+        </span>}>
+        {!pays.data ? <Loading error={pays.error} /> : <PaymentsTable rows={pays.data} showHotel onChange={() => { pays.reload(); hotels.reload(); }} />}
+      </Panel>
+      <Panel title="Renewals" sub="Hotels by paid-through date. Renewal emails go out automatically before the end.">
+        {!hotels.data ? <Loading error={hotels.error} /> : <RenewalsTable hotels={hotels.data.hotels} />}
+      </Panel>
+      <BillingSettingsPanel />
+    </>
+  );
+}
+
+function RenewalsTable({ hotels }: { hotels: any[] }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const left = (d: string | null) => (d ? Math.round((new Date(d + "T00:00:00Z").getTime() - new Date(today + "T00:00:00Z").getTime()) / 86_400_000) : null);
+  const rows = [...hotels].filter((h) => h.billingStatus !== "cancelled").sort((a, b) => (a.paidThrough ?? "9999").localeCompare(b.paidThrough ?? "9999"));
+  if (!rows.length) return <div className="empty-note" style={{ padding: 24 }}>No hotels yet.</div>;
+  return (
+    <div className="table-wrap"><table className="data-table compact">
+      <thead><tr><th>Hotel</th><th>Owner</th><th className="num">Monthly</th><th>Paid through</th><th>Left</th><th>Billing</th><th>Account</th></tr></thead>
+      <tbody>{rows.map((h) => { const n = left(h.paidThrough); return (
+        <tr key={h.id}>
+          <td><b>{h.name}</b></td><td>{h.owner ?? "—"}</td><td className="num">{h.planPriceCents != null ? dollars(h.planPriceCents) : "—"}</td>
+          <td>{day(h.paidThrough)}</td>
+          <td>{n == null ? "—" : <span className={`pill ${n < 0 ? "red" : n <= 7 ? "orange" : "green"}`}>{leftText(n)}</span>}</td>
+          <td>{pill(BILLING, h.billingStatus)}</td>
+          <td>{h.status === "active" ? <span className="pill green">Active</span> : <span className="pill red" title={h.suspendReason ?? ""}>Suspended</span>}</td>
+        </tr>); })}</tbody>
+    </table></div>
+  );
+}
+
+function BillingSettingsPanel() {
+  const { data, error, reload } = useLoad<any>("/platform/billing/settings");
+  const toast = useToast();
+  const [f, setF] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  if (!data) return <Loading error={error} />;
+  const v = f ?? { ...data, reminderDays: String(data.reminderDays), suspendAfterDays: data.suspendAfterDays == null ? "" : String(data.suspendAfterDays) };
+  const set = (k: string) => (e: { target: { value: string } }) => setF({ ...v, [k]: e.target.value });
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api("PUT", "/platform/billing/settings", {
+        cashAppTag: v.cashAppTag, venmoHandle: v.venmoHandle, zelleContact: v.zelleContact, cashNote: v.cashNote, otherNote: v.otherNote,
+        reminderDays: Number(v.reminderDays) || 7, billingEmail: v.billingEmail.trim(), suspendAfterDays: v.suspendAfterDays === "" ? null : Number(v.suspendAfterDays),
+      });
+      toast("Billing settings saved"); setF(null); reload();
+    } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  return (
+    <Panel title="How hotels pay you" sub="Shown to hotels on their subscription page and in reminder emails. Leave a method blank to hide it.">
+      <div className="form-section">
+        <div className="form-grid">
+          <Field label="Cash App $cashtag"><input value={v.cashAppTag} onChange={set("cashAppTag")} placeholder="$YourName" /></Field>
+          <Field label="Venmo username"><input value={v.venmoHandle} onChange={set("venmoHandle")} placeholder="@your-name" /></Field>
+          <Field label="Zelle email or phone"><input value={v.zelleContact} onChange={set("zelleContact")} placeholder="pay@onedashboard.info" /></Field>
+          <Field label="Cash (how to pay)"><input value={v.cashNote} onChange={set("cashNote")} placeholder="In person to Dev" /></Field>
+          <Field label="Other (optional)" wide><input value={v.otherNote} onChange={set("otherNote")} placeholder="e.g. check payable to …" /></Field>
+        </div>
+        <h3>Reminders</h3>
+        <div className="form-grid">
+          <Field label="Email before end (days)" hint="To the hotel Owner and you."><input type="number" min={1} max={60} value={v.reminderDays} onChange={set("reminderDays")} /></Field>
+          <Field label="Also email (optional)" hint="Besides your Super Admin login."><input type="email" value={v.billingEmail} onChange={set("billingEmail")} placeholder="billing@onedashboard.info" /></Field>
+          <Field label="Auto-suspend after (days)" hint="Blank = never. Reactivates when paid."><input type="number" min={0} max={90} value={v.suspendAfterDays} onChange={set("suspendAfterDays")} placeholder="Never" /></Field>
+        </div>
+        <button className="btn primary" style={{ marginTop: 14 }} disabled={!f || busy} onClick={save}>Save billing settings</button>
+      </div>
+    </Panel>
   );
 }
 

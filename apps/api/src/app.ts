@@ -36,6 +36,7 @@ import type { Transport } from "./integrations/shift4/client.js";
 import { shift4Routes } from "./routes/shift4.js";
 import { shift4SandboxRoutes } from "./routes/shift4Sandbox.js";
 import { platformRoutes } from "./routes/platform.js";
+import { billingRoutes } from "./routes/billing.js";
 import { channelManagerRoutes } from "./routes/channelManager.js";
 import { platformMailerFromEnv, type PlatformMailer } from "./loginCode.js";
 import { SecretBox } from "./mfa.js";
@@ -146,6 +147,7 @@ export async function buildApp(opts: AppOptions) {
   contexts.set(app, ctx);
   await app.register(authRoutes(ctx), { prefix: "/api" });
   await app.register(platformRoutes(ctx), { prefix: "/api" });
+  await app.register(billingRoutes(ctx), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
   await app.register(roomRoutes(ctx), { prefix: "/api" });
   await app.register(staffRoutes(ctx), { prefix: "/api" });

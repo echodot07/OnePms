@@ -32,6 +32,10 @@ export const organizations = pgTable("organizations", {
   billingStatus: text("billing_status").notNull().default("trial"),
   paidThrough: text("paid_through"),
   billingNotes: text("billing_notes"),
+  /** The paid-through date a "expires in 7 days" email was sent for (so it's sent once). */
+  renewalNoticeFor: text("renewal_notice_for"),
+  /** The paid-through date an "expired" email was sent for. */
+  expiredNoticeFor: text("expired_notice_for"),
   /** The Super Admin access code this account signed up with. */
   accessCodeId: uuid("access_code_id"),
   createdAt: createdAt(),

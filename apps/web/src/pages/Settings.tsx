@@ -8,6 +8,7 @@ import { EmailTab } from "./SettingsEmail";
 import { LocalDevices } from "./Devices";
 import { Templates } from "./Templates";
 import { ShrPage } from "./SettingsShr";
+import { BillingTab } from "./Billing";
 import { Shift4Page } from "./SettingsShift4";
 import { AccountingOptionsTab, CreditCardTab, DefaultsTab, DepartmentCodesTab, HousekeepingAdminTab, LoyaltyTab, NightAuditSettingsTab } from "./AdminExtra";
 
@@ -37,6 +38,7 @@ const TABS: Tab[] = [
   { id: "room-types", label: "Room types", perm: "settings.rooms", group: "Rooms" },
   { id: "rooms", label: "Rooms", perm: "settings.rooms", group: "Rooms" },
   { id: "room-lists", label: "Room classes & features", perm: "settings.property", group: "Rooms" },
+  { id: "billing", label: "OnePMS subscription", perm: "settings.property", group: "You", note: "Paid through, how to pay (cash, Cash App, Venmo, Zelle) and renewals" },
   { id: "account", label: "My account", group: "You" },
 ];
 
@@ -84,6 +86,7 @@ export function Settings({ tab }: { tab: string | undefined }) {
           {active.id === "rooms" && <RoomsTab />}
           {active.id === "staff" && <StaffTab />}
           {active.id === "roles" && <RolesTab />}
+          {active.id === "billing" && <BillingTab />}
           {active.id === "account" && <AccountTab />}
         </div>
       </div>
