@@ -5,9 +5,11 @@ import {
   pgEnum,
   pgTable,
   text,
+  timestamp,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createdAt, id, updatedAt } from "./common.js";
 import { properties, users } from "./org.js";
 
@@ -51,11 +53,14 @@ export const rooms = pgTable(
     serviceStatus: roomServiceStatus("service_status").notNull().default("in_service"),
     notes: text("notes"),
     isActive: boolean("is_active").notNull().default(true),
+    /** Removed for good: hidden everywhere, kept only so history still shows the number. */
+    removedAt: timestamp("removed_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("rooms_property_number_uq").on(t.propertyId, t.number),
+    // A removed room's number can be used again.
+    uniqueIndex("rooms_property_number_uq").on(t.propertyId, t.number).where(sql`removed_at is null`),
     index("rooms_type_idx").on(t.roomTypeId),
   ],
 );

@@ -148,6 +148,13 @@
       "when": 1790560818475,
       "tag": "0020_channel_google",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1790566038654,
+      "tag": "0021_rooms_removed",
+      "breakpoints": true
     }
   ]
 }

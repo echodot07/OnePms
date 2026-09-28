@@ -7,6 +7,8 @@ import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
+import { queueInventoryChange } from "../domain/channels.js";
+import { addDays } from "../domain/dates.js";
 
 const RoomTypeBody = z.object({
   code: z.string().trim().toUpperCase().min(1).max(12),
@@ -79,7 +81,7 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireAuth(req);
     return db.select({ ...getTableColumns(s.rooms), roomTypeCode: s.roomTypes.code, roomTypeName: s.roomTypes.name })
       .from(s.rooms).innerJoin(s.roomTypes, eq(s.roomTypes.id, s.rooms.roomTypeId))
-      .where(eq(s.rooms.propertyId, auth.propertyId))
+      .where(and(eq(s.rooms.propertyId, auth.propertyId), isNull(s.rooms.removedAt)))
       .orderBy(...byRoomNumber);
   });
 
@@ -118,7 +120,7 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const numbers = Array.from({ length: b - a + 1 }, (_, i) => `${body.prefix}${String(a + i).padStart(width, "0")}`);
     if (numbers.some((n) => n.length > 10)) throw new HttpError(400, "Room numbers can be at most 10 characters.");
     return db.transaction(async (tx) => {
-      const existing = new Set((await tx.select({ number: s.rooms.number }).from(s.rooms).where(eq(s.rooms.propertyId, auth.propertyId))).map((r) => r.number));
+      const existing = new Set((await tx.select({ number: s.rooms.number }).from(s.rooms).where(and(eq(s.rooms.propertyId, auth.propertyId), isNull(s.rooms.removedAt)))).map((r) => r.number));
       const add = numbers.filter((n) => !existing.has(n));
       const skipped = numbers.filter((n) => existing.has(n));
       const floorOf = (i: number) => body.floor === "auto" ? (a + i >= 100 ? Math.floor((a + i) / 100) : null) : body.floor;
@@ -130,23 +132,67 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     });
   });
 
+  /** Stops if the room has current or future bookings or an out-of-order block. */
+  const assertRoomFree = async (tx: any, room: { id: string; number: string }, what: string) => {
+    const [busy] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.reservationRooms)
+      .innerJoin(s.reservations, eq(s.reservations.id, s.reservationRooms.reservationId))
+      .where(and(eq(s.reservationRooms.roomId, room.id), eq(s.reservationRooms.state, "active"), sql`${s.reservations.status} in ('confirmed','checked_in')`));
+    const [blocked] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.roomBlocks).where(and(eq(s.roomBlocks.roomId, room.id), isNull(s.roomBlocks.releasedAt)));
+    if (busy!.n || blocked!.n) throw new HttpError(409, `Room ${room.number} has ${busy!.n ? "bookings" : "an out-of-order block"}. Move them first, then ${what}.`);
+  };
+
+  /** Today's business date. Read before a transaction opens (it uses its own connection). */
+  const todayFor = async (propertyId: string) => {
+    const [p] = await db.select({ tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, propertyId));
+    return businessDate(ctx, propertyId, p!.tz);
+  };
+  /** Rooms to sell per type changed: send the next year of availability to the CRS. */
+  const inventoryChanged = async (tx: any, propertyId: string, bd: string, roomTypeIds: string[], reason: string) => {
+    for (const t of new Set(roomTypeIds)) await queueInventoryChange(tx, propertyId, t, bd, addDays(bd, 365), reason);
+  };
+
+  /**
+   * Remove a room for good. It leaves the rooms list, the rack and inventory.
+   * A room with past stays or history is kept in the background (hidden) so
+   * old folios and reports still show its number; a brand-new room is deleted.
+   */
+  app.delete("/rooms/:id", { preHandler: can("settings.rooms") }, async (req) => {
+    const auth = requireAuth(req);
+    const { id } = Id.parse(req.params);
+    const bd = await todayFor(auth.propertyId);
+    return db.transaction(async (tx) => {
+      const [before] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, id), eq(s.rooms.propertyId, auth.propertyId), isNull(s.rooms.removedAt)));
+      if (!before) throw new HttpError(404, "Room not found");
+      await assertRoomFree(tx, before, "remove the room");
+      let deleted = true;
+      try {
+        await tx.transaction(async (sp) => { await sp.delete(s.rooms).where(eq(s.rooms.id, id)); });
+      } catch (e: any) {
+        if ((e?.code ?? e?.cause?.code) !== "23503") throw e; // anything but "still used by history"
+        deleted = false;
+        await tx.update(s.rooms).set({ isActive: false, removedAt: new Date(), updatedAt: new Date() }).where(eq(s.rooms.id, id));
+      }
+      if (before.isActive) await inventoryChanged(tx, auth.propertyId, bd, [before.roomTypeId], "room removed");
+      await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "room.removed", subjectType: "room", subjectId: id, before, after: { number: before.number, removed: true, keptForHistory: !deleted }, ipAddress: req.ip });
+      return { ok: true, number: before.number, deleted };
+    });
+  });
+
   app.patch("/rooms/:id", { preHandler: can("settings.rooms") }, async (req) => {
     const auth = requireAuth(req);
     const { id } = Id.parse(req.params);
     const body = RoomBody.partial().strict().parse(req.body);
     if (body.roomTypeId) await assertType(auth.propertyId, body.roomTypeId);
+    const bd = await todayFor(auth.propertyId);
     return db.transaction(async (tx) => {
-      const [before] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, id), eq(s.rooms.propertyId, auth.propertyId)));
+      const [before] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, id), eq(s.rooms.propertyId, auth.propertyId), isNull(s.rooms.removedAt)));
       if (!before) throw new HttpError(404, "Room not found");
       // Room counts per type feed inventory, so type changes wait until the room has no bookings or blocks.
-      if ((body.roomTypeId && body.roomTypeId !== before.roomTypeId) || body.isActive === false) {
-        const [busy] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.reservationRooms)
-          .innerJoin(s.reservations, eq(s.reservations.id, s.reservationRooms.reservationId))
-          .where(and(eq(s.reservationRooms.roomId, id), eq(s.reservationRooms.state, "active"), sql`${s.reservations.status} in ('confirmed','checked_in')`));
-        const [blocked] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.roomBlocks).where(and(eq(s.roomBlocks.roomId, id), isNull(s.roomBlocks.releasedAt)));
-        if (busy!.n || blocked!.n) throw new HttpError(409, `Room ${before.number} has ${busy!.n ? "bookings" : "an out-of-order block"}. Move them first, then change the room.`);
-      }
+      const typeChanged = !!body.roomTypeId && body.roomTypeId !== before.roomTypeId;
+      const activeChanged = body.isActive !== undefined && body.isActive !== before.isActive;
+      if (typeChanged || body.isActive === false) await assertRoomFree(tx, before, "change the room");
       const [row] = await tx.update(s.rooms).set({ ...body, updatedAt: new Date() }).where(eq(s.rooms.id, id)).returning();
+      if (typeChanged || activeChanged) await inventoryChanged(tx, auth.propertyId, bd, [before.roomTypeId, row!.roomTypeId], "room changed");
       await writeAudit(tx, { propertyId: auth.propertyId, actorUserId: auth.user.id, action: "room.updated", subjectType: "room", subjectId: id, before, after: row, ipAddress: req.ip });
       return row;
     });
@@ -163,7 +209,7 @@ export const roomRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const [p] = await db.select({ tz: s.properties.timezone }).from(s.properties).where(eq(s.properties.id, auth.propertyId));
     const bd = await businessDate(ctx, auth.propertyId, p!.tz);
     return db.transaction(async (tx) => {
-      const [before] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, id), eq(s.rooms.propertyId, auth.propertyId)));
+      const [before] = await tx.select().from(s.rooms).where(and(eq(s.rooms.id, id), eq(s.rooms.propertyId, auth.propertyId), isNull(s.rooms.removedAt)));
       if (!before) throw new HttpError(404, "Room not found");
       if (body.housekeepingStatus) await setRoomHk(tx, id, body.housekeepingStatus, auth.user.id, body.reason ?? null);
       if (body.serviceStatus === "out_of_order") {

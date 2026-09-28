@@ -881,3 +881,9 @@ a.kpi:hover { transform: translateY(-2px); }
 /* Rooms list: act on several selected rooms */
 .bulk-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px; background: var(--primary-light, var(--surface-soft)); border-bottom: 1px solid var(--border); }
 .data-table td .select-sm { min-width: 170px; }
+.row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.btn.danger-ghost { color: var(--danger); }
+.btn.danger-ghost:hover { background: var(--danger-light); border-color: var(--danger); }
+.rooms-table td, .rooms-table th { vertical-align: middle; }
+.rooms-table td input[type=checkbox], .rooms-table th input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); }
+.rooms-table td .select-sm { height: 34px; min-width: 190px; }

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { testHotel } from "./helpers.js";
 
-const { call, owner } = await testHotel("2026-10-01");
+const { call, owner, pg } = await testHotel("2026-10-01");
 
 describe("Add rooms in a range", () => {
   it("adds 901–924 with floors from the number, skips ones that exist, then changes a type", async () => {
@@ -36,5 +36,40 @@ describe("Add rooms in a range", () => {
     assert.equal((await call("POST", "/api/rooms/bulk", { from: "124", to: "101", roomTypeId: a.id }, owner)).status, 400);
     assert.equal((await call("POST", "/api/rooms/bulk", { from: "1000", to: "1600", roomTypeId: a.id }, owner)).status, 400);
     assert.equal((await call("POST", "/api/rooms/bulk", { from: "1", to: "2", roomTypeId: "00000000-0000-4000-8000-000000000000" }, owner)).status, 400);
+  });
+
+  it("removes a room for good: new room deleted, room with history hidden; number can be reused; CRS told", async () => {
+    const [a] = (await call("GET", "/api/room-types", undefined, owner)).body;
+    await call("POST", "/api/rooms/bulk", { from: "951", to: "952", roomTypeId: a.id }, owner);
+    let rooms = (await call("GET", "/api/rooms", undefined, owner)).body;
+    const r951 = rooms.find((x: any) => x.number === "951"), r952 = rooms.find((x: any) => x.number === "952");
+    const queued = async () => (await pg.query(`select count(*)::int n from crs_messages where message_type = 'ari_avail'`)).rows[0].n;
+    const q0 = await queued();
+    const d1 = await call("DELETE", `/api/rooms/${r951.id}`, undefined, owner);
+    assert.equal(d1.status, 200, JSON.stringify(d1.body));
+    assert.equal(d1.body.deleted, true);
+    assert.equal((await pg.query(`select count(*)::int n from rooms where id = $1`, [r951.id])).rows[0].n, 0);
+    assert.ok((await queued()) > q0 || (await pg.query(`select count(*)::int n from crs_messages where message_type = 'ari_avail' and payload::text like '%room removed%'`)).rows[0].n > 0, "availability queued for the CRS");
+    // Room with history (a housekeeping/status record pointing at it) is kept hidden.
+    await pg.query(`insert into room_blocks (property_id, room_id, start_date, end_date, reason, released_at) select property_id, id, '2026-09-01', '2026-09-02', 'old', now() from rooms where id = $1`, [r952.id]);
+    const d2 = await call("DELETE", `/api/rooms/${r952.id}`, undefined, owner);
+    assert.equal(d2.status, 200, JSON.stringify(d2.body));
+    rooms = (await call("GET", "/api/rooms", undefined, owner)).body;
+    assert.ok(!rooms.some((x: any) => x.number === "951" || x.number === "952"), "gone from the list");
+    const [row] = (await pg.query(`select is_active, removed_at from rooms where id = $1`, [r952.id])).rows;
+    assert.equal(d2.body.deleted, false, "kept for history");
+    assert.equal(row.is_active, false);
+    assert.ok(row.removed_at);
+    // Same numbers can be added again.
+    const again = await call("POST", "/api/rooms/bulk", { from: "951", to: "952", roomTypeId: a.id }, owner);
+    assert.deepEqual(again.body.created, ["951", "952"]);
+    assert.equal((await call("PATCH", `/api/rooms/${r952.id}`, { floor: 3 }, owner)).status, 404, "removed room can't be edited");
+  });
+
+  it("won't remove a room with a current block", async () => {
+    const rooms = (await call("GET", "/api/rooms", undefined, owner)).body;
+    const r = rooms.find((x: any) => x.number === "951");
+    await pg.query(`insert into room_blocks (property_id, room_id, start_date, end_date, reason) values ($1, $2, '2026-10-01', '2026-10-05', 'repair')`, [r.propertyId, r.id]);
+    assert.equal((await call("DELETE", `/api/rooms/${r.id}`, undefined, owner)).status, 409);
   });
 });

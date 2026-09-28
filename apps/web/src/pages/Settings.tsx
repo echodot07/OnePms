@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { Field, Loading, PageHead, Sheet, Switch, useDialog, useLoad, useMe, useToast } from "../ui";
 import { ListsTab, RatesTab } from "./SettingsRates";
@@ -397,6 +397,15 @@ function RoomsTab() {
     if (failed.length) toast(todo.length === 1 ? failed[0]! : `Not changed (bookings or blocks): ${failed.join(", ")}. Move them first.`, "error");
     setPicked(new Set()); setBulkType(""); rooms.reload(); types.reload();
   };
+  const remove = async (r: any) => {
+    if (!(await dialog.confirm({
+      title: `Remove room ${r.number} for good?`,
+      message: `Room ${r.number} leaves your rooms list, the rack and what you can sell (the CRS is updated). Past stays and reports still show it. You can add the same number again later. To take it out for a short time, use Block instead.`,
+      ok: "Remove room", danger: true,
+    }))) return;
+    try { await api("DELETE", `/rooms/${r.id}`); toast(`Room ${r.number} removed`); setPicked(new Set()); rooms.reload(); types.reload(); }
+    catch (e: any) { toast(e.message, "error"); }
+  };
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const unblock = async (r: any) => {
     if (!(await dialog.confirm({ title: `Unblock room ${r.number}?`, message: "It can be sold again from today. The change is sent to the CRS.", ok: "Unblock" }))) return;
@@ -424,10 +433,10 @@ function RoomsTab() {
             <button className="btn sm" onClick={() => setPicked(new Set())}>Clear</button>
           </div>
         )}
-        <div className="table-wrap"><table className="data-table">
+        <div className="table-wrap"><table className="data-table compact rooms-table">
           <thead><tr>
             {canEdit && <th style={{ width: 36 }}><input type="checkbox" aria-label="Select all shown" checked={list.length > 0 && list.every((r) => picked.has(r.id))} onChange={(e) => setPicked(e.target.checked ? new Set(list.map((r) => r.id)) : new Set())} /></th>}
-            <th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th>Availability</th><th></th>
+            <th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th>Availability</th><th className="num">Actions</th>
           </tr></thead>
           <tbody>{list.map((r) => (
             <tr key={r.id} className={r.isActive ? "" : "row-muted"}>
@@ -441,12 +450,13 @@ function RoomsTab() {
               <td>{r.floor ?? "—"}</td><td>{r.notes ?? ""}</td>
               <td>{r.isActive ? <span className="pill green">Active</span> : <span className="pill">Removed</span>}</td>
               <td>{r.serviceStatus === "out_of_order" ? <span className="pill red">Blocked</span> : <span className="pill green">Open</span>}</td>
-              <td className="action-row">
+              <td className="num"><div className="row-actions">
                 {can("room.block") && r.isActive && (r.serviceStatus === "out_of_order"
                   ? <button className="btn sm" onClick={() => unblock(r)}>Unblock</button>
                   : <button className="btn sm" onClick={() => setBlock(r)}>Block</button>)}
                 <button className="btn sm" onClick={() => setEdit(r)}>Edit</button>
-              </td>
+                {canEdit && <button className="btn sm danger-ghost" onClick={() => remove(r)} aria-label={`Remove room ${r.number}`} title="Remove for good"><Trash2 size={14} /></button>}
+              </div></td>
             </tr>
           ))}</tbody>
         </table></div>
