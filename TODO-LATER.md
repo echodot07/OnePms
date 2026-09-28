@@ -26,6 +26,6 @@ Tick items off (`[x]`) as they get done.
 - [ ] Local device bridge at each hotel (key encoder, card reader)
 
 ## 🔒 Server & code safety
-- [ ] Push the code to a private GitHub repo (committed on this PC; needs your GitHub sign-in)
+- [x] Code pushed to private GitHub repo echodot07/OnePms
 - [x] Switch server SSH to key-only login (no passwords)
 - [ ] Look over the new screens on a real browser (Channel Manager, Super Admin, Shift4 tabs)
