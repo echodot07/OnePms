@@ -38,6 +38,54 @@ export function parseCsv(text: string): { headers: string[]; rows: Record<string
   return { headers, rows };
 }
 
+/**
+ * Jonas's printed reports (Guest Name List, In-House…) saved as CSV name their
+ * columns after the report's text boxes ("guestNameDataTextBox") and repeat
+ * each title ("Guest Name") in its own "…CaptionTextBox" column on every row.
+ * Here each data column gets its printed title, and label-only columns are
+ * dropped. Other files come back unchanged.
+ */
+export function readableReportColumns(headers: string[], rows: Record<string, string>[]): { headers: string[]; rows: Record<string, string>[]; report: boolean } {
+  const isReport = headers.filter((h) => /(caption|data\d*)textbox$/i.test(h)).length >= 3;
+  if (!isReport) return { headers, rows, report: false };
+  const constant = (h: string) => new Set(rows.map((r) => r[h] ?? "")).size <= 1;
+  const first = (h: string) => rows.find((r) => r[h])?.[h] ?? "";
+  // "arrDateCaptionTextBox" → "arrdate"; "txtAutotag" → "autotag" (its caption lives in the column itself).
+  const key = (h: string) => h.replace(/^txt(data)?/i, "").replace(/(caption|data\d*)?textbox$/i, "").toLowerCase();
+  const captions = new Map<string, string>();
+  for (const h of headers) {
+    if (!constant(h) || !first(h)) continue;
+    if (/captiontextbox$/i.test(h) || (/^txt/i.test(h) && !/^txtdata/i.test(h))) captions.set(key(h), first(h).replace(/:$/, "").trim());
+  }
+  const words = (h: string) => h.replace(/^txt(data)?/i, "").replace(/(data\d*)?textbox$/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").trim().replace(/^./, (c) => c.toUpperCase());
+  const PHONE = /^\+?[\d\s().-]{10,}$/;
+  const seen = new Map<string, number>();
+  const rename: [string, string][] = [];
+  for (const h of headers) {
+    const isData = /data\d*textbox$/i.test(h) || /^txtdata/i.test(h);
+    const k = key(h);
+    let label: string | null = null;
+    if (isData) {
+      const byPrefix = [...captions.keys()].filter((c) => c && k.startsWith(c)).sort((a, b) => b.length - a.length)[0];
+      label = captions.get(k) ?? (byPrefix ? captions.get(byPrefix)! : null) ?? words(h);
+      if (/data2textbox$/i.test(h)) label += " 2";
+    } else if (!constant(h)) {
+      // An unnamed text box with real values: name it by what's in it.
+      const vals = rows.map((r) => r[h] ?? "").filter(Boolean);
+      label = vals.length && vals.filter((v) => PHONE.test(v)).length >= vals.length * 0.8 ? "Phone Number" : `${h} (no title)`;
+    }
+    if (!label) continue; // report titles, totals, printed date…
+    const n = (seen.get(label) ?? 0) + 1;
+    seen.set(label, n);
+    rename.push([h, n === 1 ? label : `${label} (${n})`]);
+  }
+  return {
+    report: true,
+    headers: rename.map(([, to]) => to),
+    rows: rows.map((r) => Object.fromEntries(rename.map(([from, to]) => [to, r[from] ?? ""]))),
+  };
+}
+
 // ---------------------------------------------------------------- Values
 
 /** Accepts 2026-09-25, 9/25/2026, 09/25/26, "Friday 9/25/2026", 25/09/2026 (with DMY). */
@@ -115,6 +163,7 @@ export function mapStatus(v: string): "confirmed" | "checked_in" | "checked_out"
   if (/no ?show/.test(s)) return "no_show";
   if (/cancel/.test(s)) return "cancelled";
   if (/in ?house|checked in|check in|occupied/.test(s)) return "checked_in";
+  if (/due ?out|stay ?over/.test(s)) return "checked_in";
   if (/checked out|check out|departed|out$/.test(s)) return "checked_out";
   if (/reserv|confirm|guarant|due in|arriv|booked|tentative|6pm/.test(s)) return "confirmed";
   return null;
@@ -156,13 +205,13 @@ export const FIELDS: Record<Entity, Field[]> = {
     { key: "roomType", label: "Room type code", required: true, synonyms: ["room type", "type", "room type code", "rm type"] },
     { key: "room", label: "Room number", synonyms: ["room", "room number", "room #", "rm", "rm #"] },
     { key: "status", label: "Status", synonyms: ["status", "reservation status", "res status"] },
-    { key: "adults", label: "Adults", synonyms: ["adults", "adult", "# adults"] },
-    { key: "children", label: "Children", synonyms: ["children", "child", "kids", "child over"] },
+    { key: "adults", label: "Adults", synonyms: ["adults", "adult", "# adults", "ad co cu", "ad"] },
+    { key: "children", label: "Children", synonyms: ["children", "child", "kids", "child over", "co cu"] },
     { key: "rate", label: "Nightly rate", synonyms: ["rate", "nightly rate", "room rate", "rate amount"] },
-    { key: "rateCode", label: "Rate code", synonyms: ["rate code", "rate plan", "rate type"] },
+    { key: "rateCode", label: "Rate code", synonyms: ["rate code", "rate plan", "rate type", "current rate code"] },
     { key: "balance", label: "Folio balance (in-house)", synonyms: ["balance", "folio balance", "balance due", "amount due"] },
-    { key: "source", label: "Source", synonyms: ["source", "res source", "booking source", "corporate profile"] },
-    { key: "market", label: "Market", synonyms: ["market", "market segment"] },
+    { key: "source", label: "Source", synonyms: ["source", "res source", "booking source", "corporate profile", "corp profile"] },
+    { key: "market", label: "Market", synonyms: ["market", "market segment", "current mkt seg", "mkt seg"] },
     { key: "holdType", label: "Hold type", synonyms: ["hold", "hold type", "guarantee", "guarantee type"] },
     { key: "paymentType", label: "Pay by", synonyms: ["pay by", "payment type", "payment method", "method of payment"] },
     { key: "payDue", label: "Next payment due", synonyms: ["pay due", "payment due", "next payment due"] },
@@ -179,11 +228,14 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]/g, " ").replace(
 export function suggestMapping(entity: Entity, headers: string[], sample: Record<string, string>[] = []) {
   const used = new Set<string>();
   const out: Record<string, string> = {};
-  for (const f of FIELDS[entity]) {
-    const syn = f.synonyms.map(norm);
-    const hit = headers.find((h) => !used.has(h) && syn.includes(norm(h)))
-      ?? headers.find((h) => !used.has(h) && syn.some((x) => x.length > 3 && ` ${norm(h)} `.includes(` ${x} `)));
-    if (hit) { out[f.key] = hit; used.add(hit); }
+  // Exact titles for every field first, so "Current Rate Code" isn't taken by "Rate" on a partial match.
+  for (const exact of [true, false]) {
+    for (const f of FIELDS[entity]) {
+      if (out[f.key]) continue;
+      const syn = f.synonyms.map(norm);
+      const hit = headers.find((h) => !used.has(h) && (exact ? syn.includes(norm(h)) : syn.some((x) => x.length > 3 && ` ${norm(h)} `.includes(` ${x} `))));
+      if (hit) { out[f.key] = hit; used.add(hit); }
+    }
   }
   // A "Name" column only matters when first/last aren't separate.
   if (out.firstName && out.lastName) delete out.fullName;
@@ -245,7 +297,11 @@ export function checkRow(entity: Entity, raw: Record<string, string>, mapping: R
   const status = mapStatus(get("status"));
   if (!status) errors.push(`status "${get("status")}" not understood`);
   const num = (k: string, def: number) => { const v = get(k); if (!v) return def; const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 12) { errors.push(`${k} "${v}" isn't a number`); return def; } return n; };
-  const adults = Math.max(1, num("adults", 1)), children = num("children", 0);
+  // Jonas prints guests as "Ad / CO / CU" ("2 / 1 / 0") or children as "CO/CU" ("1/0").
+  const parts = (k: string) => { const m = get(k).match(/^(\d+)\s*\/\s*(\d+)(?:\s*\/\s*(\d+))?$/); return m ? [+m[1]!, +m[2]!, +(m[3] ?? 0)] : null; };
+  const adultParts = parts("adults"), childParts = mapping.children !== mapping.adults ? parts("children") : null;
+  const adults = Math.max(1, adultParts ? Math.min(12, adultParts[0]!) : num("adults", 1));
+  const children = childParts ? Math.min(12, childParts[0]! + childParts[1]!) : adultParts && !mapping.children ? Math.min(12, adultParts[1]! + adultParts[2]!) : num("children", 0);
   const rateCents = get("rate") ? parseMoney(get("rate")) : null;
   if (get("rate") && (rateCents == null || rateCents < 0)) errors.push(`rate "${get("rate")}" isn't an amount`);
   const balanceCents = get("balance") ? parseMoney(get("balance")) : null;

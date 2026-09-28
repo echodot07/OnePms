@@ -2,7 +2,7 @@ import { before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { testHotel } from "./helpers.js";
 import { isDue, localNow, resetAutoCloseTimers, runAutoClose } from "../src/scheduler.js";
-import { fixNameCase, mapStatus, parseCsv, parseDate, parseMoney, splitConfirmation, suggestMapping, suggestValue } from "../src/domain/importer.js";
+import { checkRow, fixNameCase, mapStatus, parseCsv, parseDate, parseMoney, readableReportColumns, splitConfirmation, suggestMapping, suggestValue } from "../src/domain/importer.js";
 
 const BD = "2026-10-01";
 
@@ -186,6 +186,27 @@ describe("Jonas import: parsing", () => {
     assert.equal(m.jonasFolio, "Folio #");
     assert.equal(m.licensePlate, "License Plate #");
     assert.equal(m.taxExempt, "Exempt");
+  });
+
+  it("reads Jonas's printed Guest Name List saved as CSV (text-box column names)", () => {
+    const csv = [
+      "HotelName,textBox3,arrDateCaptionTextBox,guestNameCaptionTextBox,adultsCaptionTextBox,ratePlanCaptionTextBox,guestStatusCaptionTextBox,roomTypeCaptionTextBox,roomCaptionTextBox,confirmationCaptionTextBox,depDateCaptionTextBox,arrDateDataTextBox,depDateDataTextBox,guestNameDataTextBox,adultsDataTextBox,ratePlanDataTextBox,guestStatusDataTextBox,roomTypeDataTextBox,roomDataTextBox,confirmationDataTextBox,textBox21,txtAutotag,TxtdataAutoTagNumber",
+      'Test Hotel,Total Stays,Arrive,Guest Name,Ad/CO/CU,Current Rate Code,Status,Rm Type,Room #,Conf #,Depart,9/25/2026,10/5/2026,"DOE, JANE",2 / 1 / 0,MBAR,In-House,QBSK,206,50002,314-555-0100,License Plate #,ABC123',
+      'Test Hotel,Total Stays,Arrive,Guest Name,Ad/CO/CU,Current Rate Code,Status,Rm Type,Room #,Conf #,Depart,9/30/2026,10/2/2026,"ROE, RITA",1 / 0 / 0,WBAR,Due-Out,QBSK,105,50003,314-555-0101,License Plate #,',
+    ].join("\r\n");
+    const p = parseCsv(csv);
+    const { headers, rows } = readableReportColumns(p.headers, p.rows);
+    assert.deepEqual(headers, ["Arrive", "Depart", "Guest Name", "Ad/CO/CU", "Current Rate Code", "Status", "Rm Type", "Room #", "Conf #", "Phone Number", "License Plate #"]);
+    const m = suggestMapping("reservations", headers, rows);
+    assert.deepEqual(m, { confirmation: "Conf #", fullName: "Guest Name", phone: "Phone Number", arrival: "Arrive", departure: "Depart", roomType: "Rm Type", room: "Room #", status: "Status", adults: "Ad/CO/CU", rateCode: "Current Rate Code", licensePlate: "License Plate #" });
+    const r = checkRow("reservations", rows[0]!, m, { dateOrder: "MDY", roomTypeCodes: new Set(["QBSK"]), roomNumbers: new Set(["206", "105"]), businessDate: "2026-10-01", fixNameCase: true });
+    assert.deepEqual(r.errors, []);
+    assert.equal((r.value as any).adults, 2);
+    assert.equal((r.value as any).children, 1);
+    assert.equal((r.value as any).guest.lastName, "Doe");
+    assert.equal(mapStatus("Due-Out"), "checked_in");
+    // Ordinary CSV files are left as they are.
+    assert.deepEqual(readableReportColumns(["Conf #", "Name"], [{ "Conf #": "1", Name: "A" }]).headers, ["Conf #", "Name"]);
   });
 });
 

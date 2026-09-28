@@ -24,7 +24,7 @@ export const CHANNELS = [
   { code: "expedia", name: "Expedia", note: "Includes Hotels.com and Vrbo, through SHR.", rateCodes: ["EXP-NIGHT", "EXP-WEEK", "EXP-MONTH"], closable: true },
   { code: "booking_com", name: "Booking.com", note: "Through SHR.", rateCodes: ["BKG-NIGHT", "BKG-WEEK", "BKG-MONTH"], closable: true },
   // Google shows the brand (hotel) rate; stopping Google alone would stop the brand site too.
-  { code: "google", name: "Google Hotels", note: "Shows your own rate (BAR) through SHR's brand connection. TODO(SHR): confirm Google is included in your SHR contract.", rateCodes: ["BAR"], closable: false },
+  { code: "google", name: "Google Hotels", note: "Shows your own rate (BAR) on Google, through SHR's brand connection.", rateCodes: ["BAR"], closable: false },
   { code: "shr_brand", name: "Brand website & call center", note: "SHR's own booking channels.", rateCodes: ["BAR", "WEEKLY", "MONTHLY"], closable: false },
   { code: "gds", name: "GDS (travel agents)", note: "Through SHR.", rateCodes: ["BAR"], closable: false },
 ] as const;

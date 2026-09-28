@@ -106,6 +106,8 @@ export const users = pgTable(
     /** Set after a Super Admin password reset: the user must choose a new password after signing in. */
     mustChangePassword: boolean("must_change_password").notNull().default(false),
     lastLoginAt: tstz("last_login_at"),
+    /** The person's own screen choices (side menu items hidden, menu collapsed). */
+    uiPrefs: jsonb("ui_prefs").notNull().default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

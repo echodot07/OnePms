@@ -544,6 +544,24 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     return { shift, totals: shift ? await expectedCash(db, shift) : null, payments, recent: recent.map((r) => ({ ...r.shift, userName: r.user })) };
   });
 
+  /**
+   * Must this person open a drawer before working? Staff who take cash, with
+   * no drawer open, when the hotel's rule says so: "always", or "after_audit"
+   * (their last drawer belongs to an earlier business day, i.e. night audit ran).
+   */
+  app.get("/cash-shift/required", async (req) => {
+    const auth = requireAuth(req);
+    const no = { required: false as const };
+    if (!auth.permissions.has("cash.shift")) return no;
+    const rule = (await adminSetting(db, auth.propertyId, "shiftClose")).requireOpenDrawer;
+    if (rule === "off" || (await openShiftFor(db, auth.propertyId, auth.user.id))) return no;
+    const [last] = await db.select().from(s.cashShifts).where(and(eq(s.cashShifts.propertyId, auth.propertyId), eq(s.cashShifts.userId, auth.user.id))).orderBy(desc(s.cashShifts.openedAt)).limit(1);
+    const bd = await bdOf(auth);
+    const required = rule === "always" || (!!last && last.businessDate < bd);
+    if (!required) return no;
+    return { required: true, businessDate: bd, drawerName: last?.drawerName ?? "Front Desk 1", openingFloatCents: last?.openingFloatCents ?? 0 };
+  });
+
   app.post("/cash-shift/open", { preHandler: can("cash.shift") }, async (req) => {
     const auth = requireAuth(req);
     const b = z.object({ drawerName: z.string().trim().min(1).max(40), openingFloatCents: z.number().int().min(0).max(1_000_000) }).parse(req.body);

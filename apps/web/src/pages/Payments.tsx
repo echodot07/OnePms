@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, useLoad, useMe, useToast } from "../ui";
 
@@ -44,6 +44,11 @@ function CashDrawer({ onChanged }: { onChanged: () => void }) {
   const [counted, setCounted] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const h = () => { reload(); onChanged(); };
+    window.addEventListener("onepms:drawer-opened", h);
+    return () => window.removeEventListener("onepms:drawer-opened", h);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!data) return <Loading error={error} />;
 
   const run = async (path: string, body: object, msg: string) => {

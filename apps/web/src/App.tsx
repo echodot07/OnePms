@@ -2,10 +2,11 @@ import { flushSync } from "react-dom";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
-  Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, UsersRound, Wrench, TrendingUp,
+  Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, SlidersHorizontal, Sparkles, Sun, Upload, Users, UsersRound, Wrench, TrendingUp,
+  PanelLeftClose, PanelLeftOpen, Wallet,
 } from "lucide-react";
-import { api, longDate, type Me } from "./api";
-import { MeCtx, useLoad, useMe, useToast } from "./ui";
+import { api, dollars, longDate, type Me } from "./api";
+import { Field, MeCtx, useLoad, useMe, useToast } from "./ui";
 import { ForcedPasswordChange, Login, Setup, Signup, SuperAdminSetup } from "./pages/Auth";
 import { PlatformConsole } from "./pages/Platform";
 import { ChannelManager } from "./pages/ChannelManager";
@@ -35,15 +36,15 @@ type NavItem = { id: string; label: string; ico: ComponentType<{ size?: number; 
 
 const NAV: NavItem[] = [
   { id: "dashboard", label: "Dashboard", ico: LayoutDashboard, ready: true },
-  { id: "rooms", label: "Room Rack", ico: BedDouble, ready: true },
   { id: "reservations", label: "Reservations", ico: CalendarDays, ready: true, perm: "reservation.view" },
+  { id: "guests", label: "Guests", ico: Users, ready: true, perm: "guest.view" },
+  { id: "rooms", label: "Room Rack", ico: BedDouble, ready: true },
   { id: "availability", label: "Availability", ico: CalendarRange, ready: true, perm: "rate.view" },
   { id: "rates", label: "Rates & Restrictions", ico: BadgeDollarSign, ready: true, perm: "rate.view" },
+  { id: "folios", label: "Folios & Payments", ico: Receipt, ready: true, perm: "folio.view" },
   { id: "channels", label: "Channel Manager", ico: RefreshCcw, ready: true, perm: "rate.view" },
   { id: "revenue", label: "Revenue", ico: TrendingUp, ready: true, perm: "rate.view" },
-  { id: "guests", label: "Guests", ico: Users, ready: true, perm: "guest.view" },
   { id: "groups", label: "Groups & Companies", ico: UsersRound, ready: true, perm: "reservation.view" },
-  { id: "folios", label: "Folios & Payments", ico: Receipt, ready: true, perm: "folio.view" },
   { id: "housekeeping", label: "Housekeeping", ico: Sparkles, group: "Operations", ready: true, perm: "housekeeping.view" },
   { id: "maintenance", label: "Maintenance", ico: Wrench, ready: true, perm: "maintenance.view" },
   { id: "audit", label: "Night Audit", ico: MoonStar, ready: true, perm: "night_audit.run" },
@@ -141,26 +142,51 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const initials = me.user.displayName.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   const item = NAV.find((n) => n.id === section);
 
+  // The person's own menu: pages they chose to hide, and the menu folded away (saved on their account).
+  const [prefs, setPrefs] = useState<NonNullable<Me["prefs"]>>(me.prefs ?? {});
+  const [customize, setCustomize] = useState(false);
+  const savePrefs = async (patch: NonNullable<Me["prefs"]>) => {
+    setPrefs((p) => ({ ...p, ...patch }));
+    try { await api("PUT", "/me/preferences", patch); } catch (e: any) { toast(e.message, "error"); }
+  };
+  const hidden = new Set(prefs.navHidden ?? []);
+  const allowed = NAV.filter((n) => !n.perm || can(n.perm));
+  const shown = allowed.filter((n) => !hidden.has(n.id) || n.id === section || LOCKED.has(n.id));
+  const toggleMenu = () => (window.matchMedia("(max-width: 900px)").matches ? setMenuOpen(true) : savePrefs({ navCollapsed: !prefs.navCollapsed }));
+
   return (
-    <div className="app">
+    <div className={`app ${prefs.navCollapsed ? "nav-off" : ""}`}>
       <aside className={`sidebar ${menuOpen ? "mobile-open" : ""}`}>
         <div className="brand"><div className="brandmark">1P</div><div><b>OnePMS</b><small>Hotel Operations</small></div></div>
         <nav>
-          {NAV.filter((n) => !n.perm || can(n.perm)).map((n) => (
-            <div key={n.id} style={{ display: "contents" }}>
-              {n.group && <div className="nav-group">{n.group}</div>}
-              <a className={`nav-item ${section === n.id ? "active" : ""} ${n.ready ? "" : "soon"}`} href={`#/${n.id}`}>
-                <span className="ico"><n.ico size={18} strokeWidth={1.8} /></span>{n.label}{!n.ready && <em className="soon-tag">Soon</em>}
-              </a>
-            </div>
-          ))}
+          {shown.map((n, i) => {
+            // A group title goes above the first page still shown from that group.
+            const group = groupOf(allowed, n);
+            const showGroup = group && (i === 0 || groupOf(allowed, shown[i - 1]!) !== group);
+            return (
+              <div key={n.id} style={{ display: "contents" }}>
+                {showGroup && <div className="nav-group">{group}</div>}
+                <a className={`nav-item ${section === n.id ? "active" : ""} ${n.ready ? "" : "soon"}`} href={`#/${n.id}`}>
+                  <span className="ico"><n.ico size={18} strokeWidth={1.8} /></span>{n.label}{!n.ready && <em className="soon-tag">Soon</em>}
+                </a>
+              </div>
+            );
+          })}
+          <button type="button" className="nav-item nav-customize" onClick={() => setCustomize(true)}>
+            <span className="ico"><SlidersHorizontal size={18} strokeWidth={1.8} /></span>Customize menu
+          </button>
         </nav>
       </aside>
+      {customize && <MenuCustomize items={allowed} hidden={hidden} onClose={() => setCustomize(false)} onSave={(navHidden) => { savePrefs({ navHidden }); setCustomize(false); toast("Menu saved"); }} />}
+      <DrawerGate route={route} onSignOut={signOut} />
       {menuOpen && <div className="scrim mobile-only" onClick={() => setMenuOpen(false)} />}
       <main className="main">
         <header className="topbar">
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <button className="icon-btn menu" style={{ display: "none" }} onClick={() => setMenuOpen(true)} aria-label="Menu"><Menu size={18} /></button>
+            <button className="icon-btn menu-toggle" onClick={toggleMenu} aria-label={prefs.navCollapsed ? "Show menu" : "Hide menu"} title={prefs.navCollapsed ? "Show menu" : "Hide menu"}>
+              <span className="desktop-only">{prefs.navCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</span>
+              <span className="phone-only"><Menu size={18} /></span>
+            </button>
             <div className="property"><b>{me.property.name}</b><span>Business date · {longDate(me.businessDate)}</span></div>
           </div>
           <div className="toptools">
@@ -205,6 +231,93 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {!item && <ComingSoon label="Page not found" />}
         </div>
       </main>
+    </div>
+  );
+}
+
+/** Always in the menu: the start page, and Administration (where everything else is set up). */
+const LOCKED = new Set(["dashboard", "settings"]);
+const groupOf = (items: NavItem[], n: NavItem) => {
+  let g: string | undefined;
+  for (const x of items) { if (x.group) g = x.group; if (x === n) break; }
+  return g;
+};
+
+/** Pick which pages show in your own side menu. */
+function MenuCustomize({ items, hidden, onClose, onSave }: { items: NavItem[]; hidden: Set<string>; onClose: () => void; onSave: (navHidden: string[]) => void }) {
+  const [off, setOff] = useState(() => new Set(hidden));
+  const flip = (id: string) => setOff((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <div className="dlg-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="dlg" role="dialog" aria-modal="true" aria-labelledby="menu-cust" onSubmit={(e) => { e.preventDefault(); onSave([...off].filter((id) => items.some((n) => n.id === id))); }}>
+        <h2 id="menu-cust">Customize your menu</h2>
+        <div className="dlg-msg">Tick the pages you want in your side menu. This is only for you; everyone else keeps their own.</div>
+        <div className="menu-picks">
+          {items.map((n) => (
+            <label key={n.id} className="check">
+              <input type="checkbox" checked={LOCKED.has(n.id) || !off.has(n.id)} disabled={LOCKED.has(n.id)} onChange={() => flip(n.id)} />
+              <n.ico size={16} strokeWidth={1.8} /> {n.label}{LOCKED.has(n.id) && <small className="muted">always shown</small>}
+            </label>
+          ))}
+        </div>
+        <div className="dlg-actions">
+          <button type="button" className="btn" style={{ marginRight: "auto" }} onClick={() => setOff(new Set())}>Show all</button>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn primary">Save</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/**
+ * After night audit (a new business day), staff who take cash must open
+ * their drawer before doing anything else. The hotel picks the rule in
+ * Administration → Shift close settings (after night audit / always / off).
+ */
+function DrawerGate({ route, onSignOut }: { route: string; onSignOut: () => void }) {
+  const { data, reload } = useLoad<{ required: boolean; businessDate?: string; drawerName?: string; openingFloatCents?: number }>("/cash-shift/required", [route]);
+  const toast = useToast();
+  const [f, setF] = useState<{ drawer: string; float: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const t = setInterval(reload, 60_000);
+    window.addEventListener("onepms:drawer-check", reload);
+    return () => { clearInterval(t); window.removeEventListener("onepms:drawer-check", reload); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!data?.required) return null;
+  const v = f ?? { drawer: data.drawerName ?? "Front Desk 1", float: ((data.openingFloatCents ?? 0) / 100).toFixed(2) };
+  const open = async () => {
+    const cents = Math.round(Number(v.float) * 100);
+    if (!v.drawer.trim() || !Number.isFinite(cents) || cents < 0) return toast("Enter the drawer name and the starting cash", "error");
+    setBusy(true);
+    try {
+      await api("POST", "/cash-shift/open", { drawerName: v.drawer.trim(), openingFloatCents: cents });
+      toast("Drawer opened");
+      setF(null);
+      reload();
+      window.dispatchEvent(new Event("onepms:drawer-opened"));
+    } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  return (
+    <div className="dlg-scrim drawer-gate">
+      <form className="dlg" role="dialog" aria-modal="true" aria-labelledby="drawer-gate" onSubmit={(e) => { e.preventDefault(); open(); }}>
+        <h2 id="drawer-gate"><Wallet size={20} style={{ verticalAlign: -4 }} /> Open your cash drawer</h2>
+        <div className="dlg-msg">
+          {data.businessDate ? <>The business day is now <b>{longDate(data.businessDate)}</b>. </> : null}
+          Count the cash in your drawer and open it before you continue.
+        </div>
+        <div className="form-grid cols-2">
+          <Field label="Drawer"><input autoFocus value={v.drawer} onChange={(e) => setF({ ...v, drawer: e.target.value })} maxLength={40} required /></Field>
+          <Field label="Starting cash ($)" hint={data.openingFloatCents ? `Last time: ${dollars(data.openingFloatCents)}` : undefined}>
+            <input type="number" min={0} step="0.01" value={v.float} onChange={(e) => setF({ ...v, float: e.target.value })} required />
+          </Field>
+        </div>
+        <div className="dlg-actions">
+          <button type="button" className="btn" onClick={onSignOut}>Sign out</button>
+          <button type="submit" className="btn primary" disabled={busy}>{busy ? "Opening…" : "Open drawer"}</button>
+        </div>
+      </form>
     </div>
   );
 }

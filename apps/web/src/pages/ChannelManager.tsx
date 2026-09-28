@@ -8,6 +8,7 @@ import { CheckCircle2, CircleAlert, RefreshCw } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, Sheet, useDialog, useLoad, useToast } from "../ui";
 import { DirectConnections } from "./OtaDirect";
+import { ChannelLogo } from "./ChannelLogo";
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -51,19 +52,21 @@ export function ChannelManager() {
 
       <div className="channel-grid">
         {data.channels.map((c: any) => (
-          <div className="panel" key={c.code}>
-            <div className="panel-head"><div><h2>{c.name}</h2><span>{c.note}</span></div>
+          <div className="panel ch-card" key={c.code}>
+            <div className="ch-head">
+              <ChannelLogo code={c.code} size={44} />
+              <div className="ch-title"><h2>{c.name}</h2><p>{c.note}</p></div>
               {c.stopSell ? <span className="pill red">Stopped {c.stopSell.nights} night{c.stopSell.nights === 1 ? "" : "s"}</span> : <span className={`pill ${shr.connected ? "green" : ""}`}>{shr.connected ? "Selling" : "Waiting for SHR"}</span>}
             </div>
             <div className="form-section">
-              <div className="kpi-mini">
-                <div><small className="muted">Booked (30 days)</small><b>{c.last30.booked}</b></div>
-                <div><small className="muted">Room nights</small><b>{c.last30.roomNights}</b></div>
-                <div><small className="muted">Revenue</small><b>{dollars(c.last30.revenueCents)}</b></div>
-                <div><small className="muted">Cancelled</small><b>{c.last30.cancelled}</b></div>
-                <div><small className="muted">Arriving</small><b>{c.upcomingArrivals}</b></div>
+              <div className="ch-kpis" aria-label="Last 30 days">
+                <div className="wide"><small>Revenue · 30 days</small><b>{dollars(c.last30.revenueCents)}</b></div>
+                <div><small>Bookings</small><b>{c.last30.booked}</b></div>
+                <div><small>Nights</small><b>{c.last30.roomNights}</b></div>
+                <div><small>Cancelled</small><b>{c.last30.cancelled}</b></div>
+                <div><small>Arriving</small><b>{c.upcomingArrivals}</b></div>
               </div>
-              <table className="data-table compact" style={{ marginTop: 10 }}>
+              <table className="data-table compact" style={{ marginTop: 12 }}>
                 <thead><tr><th>Rate code</th><th>Price rule</th><th className="num">{data.parity.roomType?.code ?? ""}</th></tr></thead>
                 <tbody>{c.rates.map((r: any) => <tr key={r.id}><td>{r.code}<small className="muted" style={{ display: "block" }}>{r.name}</small></td><td>{adj(r)}</td><td className="num">{r.priceCents != null ? dollars(r.priceCents) : "—"}</td></tr>)}</tbody>
               </table>
@@ -100,7 +103,7 @@ export function ChannelManager() {
             <div className="table-wrap"><table className="data-table compact">
               <thead><tr><th>Booked</th><th>Channel</th><th>Guest</th><th>Stay</th><th>Status</th></tr></thead>
               <tbody>{data.recent.map((r: any) => (
-                <tr key={r.id}><td>{when(r.createdAt)}</td><td>{CH[r.channel] ?? r.channel}{r.otaConfirmation && <small className="muted" style={{ display: "block" }}>#{r.otaConfirmation}</small>}</td>
+                <tr key={r.id}><td>{when(r.createdAt)}</td><td><span className="ch-inline"><ChannelLogo code={r.channel} size={22} /><span>{CH[r.channel] ?? r.channel}{r.otaConfirmation && <small className="muted" style={{ display: "block" }}>#{r.otaConfirmation}</small>}</span></span></td>
                   <td><a href={`#/reservations/${r.id}`}>{r.guest}</a><small className="muted" style={{ display: "block" }}>{r.conf}</small></td><td>{day(r.arrival)} → {day(r.departure)}</td><td>{pill(STATUS, r.status)}</td></tr>
               ))}</tbody>
             </table></div>

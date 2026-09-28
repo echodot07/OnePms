@@ -37,6 +37,7 @@ export function NightAudit() {
       setTimeout(reload, 4000);
       reload();
       reloadMe();
+      window.dispatchEvent(new Event("onepms:drawer-check"));
     } catch (e: any) {
       toast(e.message, "error");
     } finally {

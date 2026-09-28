@@ -298,7 +298,20 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         ? Number((await db.select({ n: sql<number>`count(*)::int` }).from(s.mfaRecoveryCodes).where(and(eq(s.mfaRecoveryCodes.userId, auth.user.id), isNull(s.mfaRecoveryCodes.usedAt))))[0]?.n ?? 0)
         : 0,
       businessDate: await businessDate(ctx, auth.propertyId, property!.timezone),
+      prefs: auth.user.uiPrefs ?? {},
     };
+  });
+
+  /** The person's own screen choices: which side-menu items to hide, and whether the menu is folded away. */
+  app.put("/me/preferences", async (req) => {
+    const u = requireUser(req);
+    const b = z.object({
+      navHidden: z.array(z.string().regex(/^[a-z]{2,20}$/)).max(40).optional(),
+      navCollapsed: z.boolean().optional(),
+    }).strict().parse(req.body);
+    const prefs = { ...((u.user.uiPrefs ?? {}) as object), ...b };
+    await db.update(s.users).set({ uiPrefs: prefs, updatedAt: new Date() }).where(eq(s.users.id, u.user.id));
+    return { prefs };
   });
 };
 

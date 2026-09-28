@@ -118,9 +118,16 @@ export function AccountingOptionsTab() {
           <div><b>{taxes.s.values.autoAdjustTaxes ? "On" : "Off"}</b><small>{taxes.s.values.autoAdjustTaxes ? "A room adjustment also takes its share of tax off." : "Room adjustments leave the tax; reverse tax lines by hand."}</small></div>
         </div>
       </Panel>
-      <Panel title={shift.s.label} sub={shift.s.usedBy} actions={shift.canEdit && <button className="btn primary" disabled={!sf} onClick={async () => { if (await shift.save({ toleranceCents: Math.round(Number(sv.toleranceDollars) * 100), requireNoteForAnyDifference: sv.requireNoteForAnyDifference })) setSf(null); }}>Save</button>}>
+      <Panel title={shift.s.label} sub={shift.s.usedBy} actions={shift.canEdit && <button className="btn primary" disabled={!sf} onClick={async () => { if (await shift.save({ toleranceCents: Math.round(Number(sv.toleranceDollars) * 100), requireNoteForAnyDifference: sv.requireNoteForAnyDifference, requireOpenDrawer: sv.requireOpenDrawer })) setSf(null); }}>Save</button>}>
         <fieldset disabled={!shift.canEdit} className="form-section" style={{ border: 0 }}>
-          <div className="form-grid"><Field label="Over/short a clerk may close ($)" hint={`Now ${dollars(shift.s.values.toleranceCents)}. Above this a manager must close the drawer.`}><input type="number" min={0} max={100} step="0.01" value={sv.toleranceDollars} onChange={(e) => setSf({ ...sv, toleranceDollars: e.target.value })} /></Field></div>
+          <div className="form-grid"><Field label="Over/short a clerk may close ($)" hint={`Now ${dollars(shift.s.values.toleranceCents)}. Above this a manager must close the drawer.`}><input type="number" min={0} max={100} step="0.01" value={sv.toleranceDollars} onChange={(e) => setSf({ ...sv, toleranceDollars: e.target.value })} /></Field>
+            <Field label="Make staff open a drawer" hint="For staff who take cash. They can't use OnePMS until their drawer is open.">
+              <select value={sv.requireOpenDrawer} onChange={(e) => setSf({ ...sv, requireOpenDrawer: e.target.value })}>
+                <option value="after_audit">After night audit (new business day)</option>
+                <option value="always">Always, whenever their drawer is closed</option>
+                <option value="off">Off</option>
+              </select>
+            </Field></div>
           <label className="check"><input type="checkbox" checked={sv.requireNoteForAnyDifference} onChange={(e) => setSf({ ...sv, requireNoteForAnyDifference: e.target.checked })} /> Require a note for any difference</label>
         </fieldset>
       </Panel>

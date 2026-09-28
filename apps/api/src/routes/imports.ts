@@ -19,7 +19,7 @@ import { HttpError, can, requireAuth, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import { newConfirmation } from "./reservations.js";
-import { CODED, FIELDS, checkRow, parseCsv, suggestMapping, suggestValue, type Entity } from "../domain/importer.js";
+import { CODED, FIELDS, checkRow, parseCsv, readableReportColumns, suggestMapping, suggestValue, type Entity } from "../domain/importer.js";
 import { maxDate, nightsBetween } from "../domain/dates.js";
 import { adjustInventory, nightlyRates, pickRatePlan, ratePlansWithPrices } from "../domain/stay.js";
 import { getOrCreateFolio, post } from "../domain/folio.js";
@@ -118,7 +118,8 @@ export const importRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   app.post("/imports", { preHandler: can("data.import"), bodyLimit: 25 * 1024 * 1024 }, async (req) => {
     const auth = requireAuth(req);
     const b = z.object({ entity: z.enum(["guests", "reservations"]), fileName: z.string().trim().min(1).max(200), content: z.string().min(1) }).parse(req.body);
-    const { headers, rows } = parseCsv(b.content);
+    const csv = parseCsv(b.content);
+    const { headers, rows } = readableReportColumns(csv.headers, csv.rows);
     if (!headers.length || !rows.length) throw new HttpError(400, "That file has no rows. Export it from Jonas as CSV with a header row.");
     if (rows.length > MAX_ROWS) throw new HttpError(400, `Up to ${MAX_ROWS} rows per file. Split the export.`);
     const sha = createHash("sha256").update(b.content).digest("hex");

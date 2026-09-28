@@ -15,6 +15,7 @@ function ImportHome() {
 
   const upload = async (file: File) => {
     if (file.size > 20 * 1024 * 1024) return toast("That file is over 20 MB. Split it into smaller exports.", "error");
+    if (/\.(xlsx?|xlsm|pdf)$/i.test(file.name)) return toast("That's an Excel or PDF file. In Jonas choose CSV when you export (or open it in Excel → Save As → CSV) and upload that.", "error");
     setBusy(true);
     try {
       const content = await file.text();
@@ -28,7 +29,7 @@ function ImportHome() {
     <>
       <PageHead eyebrow="Management" title="Import from Jonas Chorum" sub="Upload a CSV export, match its columns, check it, then import. The original file is kept unchanged." />
       <div className="info-box" style={{ marginBottom: 16 }}>
-        <b>How to export from Jonas:</b> run the guest list or the reservation list report (arrivals + in-house, from today on), choose <b>CSV / Excel</b>, and save it.
+        <b>How to export from Jonas:</b> run the Guest Name List, In-House or reservation list report (arrivals + in-house, from today on), choose <b>CSV</b>, and save it. Jonas's report layout is recognized: its column titles are read from the report.
         Only <b>upcoming</b> and <b>in-house</b> reservations are imported; past stays stay in Jonas. In-house guests bring their current balance as an opening balance.
         <br /><b>Keep Jonas running</b> until you have compared both systems.
       </div>

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { CheckCircle2, Circle, ExternalLink, Eye, FlaskConical } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, Sheet, useDialog, useLoad, useMe, useToast } from "../ui";
+import { ChannelLogo } from "./ChannelLogo";
 
 const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 
@@ -39,8 +40,11 @@ export function DirectConnections() {
       <div className="channel-grid" style={{ padding: "0 20px 20px" }}>
         {data.channels.map((c: any) => (
           <div className="panel" key={c.channel} style={{ margin: 0 }}>
-            <div className="panel-head"><div><h2>{c.name}</h2><span>{c.otaHotelId ? `Hotel id ${c.otaHotelId}` : "Hotel id not set"}</span></div>
-              <span className={`pill ${c.mode === "test" ? "orange" : ""}`}>{c.mode === "test" ? "Test mode" : "Off"}</span></div>
+            <div className="ch-head">
+              <ChannelLogo code={c.channel} size={40} />
+              <div className="ch-title"><h2>{c.name}</h2><p>{c.otaHotelId ? `Hotel id ${c.otaHotelId}` : "Hotel id not set"}</p></div>
+              <span className={`pill ${c.mode === "test" ? "orange" : ""}`}>{c.mode === "test" ? "Test mode" : "Off"}</span>
+            </div>
             <div className="form-section">
               <ul className="ota-check">{c.checklist.map((x: any) => (
                 <li key={x.key} className={x.done ? "done" : ""}>{x.done ? <CheckCircle2 size={15} /> : <Circle size={15} />}<span>{x.label}{x.note && <small className="muted" style={{ display: "block" }}>{x.note}</small>}</span></li>

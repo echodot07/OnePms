@@ -76,9 +76,9 @@ export const ADMIN_SECTIONS = {
   },
   shiftClose: {
     label: "Shift close settings",
-    usedBy: "Closing a cash drawer. A difference within the tolerance can be closed by the clerk (with a note); bigger ones need a manager.",
-    schema: z.object({ toleranceCents: z.number().int().min(0).max(100_00), requireNoteForAnyDifference: z.boolean() }),
-    defaults: { toleranceCents: 0, requireNoteForAnyDifference: true },
+    usedBy: "Closing a cash drawer. A difference within the tolerance can be closed by the clerk (with a note); bigger ones need a manager. \"Open a drawer\" makes staff who take cash open their drawer before using OnePMS: after night audit (a new business day), or always.",
+    schema: z.object({ toleranceCents: z.number().int().min(0).max(100_00), requireNoteForAnyDifference: z.boolean(), requireOpenDrawer: z.enum(["off", "after_audit", "always"]).optional() }),
+    defaults: { toleranceCents: 0, requireNoteForAnyDifference: true, requireOpenDrawer: "after_audit" as "off" | "after_audit" | "always" },
   },
   reportEmail: {
     label: "Reports in the night audit email",

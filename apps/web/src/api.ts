@@ -43,6 +43,8 @@ export interface Me {
   mustChangePassword?: boolean;
   /** OnePMS platform operator (no hotel: role, property etc. are missing). */
   superAdmin?: boolean;
+  /** The person's own screen choices. */
+  prefs?: { navHidden?: string[]; navCollapsed?: boolean };
 }
 
 export const dollars = (cents: number | null | undefined) =>

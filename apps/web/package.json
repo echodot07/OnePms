@@ -12,7 +12,8 @@
     "lucide-react": "^1.48.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "simple-icons": "^16.33.0"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",
