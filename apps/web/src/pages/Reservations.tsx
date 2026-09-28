@@ -3,6 +3,7 @@ import { BedDouble, ChevronDown, ChevronRight, Columns3, FileSpreadsheet, Footpr
 import { api, dollars, downloadJonasCsv, jonasMoney } from "../api";
 import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { ReservationEditor } from "./ReservationEditor";
+import { SmartTable } from "../smartTable";
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   confirmed: { label: "Reserved", cls: "" },
@@ -208,7 +209,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
         <div className="rs-cols">{COLS.map((c) => <label key={c.key} className="check"><input type="checkbox" checked={!hidden.has(c.key)} onChange={() => toggle(c.key)} /> {c.label}</label>)}</div>
       )}
       {!data ? <Loading error={error} /> : !rows.length ? <div className="empty-note">No reservations match.</div> : (
-        <div className="table-wrap"><table className="data-table compact rs-table">
+        <SmartTable id="reservations-1" sorting={false} searchable={false}><table className="data-table compact rs-table">
           <thead><tr>{cols.map((c) => (
             <th key={c.key} className="sortable" style={c.right ? { textAlign: "right" } : undefined}
               onClick={() => setSort(sort?.key === c.key ? { key: c.key, dir: sort.dir === 1 ? -1 : 1 } : { key: c.key, dir: 1 })}>
@@ -219,7 +220,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
               {cols.map((c) => <td key={c.key} className={c.wrap ? "wrap" : undefined} style={c.right ? { textAlign: "right" } : undefined}>{c.cell ? c.cell(r) : c.val(r)}</td>)}
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
       <Sheet open={preAssign} onClose={() => setPreAssign(false)} wide>
         {preAssign && data && <PreAssign ids={data.rows.map((r: any) => r.id)} onDone={() => { setPreAssign(false); reload(); }} />}
@@ -283,7 +284,7 @@ function PreAssign({ ids, onDone }: { ids: string[]; onDone: () => void }) {
         <button className="btn sm" onClick={load} disabled={busy}><RotateCw size={16} /> Suggest again</button>
         <button className="btn sm" onClick={() => setPick({})} disabled={busy}>Clear all picks</button>
       </div>
-      <div className="table-wrap"><table className="data-table compact">
+      <SmartTable id="reservations-2"><table className="data-table compact">
         <thead><tr><th>Guest</th><th>Conf.</th><th>Stay</th><th>Type</th><th>Room</th></tr></thead>
         <tbody>{plan.map((x) => (
           <tr key={x.id} className={errors[x.id] || clashes.has(x.id) ? "row-warn" : ""}>
@@ -298,7 +299,7 @@ function PreAssign({ ids, onDone }: { ids: string[]; onDone: () => void }) {
             </select></td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></SmartTable>
       <div className="action-row" style={{ marginTop: 14 }}>
         <button className="btn primary" disabled={busy || !chosen.length || clashes.size > 0} onClick={save}>{busy ? "Assigning…" : `Assign ${chosen.length} room${chosen.length === 1 ? "" : "s"}`}</button>
         <button className="btn" onClick={onDone}>Cancel</button>

@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { Download, FileDown, FileText, Printer } from "lucide-react";
 import { Loading, useLoad, useMe } from "../ui";
+import { SmartTable } from "../smartTable";
 
 type Col = { key: string; label: string; type?: "text" | "money" | "int" | "pct" | "bool" };
 type Section = { title?: string; note?: string; columns: Col[]; rows: Record<string, any>[]; totals?: Record<string, any>; empty?: string };
@@ -122,13 +123,13 @@ function ReportView({ url, description }: { url: string; description: string }) 
           {sct.title && <h3>{sct.title}</h3>}
           {sct.note && <p className="hint" style={{ margin: "0 20px 8px" }}>{sct.note}</p>}
           {!sct.rows.length ? <div className="ar-empty">{sct.empty ?? "Nothing to show."}</div> : (
-            <div className="table-wrap"><table className="data-table compact ar-table">
+            <SmartTable id="auditreports-1"><table className="data-table compact ar-table">
               <thead><tr>{visible(sct).map((c) => <th key={c.key} className={isRight(c.type) ? "r" : ""}>{c.label}</th>)}</tr></thead>
               <tbody>{sct.rows.map((row, j) => (
                 <tr key={j}>{visible(sct).map((c) => <td key={c.key} className={`${isRight(c.type) ? "r" : ""}${c.type === "money" && Number(row[c.key]) < 0 ? " neg" : ""}${WRAP.has(c.key) && String(row[c.key] ?? "").length > 24 ? " wrap" : (c.key === "guest" || c.key === "by") && String(row[c.key] ?? "").length > 12 ? " wrap-s" : ""}`}>{cell(row[c.key], c.type)}</td>)}</tr>
               ))}</tbody>
               {sct.totals && <tfoot><tr>{visible(sct).map((c) => <td key={c.key} className={isRight(c.type) ? "r" : ""}>{cell(sct.totals![c.key], c.type)}</td>)}</tr></tfoot>}
-            </table></div>
+            </table></SmartTable>
           )}
         </div>
       ))}

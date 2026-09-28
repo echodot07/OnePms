@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Mail, Plus, Send, X } from "lucide-react";
 import { api } from "../api";
 import { Field, Loading, Switch, useDialog, useLoad, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const PROVIDERS = [
   { id: "gmail", label: "Gmail / Google Workspace", host: "smtp.gmail.com", port: 465, secure: true, help: "Username = your whole Gmail address (name@gmail.com). Turn on 2-Step Verification, then make an app password at myaccount.google.com/apppasswords and paste the 16 letters below (spaces are fine). Use the same address as the From address." },
@@ -168,7 +169,7 @@ export function EmailTab() {
       <div className="panel">
         <div className="panel-head"><h2>Recent emails</h2><span>Failed reports are tried again every 15 minutes (5 tries). Resend any day from Night Audit.</span></div>
         {!data.history.length ? <div className="empty-note">Nothing sent yet.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="settingsemail-1"><table className="data-table compact">
             <thead><tr><th>When</th><th>What</th><th>To</th><th>Status</th><th>Problem</th></tr></thead>
             <tbody>{data.history.map((h: any) => {
               const [label, cls] = STATUS[h.status] ?? [h.status, ""];
@@ -182,7 +183,7 @@ export function EmailTab() {
                 </tr>
               );
             })}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </div>
     </form>

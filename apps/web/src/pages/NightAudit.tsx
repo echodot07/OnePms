@@ -2,6 +2,7 @@ import { Mail, Moon } from "lucide-react";
 import { useState } from "react";
 import { api, dollars, longDate } from "../api";
 import { Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 export function NightAudit() {
   const { data, error, reload } = useLoad<any>("/night-audit");
@@ -85,7 +86,7 @@ export function NightAudit() {
       <div className="panel">
         <div className="panel-head"><h2>Closed days</h2></div>
         {!data.history.length ? <div className="empty-note">No days closed yet.</div> : (
-          <div className="table-wrap"><table className="data-table">
+          <SmartTable id="nightaudit-1"><table className="data-table">
             <thead><tr><th>Business date</th><th>Closed at</th><th>Occupied</th><th>Occupancy</th><th style={{ textAlign: "right" }}>Room revenue</th><th style={{ textAlign: "right" }}>ADR</th><th style={{ textAlign: "right" }}>Tax</th><th style={{ textAlign: "right" }}>Payments</th><th>Report email</th></tr></thead>
             <tbody>{data.history.map((h: any) => {
               const x = h.summary ?? {};
@@ -104,7 +105,7 @@ export function NightAudit() {
                   </td></tr>
               );
             })}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </div>
     </>

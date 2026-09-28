@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, useDialog, useLoad, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 /** #/import → list + upload · #/import/<id> → match columns, check, import */
 export function Import({ sub }: { sub: string | undefined }) {
@@ -43,7 +44,7 @@ function ImportHome() {
       <div className="panel">
         <div className="panel-head"><h2>Earlier imports</h2></div>
         {!list.data ? <Loading error={list.error} /> : !list.data.length ? <div className="empty-note">No imports yet.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="import-1"><table className="data-table compact">
             <thead><tr><th>File</th><th>Type</th><th>Rows</th><th>Status</th><th>Imported</th><th>When</th></tr></thead>
             <tbody>{list.data.map((b) => (
               <tr key={b.id} className="clickable" onClick={() => { window.location.hash = `#/import/${b.id}`; }}>
@@ -53,7 +54,7 @@ function ImportHome() {
                 <td><small className="muted">{new Date(b.createdAt).toLocaleString()} · {b.by}</small></td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </div>
     </>
@@ -177,7 +178,7 @@ function ImportBatch({ id }: { id: string }) {
 
       <div className="panel">
         <div className="panel-head"><h2>{show ? `Rows: ${show}` : "First rows"}</h2>{show && <button className="btn sm" onClick={() => setShow("")}>Show all</button>}</div>
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="import-2"><table className="data-table compact">
           <thead><tr><th>Row</th><th>Status</th><th>Problem / note</th>{shown.map((h) => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>{data.rows.map((r: any) => (
             <tr key={r.id} className={r.status === "error" ? "row-warn" : r.status === "skipped" ? "row-muted" : ""}>
@@ -187,7 +188,7 @@ function ImportBatch({ id }: { id: string }) {
               {shown.map((h) => <td key={h}>{r.raw[h]}</td>)}
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </div>
     </>
   );

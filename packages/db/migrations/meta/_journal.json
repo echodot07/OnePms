@@ -197,6 +197,20 @@
       "when": 1790578668245,
       "tag": "0027_user_ui_prefs",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1790580017156,
+      "tag": "0028_crs_sync_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1790580165309,
+      "tag": "0029_support_and_payment_proof",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,7 @@ import { Download, Mail, Printer } from "lucide-react";
 import { api, dollars, longDate } from "../api";
 import { Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 import { AuditReports } from "./AuditReports";
+import { SmartTable } from "../smartTable";
 
 const TABS = [
   { id: "manager", label: "Manager's report", perm: "report.view" },
@@ -159,7 +160,7 @@ function Revenue({ from, to }: { from: string; to: string }) {
   return (
     <div className="panel">
       <div className="panel-head"><h2>{from} → {to}</h2><Csv href={`/reports/revenue?from=${from}&to=${to}`} /></div>
-      <div className="table-wrap"><table className="data-table compact">
+      <SmartTable id="reports-1"><table className="data-table compact">
         <thead><tr><th>Date</th><th>Sold</th><th>Occupancy</th><th style={{ textAlign: "right" }}>Room revenue</th><th style={{ textAlign: "right" }}>ADR</th><th style={{ textAlign: "right" }}>RevPAR</th><th style={{ textAlign: "right" }}>Tax</th><th style={{ textAlign: "right" }}>Fees</th><th style={{ textAlign: "right" }}>Payments</th></tr></thead>
         <tbody>
           {[...r.rows, { date: "Total", ...r.totals }].map((x: any) => (
@@ -171,7 +172,7 @@ function Revenue({ from, to }: { from: string; to: string }) {
             </tr>
           ))}
         </tbody>
-      </table></div>
+      </table></SmartTable>
     </div>
   );
 }
@@ -203,13 +204,13 @@ function PaymentsReport({ from, to }: { from: string; to: string }) {
   return (
     <div className="panel">
       <div className="panel-head"><div><h2>Payments {from} → {to}</h2><span>{r.summary.map((x: any) => `${x.method} ${dollars(x.cents)}`).join(" · ") || "None"} · total {dollars(r.totalCents)}</span></div><Csv href={`/reports/payments?from=${from}&to=${to}`} /></div>
-      <div className="table-wrap"><table className="data-table compact">
+      <SmartTable id="reports-2"><table className="data-table compact">
         <thead><tr><th>Date</th><th>Guest</th><th>Type</th><th>For</th><th>Method</th><th style={{ textAlign: "right" }}>Net</th><th>Status</th><th>Clerk</th></tr></thead>
         <tbody>{r.rows.map((x: any, i: number) => (
           <tr key={i} className={x.status !== "approved" ? "row-muted" : ""}><td>{x.date}</td><td>{x.guest}</td><td>{x.type}</td><td>{x.purpose}</td><td>{x.card || x.method}</td>
             <td style={{ textAlign: "right" }}>{dollars(x.signedCents)}</td><td>{x.status}</td><td><small className="muted">{x.clerk}</small></td></tr>
         ))}</tbody>
-      </table></div>
+      </table></SmartTable>
     </div>
   );
 }
@@ -221,14 +222,14 @@ function Ledger() {
     <div className="grid">
       <div className="panel">
         <div className="panel-head"><div><h2>Open balances · {dollars(r.totalBalanceCents)}</h2><span>In-house guests and anyone who still owes or is owed</span></div><Csv href="/reports/ledger" /></div>
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="reports-3"><table className="data-table compact">
           <thead><tr><th>Room</th><th>Guest</th><th>Status</th><th>Departs</th><th style={{ textAlign: "right" }}>Balance</th></tr></thead>
           <tbody>{r.folios.map((f: any) => (
             <tr key={f.folio} className="clickable" onClick={() => { window.location.hash = `#/reservations/${f.reservationId}`; }}>
               <td>{f.room ?? "—"}</td><td>{f.guest}</td><td>{f.status.replace("_", " ")}</td><td>{f.departure}</td>
               <td style={{ textAlign: "right" }} className={f.balanceCents > 0 ? "text-due" : ""}>{dollars(f.balanceCents)}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </div>
       <div className="panel">
         <div className="panel-head"><h2>Deposits held · {dollars(r.totalDepositsCents)}</h2></div>

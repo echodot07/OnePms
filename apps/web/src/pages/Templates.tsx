@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Download, Plus, Printer, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { Field, Loading, useDialog, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 type Block =
   | { type: "heading"; text: string } | { type: "text"; text: string } | { type: "fields"; title?: string; fields: string[] }
@@ -160,7 +161,7 @@ function Editor({ id, fields, onSaved, onCreated }: { id: string; fields: Record
           <Field label="Footer"><textarea rows={2} value={c.footer} onChange={(e) => setC({ ...c, footer: e.target.value })} /></Field>
         </div>
         <div className="panel-head"><h2>Version history</h2></div>
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="templates-1"><table className="data-table compact">
           <thead><tr><th>Version</th><th>Saved</th><th>By</th><th>Note</th><th></th></tr></thead>
           <tbody>{t.data.versions.map((v: any) => (
             <tr key={v.version}>
@@ -169,7 +170,7 @@ function Editor({ id, fields, onSaved, onCreated }: { id: string; fields: Record
               <td className="action-row"><button className="btn sm" onClick={() => viewVersion(v.version)}>View</button>{v.version !== t.data.currentVersion && <button className="btn sm" onClick={() => restore(v.version)}>Restore</button>}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </div>
       <div className="panel tpl-preview">
         <div className="panel-head"><div><h2>Preview</h2><span>Sample guest and stay</span></div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 export function Payments() {
   const { me, can } = useMe();
@@ -16,7 +17,7 @@ export function Payments() {
           <input type="date" className="search-sm" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
         {!list.data ? <Loading error={list.error} /> : !list.data.rows.length ? <div className="empty-note">No payments on {date}.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="payments-1"><table className="data-table compact">
             <thead><tr><th>Time</th><th>Guest</th><th>Type</th><th>For</th><th>Method</th><th style={{ textAlign: "right" }}>Amount</th><th>Status</th><th>By</th></tr></thead>
             <tbody>{list.data.rows.map((p) => (
               <tr key={p.id} className={p.reservationId ? "clickable" : ""} onClick={() => p.reservationId && (window.location.hash = `#/reservations/${p.reservationId}`)}>
@@ -29,7 +30,7 @@ export function Payments() {
                 <td><small className="muted">{p.by}</small></td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </div>
     </>
@@ -90,14 +91,14 @@ function CashDrawer({ onChanged }: { onChanged: () => void }) {
         )}
       </div>
       {data.recent.some((r: any) => r.closedAt) && (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="payments-2"><table className="data-table compact">
           <thead><tr><th>Drawer</th><th>Clerk</th><th>Opened</th><th>Closed</th><th style={{ textAlign: "right" }}>Expected</th><th style={{ textAlign: "right" }}>Counted</th><th style={{ textAlign: "right" }}>Difference</th></tr></thead>
           <tbody>{data.recent.filter((r: any) => r.closedAt).slice(0, 8).map((r: any) => (
             <tr key={r.id}><td>{r.drawerName}</td><td>{r.userName}</td><td>{new Date(r.openedAt).toLocaleString()}</td><td>{new Date(r.closedAt).toLocaleString()}</td>
               <td style={{ textAlign: "right" }}>{dollars(r.expectedCashCents)}</td><td style={{ textAlign: "right" }}>{dollars(r.countedCashCents)}</td>
               <td style={{ textAlign: "right" }} className={r.varianceCents ? "text-due" : ""}>{dollars(r.varianceCents)}{r.varianceNote && <small className="muted"> {r.varianceNote}</small>}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </div>
   );

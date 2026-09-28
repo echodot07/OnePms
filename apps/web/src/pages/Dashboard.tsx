@@ -4,6 +4,7 @@ import { Loading, Sheet, useDialog, useDnrGuard, useLoad, useMe, useToast } from
 import { ArrowLeftFromLine, ArrowRightToLine, BedDouble, DollarSign, Footprints, Percent, Plus, RotateCw, Users, X } from "lucide-react";
 import { PayForm } from "./FolioPanel";
 import { addDays, searchLink } from "./Reservations";
+import { SmartTable } from "../smartTable";
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 const HK: Record<string, { label: string; cls: string }> = {
@@ -106,7 +107,7 @@ function Arrivals({ data, onChanged }: { data: any; onChanged: () => void }) {
   return (
     <div className="panel dash-panel">
       <div className="dash-panel-head"><h2>Arrivals</h2><Search q={q} setQ={setQ} /></div>
-      <div className="table-wrap"><table className="data-table">
+      <SmartTable id="dashboard-1"><table className="data-table">
         <thead><tr><th>Last Name</th><th>First Name</th><th>Room #</th><th>Room Type</th><th>Room Status</th><th style={{ textAlign: "right" }}>Check In</th></tr></thead>
         <tbody>
           {!rows.length && <tr><td colSpan={6} className="muted">{q ? "No matches." : "No arrivals left."}</td></tr>}
@@ -125,7 +126,7 @@ function Arrivals({ data, onChanged }: { data: any; onChanged: () => void }) {
             </tr>
           ))}
         </tbody>
-      </table></div>
+      </table></SmartTable>
     </div>
   );
 }
@@ -137,7 +138,7 @@ function Departures({ data, onCheckout }: { data: any; onCheckout: (row: any) =>
   return (
     <div className="panel dash-panel">
       <div className="dash-panel-head"><h2>Departures</h2><Search q={q} setQ={setQ} /></div>
-      <div className="table-wrap"><table className="data-table">
+      <SmartTable id="dashboard-2"><table className="data-table">
         <thead><tr><th>Last Name</th><th>First Name</th><th>Room #</th><th style={{ textAlign: "right" }}>Folio Balance</th><th style={{ textAlign: "right" }}>Check Out</th></tr></thead>
         <tbody>
           {!rows.length && <tr><td colSpan={5} className="muted">{q ? "No matches." : "No departures left."}</td></tr>}
@@ -160,7 +161,7 @@ function Departures({ data, onCheckout }: { data: any; onCheckout: (row: any) =>
             );
           })}
         </tbody>
-      </table></div>
+      </table></SmartTable>
     </div>
   );
 }
@@ -240,7 +241,7 @@ function InHouseList() {
     <div className="sheet-form">
       <div className="sheet-title-row"><h2>In house {data ? `(${data.rows.length})` : ""}</h2><input className="search-sm" placeholder="Find name or room" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
       {!data ? <Loading error={error} /> : !rows.length ? <div className="empty-note">{q ? "No one matches." : "No guests are checked in."}</div> : (
-        <div className="table-wrap"><table className="data-table">
+        <SmartTable id="dashboard-3"><table className="data-table">
           <thead><tr><th>Room</th><th>First name</th><th>Last name</th><th>Check-in</th><th>Check-out</th><th style={{ textAlign: "right" }}>Balance</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id} className="clickable" onClick={() => open(r.id)}>
@@ -250,7 +251,7 @@ function InHouseList() {
               <td style={{ textAlign: "right" }} className={r.balanceCents > 0 ? "amt-owed" : r.balanceCents < 0 ? "amt-credit" : ""}>{dollars(r.balanceCents)}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </div>
   );

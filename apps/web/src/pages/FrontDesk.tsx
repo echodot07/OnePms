@@ -10,6 +10,7 @@ import { CheckCircle2, CreditCard, FileSignature, IdCard, KeyRound, Monitor, Sma
 import { IdCamera, liveCameraOk, type Confirmed, type DecodeReply } from "./IdCamera";
 import { api, currentStation, setCurrentStation } from "../api";
 import { Loading, Sheet, useDialog, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 // ================================================================ Station
 export interface StationSummary {
@@ -460,7 +461,7 @@ function Keys({ reservationId, trigger, onClose }: { reservationId: string; trig
       </>}
       <h3>History</h3>
       {!d.events.length ? <p className="muted">No keys made for this stay.</p> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="frontdesk-1"><table className="data-table compact">
           <thead><tr><th>When</th><th>What</th><th>Room</th><th>Cards</th><th>Expires</th><th>By</th><th>Result</th></tr></thead>
           <tbody>{d.events.map((e: any) => (
             <tr key={e.id} className={e.ok ? "" : "row-warn"}>
@@ -472,7 +473,7 @@ function Keys({ reservationId, trigger, onClose }: { reservationId: string; trig
               <td className="wrap">{e.ok ? "OK" : "Failed"} · {e.message}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </div>
   );
@@ -570,7 +571,7 @@ export function SignedDocs({ path }: { path: string }) {
   if (!data) return null;
   if (!data.length) return <p className="muted">Nothing signed yet.</p>;
   return (
-    <div className="table-wrap"><table className="data-table compact">
+    <SmartTable id="frontdesk-2"><table className="data-table compact">
       <thead><tr><th>Document</th><th>Signed by</th><th>When</th><th>How</th><th>Staff</th><th></th></tr></thead>
       <tbody>{data.map((d) => (
         <tr key={d.id}>
@@ -583,6 +584,6 @@ export function SignedDocs({ path }: { path: string }) {
           </td>
         </tr>
       ))}</tbody>
-    </table></div>
+    </table></SmartTable>
   );
 }

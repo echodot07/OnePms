@@ -15,9 +15,12 @@ import * as s from "@onepms/db";
 import type { Ctx } from "../app.js";
 import { HttpError, hashPassword, requireSuperAdmin, sha256, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
+import { imageHeaders } from "../domain/images.js";
 import { PAY_METHODS, billingSettings, billingState, confirmPayment, rejectPayment, saveBillingSettings } from "../domain/billing.js";
 
 const Id = z.object({ id: z.uuid() });
+/** Payment rows go to the browser without the screenshot itself (it has its own address). */
+const noProofBytes = ({ proofImage, ...p }: typeof s.platformPayments.$inferSelect) => ({ ...p, hasProof: !!proofImage });
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
 /** Codes are typed by people: case, spaces and dashes don't matter. */
 export const normalizeAccessCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -70,7 +73,7 @@ export const platformRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       .from(s.memberships).innerJoin(s.users, eq(s.users.id, s.memberships.userId)).innerJoin(s.roles, eq(s.roles.id, s.memberships.roleId)).where(eq(s.memberships.propertyId, h.prop.id)).orderBy(s.users.createdAt) : [];
     const [code] = h.org.accessCodeId ? await db.select({ label: s.accessCodes.label, codeHint: s.accessCodes.codeHint, status: s.accessCodes.status }).from(s.accessCodes).where(eq(s.accessCodes.id, h.org.accessCodeId)) : [];
     const history = h.prop ? await db.select().from(s.auditLog).where(and(eq(s.auditLog.propertyId, h.prop.id), sql`${s.auditLog.action} like 'platform.%'`)).orderBy(desc(s.auditLog.createdAt)).limit(50) : [];
-    const payments = await db.select().from(s.platformPayments).where(eq(s.platformPayments.organizationId, id)).orderBy(desc(s.platformPayments.createdAt)).limit(100);
+    const payments = (await db.select().from(s.platformPayments).where(eq(s.platformPayments.organizationId, id)).orderBy(desc(s.platformPayments.createdAt)).limit(100)).map(noProofBytes);
     const b = await billingSettings(db);
     return { org: h.org, property: h.prop, users, accessCode: code ?? null, history, payments, billing: billingState(h.org, h.prop?.timezone ?? "America/Chicago", b.reminderDays) };
   });
@@ -132,7 +135,16 @@ export const platformRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       .innerJoin(s.organizations, eq(s.organizations.id, s.platformPayments.organizationId)).leftJoin(s.users, eq(s.users.id, s.platformPayments.reportedBy))
       .where(status === "all" ? undefined : eq(s.platformPayments.status, status))
       .orderBy(sql`${s.platformPayments.status} = 'pending' desc`, desc(s.platformPayments.createdAt)).limit(300);
-    return rows.map((r) => ({ ...r.p, hotel: r.hotel, reportedBy: r.reportedBy }));
+    return rows.map((r) => ({ ...noProofBytes(r.p), hotel: r.hotel, reportedBy: r.reportedBy }));
+  });
+
+  /** The screenshot a hotel sent with its payment. */
+  app.get("/platform/payments/:id/proof", async (req, reply) => {
+    requireSuperAdmin(req);
+    const { id } = Id.parse(req.params);
+    const [p] = await db.select({ img: s.platformPayments.proofImage, type: s.platformPayments.proofContentType }).from(s.platformPayments).where(eq(s.platformPayments.id, id));
+    if (!p?.img || !p.type) throw new HttpError(404, "No screenshot");
+    return reply.headers(imageHeaders(p.type)).send(p.img);
   });
 
   /** Money received by the Super Admin directly: recorded and confirmed at once. */

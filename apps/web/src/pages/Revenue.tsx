@@ -8,6 +8,7 @@ import { Check, RefreshCw, Settings2 } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, Sheet, useLoad, useMe, useToast } from "../ui";
 import { MarketPanel } from "./RevenueMarket";
+import { SmartTable } from "../smartTable";
 
 const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 const k = (date: string, typeId: string) => `${date}|${typeId}`;
@@ -52,7 +53,7 @@ export function Revenue() {
             <button className="btn sm primary" disabled={!picked.size || busy} onClick={accept}><Check size={14} /> Accept {picked.size || ""}</button>
           </span>}
         </div>
-        <div className="table-wrap"><table className="data-table compact rev-table">
+        <SmartTable id="revenue-1"><table className="data-table compact rev-table">
           <thead><tr><th>Night</th><th>Full</th><th className="num">New (7d)</th>{data.rules.market?.enabled && <th className="num">Nearby</th>}{data.types.map((t: any) => <th key={t.id}>{t.code}</th>)}</tr></thead>
           <tbody>{data.days.map((d: any) => (
             <tr key={d.date}>
@@ -74,7 +75,7 @@ export function Revenue() {
               ))}
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
         <p className="hint" style={{ padding: "0 20px 16px" }}>Point at a price to see why. Accepted prices become that night's {data.rateCode} price (like the rates calendar) and go to SHR; OTA rates that follow {data.rateCode} move with it.</p>
       </div>
       <MarketPanel onChanged={reload} />

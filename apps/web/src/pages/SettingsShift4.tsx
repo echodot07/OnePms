@@ -10,6 +10,7 @@ import { CheckCircle2, Copy, CreditCard, FileCode, KeyRound, Play, Plug, Plus, R
 import { api, dollars } from "../api";
 import { Field, Loading, Sheet, useDialog, useLoad, useMe, useToast } from "../ui";
 import { TestBadge } from "./FrontDesk";
+import { SmartTable } from "../smartTable";
 
 const TABS = [
   { id: "sandbox", label: "Sandbox" }, { id: "webhooks", label: "Webhooks" }, { id: "transactions", label: "Transactions" }, { id: "tests", label: "Test Center" },
@@ -241,7 +242,7 @@ function WebhooksTab() {
       </Panel>
       <Panel title="Webhook activity" sub="Newest first. Replays and duplicates only raise the delivery count." actions={<button className="btn sm" onClick={list.reload}><RefreshCw size={14} /> Refresh</button>}>
         {!list.data ? <Loading error={list.error} /> : !list.data.length ? <div className="empty-note">No webhooks received yet.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="settingsshift4-1"><table className="data-table compact">
             <thead><tr><th>Received</th><th>Event type</th><th>Event ID</th><th>Status</th><th>Verified</th><th>Transaction</th><th>Reservation</th><th>Folio</th><th className="num">Deliveries</th><th>Error</th><th /></tr></thead>
             <tbody>{list.data.map((e) => (
               <tr key={e.id}><td>{when(e.receivedAt)}{e.fake && <span className="test-badge">Fake</span>}</td><td>{e.eventType ?? ""}</td><td className="mono">{e.eventId}</td><td>{pill(EVT, e.status)}</td><td>{e.verified ? "✅" : "—"}</td>
@@ -251,7 +252,7 @@ function WebhooksTab() {
                 <td className="num">{e.deliveryCount}</td><td className="wrap" style={{ maxWidth: 260 }}>{e.error ?? ""}</td>
                 <td>{e.status === "failed" && cfg && <button className="btn sm" disabled={busy === e.id} onClick={() => run(e.id, () => api<any>("POST", `/shift4/sandbox/webhooks/${e.id}/process`), (r: any) => r.message).then(list.reload)}>Process again</button>}</td></tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </Panel>
     </>
@@ -274,7 +275,7 @@ function SandboxTransactions() {
     <Panel title="Sandbox transactions" sub="Charges, captures, refunds, tokens and customers made in the Shift4 sandbox. Card numbers are never stored: brand and last 4 only."
       actions={<label className="check"><input type="checkbox" checked={fake} onChange={(e) => setFake(e.target.checked)} /> Include fake-sandbox tests</label>}>
       {!list.data ? <Loading error={list.error} /> : !list.data.length ? <div className="empty-note">No sandbox transactions yet. Sandbox tab → Create Test Payment.</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settingsshift4-2"><table className="data-table compact">
           <thead><tr><th>Time</th><th>Operation</th><th className="num">Amount</th><th>Card</th><th>Status</th><th>Shift4 ID</th><th>Reservation</th><th>HTTP</th><th /></tr></thead>
           <tbody>{list.data.map((t) => (
             <tr key={t.id}>
@@ -298,7 +299,7 @@ function SandboxTransactions() {
               </span></td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
       <p className="hint" style={{ margin: "8px 20px 16px" }}>Void: not available. TODO(SHIFT4-DOCS): the developer API documents refunds but no void/cancel operation. Capture takes the full authorized amount (a smaller capture isn't documented).</p>
     </Panel>
@@ -334,7 +335,7 @@ function SandboxTests() {
         {sections.map((sec) => (
           <div key={sec}>
             <div className="admin-group" style={{ margin: "12px 20px 6px" }}>{sec}</div>
-            <div className="table-wrap"><table className="data-table compact">
+            <SmartTable id="settingsshift4-3"><table className="data-table compact">
               <thead><tr><th>Test</th><th>SHIFT4 SANDBOX</th><th>FAKE SANDBOX</th><th /></tr></thead>
               <tbody>{data.results.filter((r: any) => r.section === sec).map((r: any) => (
                 <tr key={r.key}>
@@ -346,7 +347,7 @@ function SandboxTests() {
                   </span></td>
                 </tr>
               ))}</tbody>
-            </table></div>
+            </table></SmartTable>
           </div>
         ))}
       </Panel>
@@ -443,7 +444,7 @@ function ConnectionTab({ info }: { info: ReturnType<typeof useLoad<any>> }) {
       </Panel>
 
       <Panel title="Merchant account" sub="Access Tokens are stored encrypted and never shown. The Auth Token is used once and discarded.">
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settingsshift4-4"><table className="data-table compact">
           <thead><tr><th>Environment</th><th>Merchant Access Token</th><th>Since</th><th /></tr></thead>
           <tbody>{(["mock", "certification", "production"] as const).map((e) => (
             <tr key={e}><td>{ENV_LABEL[e]}</td>
@@ -454,7 +455,7 @@ function ConnectionTab({ info }: { info: ReturnType<typeof useLoad<any>> }) {
                 if (reason && (await run("disc", () => api("POST", "/shift4/disconnect", { environment: e, reason }), "Disconnected"))) reload();
               }}><Unplug size={14} /> Disconnect</button>}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
         {data.can.config && <div className="form-section">
           <h3>Enter Auth Token → Exchange Access Token</h3>
           <div className="shr-grid">
@@ -493,14 +494,14 @@ function DevicesTab({ canEdit }: { canEdit: boolean }) {
     <Panel title="Commerce Engine terminals" sub="Entered by hand from what Shift4 gives you. TODO(SHIFT4-DOCS): Shift4's device discovery / provisioning isn't documented yet."
       actions={canEdit && <button className="btn primary sm" onClick={() => setF({ terminalId: "", name: "", location: "", stationId: "", environment: "certification", enabled: true })}><Plus size={16} /> Add terminal</button>}>
       {!list.data.length ? <div className="empty-note">No Shift4 terminals yet. In MOCK a fake terminal is used automatically.</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settingsshift4-5"><table className="data-table compact">
           <thead><tr><th>Name</th><th>Shift4 terminal ID</th><th>Station</th><th>Location</th><th>Environment</th><th>Status</th><th>Last seen</th><th>Enabled</th><th /></tr></thead>
           <tbody>{list.data.map((d) => (
             <tr key={d.id}><td>{d.name} {d.isTest && <TestBadge>Test</TestBadge>}</td><td className="mono">{d.terminalId}</td><td>{d.stationName ?? "—"}</td><td>{d.location ?? ""}</td>
               <td>{ENV_LABEL[d.environment]}</td><td>{d.status}</td><td>{when(d.lastSeenAt)}</td><td>{d.enabled ? "Yes" : "No"}</td>
               <td>{canEdit && <button className="btn sm" onClick={() => setF({ ...d, location: d.location ?? "", stationId: d.stationId ?? "" })}>Edit</button>}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
       <Sheet open={!!f} onClose={() => setF(null)}>{f && <div className="sheet-form">
         <h2>{f.id ? "Edit terminal" : "Add terminal"}</h2>
@@ -538,7 +539,7 @@ function PaymentsTab() {
         <label className="check"><input type="checkbox" checked={q.tests} onChange={(e) => setQ({ ...q, tests: e.target.checked })} /> Include tests</label>
       </div>
       {!list.data ? <Loading error={list.error} /> : !list.data.length ? <div className="empty-note">No transactions.</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settingsshift4-6"><table className="data-table compact">
           <thead><tr><th>Time</th><th>Operation</th><th>Invoice</th><th className="num">Amount</th><th>Card</th><th>Status</th><th>Reservation / folio</th><th>Guest</th><th>Employee</th><th>Env.</th><th /></tr></thead>
           <tbody>{list.data.map((t) => (
             <tr key={t.id}>
@@ -559,7 +560,7 @@ function PaymentsTab() {
               </span></td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </Panel>
   );
@@ -577,7 +578,7 @@ function ActivityTab() {
       actions={<label className="check"><input type="checkbox" checked={tests} onChange={(e) => setTests(e.target.checked)} /> Include tests</label>}>
       {corr && <p className="hint" style={{ margin: "0 20px 8px" }}>Showing one operation ({corr.slice(0, 8)}…). <a href="#/settings/shift4/activity">Show all</a></p>}
       {!list.data ? <Loading error={list.error} /> : !list.data.length ? <div className="empty-note">No activity yet.</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settingsshift4-7"><table className="data-table compact">
           <thead><tr><th>Time</th><th>Who</th><th>Operation</th><th>Env.</th><th>Endpoint</th><th>Invoice</th><th>Reservation</th><th className="num">Amount</th><th>HTTP</th><th>Result</th><th className="num">ms</th><th>Correlation</th><th /></tr></thead>
           <tbody>{list.data.map((a) => (
             <tr key={a.id}><td>{when(a.createdAt)}</td><td>{a.actor}</td><td>{a.operation}{a.isTest && <span className="test-badge">Test</span>}</td><td>{ENV_LABEL[a.environment]}</td>
@@ -586,7 +587,7 @@ function ActivityTab() {
               <td className="mono" title={a.correlationId}>{a.correlationId.slice(0, 8)}</td>
               <td>{can("shift4.logs") && <button className="btn sm" onClick={() => setOpen(a.id)}><FileCode size={14} /> View</button>}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
       <Sheet open={!!open} wide onClose={() => setOpen(null)}>{open && <ActivityDetail id={open} />}</Sheet>
     </Panel>
@@ -617,7 +618,7 @@ function ErrorsTab() {
       actions={<span className="action-row"><div className="seg" style={{ display: "inline-flex" }}><button className={show === "open" ? "active" : ""} onClick={() => setShow("open")}>Open</button><button className={show === "all" ? "active" : ""} onClick={() => setShow("all")}>All</button></div>
         <label className="check"><input type="checkbox" checked={tests} onChange={(e) => setTests(e.target.checked)} /> Tests</label></span>}>
       {!list.data ? <Loading error={list.error} /> : !list.data.length ? <div className="empty-note"><CheckCircle2 /> No {show === "open" ? "open " : ""}errors.</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settingsshift4-8"><table className="data-table compact">
           <thead><tr><th>Time</th><th>Kind</th><th>Operation</th><th>Invoice</th><th className="num">Amount</th><th>Message</th><th /></tr></thead>
           <tbody>{list.data.map((e) => (
             <tr key={e.id}><td>{when(e.createdAt)}</td><td><b>{KIND[e.kind] ?? e.kind}</b>{e.isTest && <span className="test-badge">Test</span>}{e.environment === "sandbox" && <small className="muted" style={{ display: "block" }}>Developer Sandbox</small>}</td><td>{e.operation ?? ""}</td><td className="mono">{e.invoice ?? ""}</td>
@@ -632,7 +633,7 @@ function ErrorsTab() {
                 }}>Resolve</button>}
               </span>}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </Panel>
   );
@@ -659,7 +660,7 @@ function PmsTestsTab({ canRun }: { canRun: boolean }) {
         {sections.map((sec) => (
           <div key={sec}>
             <div className="admin-group" style={{ margin: "12px 20px 6px" }}>{sec}</div>
-            <div className="table-wrap"><table className="data-table compact">
+            <SmartTable id="settingsshift4-9"><table className="data-table compact">
               <thead><tr><th>Test</th><th>MOCK</th><th>CERTIFICATION</th><th /></tr></thead>
               <tbody>{data.results.filter((r: any) => r.section === sec).map((r: any) => (
                 <tr key={r.key}>
@@ -673,7 +674,7 @@ function PmsTestsTab({ canRun }: { canRun: boolean }) {
                   </span></td>
                 </tr>
               ))}</tbody>
-            </table></div>
+            </table></SmartTable>
           </div>
         ))}
       </Panel>
@@ -765,7 +766,7 @@ function CertificationTab({ canEdit, onChanged }: { canEdit: boolean; onChanged:
           <button className="btn" disabled={!script.trim() || !!busy} onClick={async () => { if (await run("imp", () => api<any>("POST", "/shift4/certification/script", { text: script }), (r: any) => `${r.imported} item(s) imported`)) { setScript(""); reload(); } }}>Import</button>
         </div>}
         {!data.tests.script.length ? <div className="empty-note">No official script imported yet.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="settingsshift4-10"><table className="data-table compact">
             <thead><tr><th>Ref</th><th>Section</th><th>Item</th><th>Result</th><th>Evidence</th><th /></tr></thead>
             <tbody>{data.tests.script.map((t: any) => (
               <tr key={t.key}><td className="mono">{t.ref}</td><td>{t.section}{t.requiresDevice && <small className="muted"> · device</small>}</td><td className="wrap">{t.description}</td>
@@ -777,7 +778,7 @@ function CertificationTab({ canEdit, onChanged }: { canEdit: boolean; onChanged:
                   if (evidence) run("rec" + t.key, () => api("POST", `/shift4/certification/tests/${encodeURIComponent(t.key)}/record`, { result: result.trim().toLowerCase(), evidence }), "Recorded").then(reload);
                 }}>Record</button>}</td></tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </Panel>
 

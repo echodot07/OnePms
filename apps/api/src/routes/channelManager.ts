@@ -123,7 +123,8 @@ export const channelManagerRoutes = (ctx: Ctx): FastifyPluginAsync => async (app
 
     return {
       businessDate: bd,
-      shr: { ...crs, lastSentAt: out?.lastSent ?? null, failed: out?.failed ?? 0, lastInboundAt: inb?.lastIn ?? null },
+      shr: { ...crs, lastSentAt: out?.lastSent ?? null, failed: out?.failed ?? 0, lastInboundAt: inb?.lastIn ?? null,
+        lastCheckAt: (await db.select({ at: s.crsSyncState.checkedAt }).from(s.crsSyncState).where(eq(s.crsSyncState.propertyId, auth.propertyId)))[0]?.at ?? null },
       channels, parity, recent, outbound,
       can: { edit: auth.permissions.has("rate.edit"), resync: auth.permissions.has("integration.config") },
     };

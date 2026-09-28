@@ -4,6 +4,7 @@ import { api, dollars } from "../api";
 import { Field, Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 import { startReservationFor } from "./ReservationEditor";
 import { GuestIds, ScanIdSheet, SignedDocs } from "./FrontDesk";
+import { SmartTable } from "../smartTable";
 
 const STATUS: Record<string, string> = { confirmed: "", checked_in: "green", checked_out: "", cancelled: "red", no_show: "orange" };
 const nightsOf = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
@@ -98,7 +99,7 @@ function GuestList() {
         {!query ? <div className="empty-note">Enter a first name, last name or confirmation number, then Search.</div>
           : query.kind === "guests" ? (
             !guests.data ? <Loading error={guests.error} /> : !guests.data.length ? <div className="empty-note">No guests found.</div> : (
-              <div className="table-wrap"><table className="data-table">
+              <SmartTable id="guests-1"><table className="data-table">
                 <thead><tr><th>Last name</th><th>First name</th><th>Phone</th><th>Email</th><th>Stays</th><th>Last stay</th><th></th></tr></thead>
                 <tbody>{guests.data.map((g) => (
                   <tr key={g.id} className="clickable" onClick={() => { window.location.hash = `#/guests/${g.id}`; }}>
@@ -107,11 +108,11 @@ function GuestList() {
                     <td><GuestFlags g={g} /></td>
                   </tr>
                 ))}</tbody>
-              </table></div>
+              </table></SmartTable>
             )
           ) : (
             !stays.data ? <Loading error={stays.error} /> : !stays.data.rows.length ? <div className="empty-note">No guests match.</div> : (
-              <div className="table-wrap"><table className="data-table">
+              <SmartTable id="guests-2"><table className="data-table">
                 <thead><tr><th>Last name</th><th>First name</th><th>Confirmation</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Status</th><th></th></tr></thead>
                 <tbody>{stays.data.rows.map((r) => (
                   <tr key={r.id} className="clickable" onClick={() => { window.location.hash = `#/guests/${r.guestId}`; }}>
@@ -122,7 +123,7 @@ function GuestList() {
                     <td>{r.isDoNotRent && <span className="pill red">Do not rent</span>}</td>
                   </tr>
                 ))}</tbody>
-              </table></div>
+              </table></SmartTable>
             )
           )}
       </div>
@@ -259,7 +260,7 @@ function GuestProfile({ id }: { id: string | null }) {
         {id && (
           <div className="panel">
             <div className="panel-head"><h2>Stays</h2><span>{data.reservations.length} reservations</span></div>
-            <div className="table-wrap"><table className="data-table compact">
+            <SmartTable id="guests-3"><table className="data-table compact">
               <thead><tr><th>Dates</th><th>Room</th><th>Status</th><th style={{ textAlign: "right" }}>Charges</th><th style={{ textAlign: "right" }}>Balance</th></tr></thead>
               <tbody>
                 {!data.reservations.length && <tr><td colSpan={5} className="muted">No reservations yet.</td></tr>}
@@ -273,7 +274,7 @@ function GuestProfile({ id }: { id: string | null }) {
                   </tr>
                 ))}
               </tbody>
-            </table></div>
+            </table></SmartTable>
           </div>
         )}
         {id && (

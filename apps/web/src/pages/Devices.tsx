@@ -11,6 +11,7 @@ import { api } from "../api";
 import { Field, Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { TestBadge } from "./FrontDesk";
 import { IdCamera, liveCameraOk, type Confirmed, type DecodeReply } from "./IdCamera";
+import { SmartTable } from "../smartTable";
 
 const SUB = [
   { id: "stations", label: "Stations" },
@@ -149,12 +150,12 @@ function EventHistory({ stationId, deviceId, title }: { stationId?: string; devi
     <div className="sheet-form">
       <h2>History · {title}</h2>
       {!ev.data ? <Loading error={ev.error} /> : !ev.data.length ? <p className="muted">Nothing yet.</p> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="devices-1"><table className="data-table compact">
           <thead><tr><th>When</th><th>Device</th><th>Event</th><th>Message</th><th>By</th></tr></thead>
           <tbody>{ev.data.map((e) => (
             <tr key={e.id} className={e.ok ? "" : "row-warn"}><td>{new Date(e.createdAt).toLocaleString()}</td><td>{e.device ?? e.station ?? ""}</td><td>{e.event}</td><td className="wrap">{e.message}</td><td>{e.by ?? "System"}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </div>
   );
@@ -177,7 +178,7 @@ function DevicesList() {
       <div className="panel">
         <div className="panel-head"><div><h2>Devices</h2><span>Hardware OnePMS knows about. Vendor connectors show "Needs vendor" until we have their SDK and approval.</span></div>
           {can("settings.devices") && <button className="btn" onClick={() => setEdit({ kind: "id_scanner", adapter: "keyboard", name: "", stationId: null, manufacturer: "", model: "", serialNumber: "", connection: "usb", address: "", isActive: true })}><Plus size={16} /> Add device</button>}</div>
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="devices-2"><table className="data-table compact">
           <thead><tr><th>Device</th><th>Kind</th><th>Connector</th><th>Make / model</th><th>Station</th><th>Status</th><th>Last error</th><th></th></tr></thead>
           <tbody>{all.map((d: any) => (
             <tr key={d.id} className={d.isActive ? "" : "row-muted"}>
@@ -191,7 +192,7 @@ function DevicesList() {
               </td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </div>
       <Sheet open={!!edit} onClose={() => setEdit(null)}>{edit && <DeviceForm d={edit} cat={cat.data} stations={stations} onDone={() => { setEdit(null); st.reload(); }} />}</Sheet>
       <Sheet open={!!history} onClose={() => setHistory(null)} wide>{history && <EventHistory deviceId={history.id} title={history.name} />}</Sheet>
@@ -362,7 +363,7 @@ function IdScanners({ settings }: { settings: any }) {
   return (
     <div className="panel">
       <div className="panel-head"><div><h2>ID Scanners</h2><span>Scanners are added under Devices. "Last scan" only changes when a real scan arrives; OnePMS can't see keyboard-mode scanners otherwise.</span></div></div>
-      <div className="table-wrap"><table className="data-table compact">
+      <SmartTable id="devices-3"><table className="data-table compact">
         <thead><tr><th>Scanner</th><th>Type</th><th>Station</th><th>Status</th><th></th></tr></thead>
         <tbody>
           {scanners.map((d: any) => (
@@ -377,7 +378,7 @@ function IdScanners({ settings }: { settings: any }) {
           <tr><td><b>Workstation camera</b></td><td>This computer's camera</td><td>This computer</td><td>{off("allowCamera") ? "Turned off" : liveCameraOk() ? "Ready" : "Needs a secure (https) page"}</td>
             <td>{can("settings.devices") && !off("allowCamera") && liveCameraOk() && <button className="btn sm" onClick={() => setTesting({ kind: "camera", facing: "user" })}>Test camera</button>}</td></tr>
         </tbody>
-      </table></div>
+      </table></SmartTable>
       <Sheet open={testing?.kind === "usb"} onClose={() => setTesting(null)}>{testing?.kind === "usb" && <UsbTest device={testing.device} onDone={() => { setTesting(null); st.reload(); }} />}</Sheet>
       {testing?.kind === "camera" && <CameraTest facing={testing.facing} onClose={() => setTesting(null)} />}
     </div>

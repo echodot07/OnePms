@@ -9,6 +9,7 @@ import { api, dollars } from "../api";
 import { Field, Loading, PageHead, Sheet, useDialog, useLoad, useToast } from "../ui";
 import { DirectConnections } from "./OtaDirect";
 import { ChannelLogo } from "./ChannelLogo";
+import { SmartTable } from "../smartTable";
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -46,7 +47,7 @@ export function ChannelManager() {
         {shr.connected ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />} <b>SHR Windsurfer: {shr.connected ? "connected" : "not connected"}</b>{" "}
         <span className="pill">{String(shr.environment).toUpperCase()}</span> {shr.note}
         <div className="muted" style={{ marginTop: 6 }}>
-          Waiting to send: <b>{shr.waiting}</b> · Failed: <b>{shr.failed}</b> · Last sent: {when(shr.lastSentAt)} · Last booking from SHR: {when(shr.lastInboundAt)} · <a href="#/settings/shr">SHR settings, mappings &amp; errors</a>
+          Waiting to send: <b>{shr.waiting}</b> · Failed: <b>{shr.failed}</b> · Last sent: {when(shr.lastSentAt)} · Last booking from SHR: {when(shr.lastInboundAt)} · Full check every 5 min{shr.lastCheckAt ? ` (last ${when(shr.lastCheckAt)})` : shr.connected ? "" : " once SHR is on"} · <a href="#/settings/shr">SHR settings, mappings &amp; errors</a>
         </div>
       </div>
 
@@ -100,25 +101,25 @@ export function ChannelManager() {
         <div className="panel">
           <div className="panel-head"><div><h2>Latest channel bookings</h2><span>Arrive from SHR as reservations automatically.</span></div></div>
           {!data.recent.length ? <div className="empty-note">No channel bookings yet.</div> : (
-            <div className="table-wrap"><table className="data-table compact">
+            <SmartTable id="channelmanager-1"><table className="data-table compact">
               <thead><tr><th>Booked</th><th>Channel</th><th>Guest</th><th>Stay</th><th>Status</th></tr></thead>
               <tbody>{data.recent.map((r: any) => (
                 <tr key={r.id}><td>{when(r.createdAt)}</td><td><span className="ch-inline"><ChannelLogo code={r.channel} size={22} /><span>{CH[r.channel] ?? r.channel}{r.otaConfirmation && <small className="muted" style={{ display: "block" }}>#{r.otaConfirmation}</small>}</span></span></td>
                   <td><a href={`#/reservations/${r.id}`}>{r.guest}</a><small className="muted" style={{ display: "block" }}>{r.conf}</small></td><td>{day(r.arrival)} → {day(r.departure)}</td><td>{pill(STATUS, r.status)}</td></tr>
               ))}</tbody>
-            </table></div>
+            </table></SmartTable>
           )}
         </div>
         <div className="panel">
           <div className="panel-head"><div><h2>Updates sent to SHR</h2><span>Prices, availability and restrictions.</span></div></div>
           {!data.outbound.length ? <div className="empty-note">Nothing sent yet.</div> : (
-            <div className="table-wrap"><table className="data-table compact">
+            <SmartTable id="channelmanager-2"><table className="data-table compact">
               <thead><tr><th>Time</th><th>Update</th><th>Status</th></tr></thead>
               <tbody>{data.outbound.map((m: any) => (
                 <tr key={m.id}><td>{when(m.createdAt)}</td><td>{m.type === "ari_rate" ? "Prices" : m.type === "ari_avail" ? "Availability" : m.type === "ari_restriction" ? "Restrictions" : m.type}</td>
                   <td>{pill(MSG, m.status)}{m.lastError && <small className="muted" style={{ display: "block" }}>{m.lastError}</small>}</td></tr>
               ))}</tbody>
-            </table></div>
+            </table></SmartTable>
           )}
         </div>
       </div>

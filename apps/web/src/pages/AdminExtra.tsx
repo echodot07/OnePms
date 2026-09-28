@@ -10,6 +10,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, Sheet, Switch, useLoad, useMe, useToast } from "../ui";
 import { ListsTab } from "./SettingsRates";
+import { SmartTable } from "../smartTable";
 
 function Panel({ title, sub, children, actions }: { title: ReactNode; sub?: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (
@@ -177,7 +178,7 @@ export function DepartmentCodesTab() {
     <>
       <Panel title="Department (transaction) codes" sub="Every folio line uses one. Room, tax and payment codes are built in; you can add fees."
         actions={can("settings.property") && <button className="btn" onClick={() => setEdit({ code: "", name: "", category: "fee", userPostable: true, defaultAmountCents: null, isActive: true, debitAccountId: d.data.accounts.find((a: any) => a.type === "asset")?.id, creditAccountId: d.data.accounts.find((a: any) => a.type === "revenue")?.id })}><Plus size={16} /> New fee code</button>}>
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="adminextra-1"><table className="data-table compact">
           <thead><tr><th>Code</th><th>Name</th><th>Group</th><th>Staff can post</th><th className="r">Default</th><th>Debit</th><th>Credit</th><th></th></tr></thead>
           <tbody>{d.data.codes.map((c: any) => (
             <tr key={c.id} className={c.isActive ? "" : "row-muted"}>
@@ -187,7 +188,7 @@ export function DepartmentCodesTab() {
               <td>{can("settings.property") && <button className="btn sm" onClick={() => setEdit(c)}>Edit</button>}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </Panel>
       <ListsTab only={["accounting_group"]} note="Groups used to organize department codes on reports." />
       <Sheet open={!!edit} onClose={() => setEdit(null)}>{edit && <CodeForm c={edit} accounts={d.data.accounts} onDone={() => { setEdit(null); d.reload(); }} />}</Sheet>

@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import { Plus, RefreshCw, Users } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, Sheet, useDialog, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const day = (d: string | null | undefined) => (d ? new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
 const short = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" });
@@ -48,7 +49,7 @@ function GroupList() {
         </span>
       </div>
       {!data ? <Loading error={error} /> : !data.length ? <div className="empty-note"><Users className="big" /> No groups yet.</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="groups-1"><table className="data-table compact">
           <thead><tr><th>Group</th><th>Dates</th><th>Company</th><th>Rate</th><th className="num">Held</th><th className="num">Booked</th><th>Pickup</th><th>Cutoff</th><th>Status</th></tr></thead>
           <tbody>{data.map((g) => {
             const pct = g.roomNightsHeld ? Math.round((g.roomNightsPickedUp / g.roomNightsHeld) * 100) : 0;
@@ -62,7 +63,7 @@ function GroupList() {
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
       <Sheet open={creating} wide onClose={() => setCreating(false)}>{creating && <GroupForm onDone={(id) => { setCreating(false); reload(); if (id) setOpen(id); }} />}</Sheet>
       <Sheet open={!!open} wide onClose={() => { setOpen(null); reload(); }}>{open && <GroupDetail id={open} onChanged={reload} />}</Sheet>
@@ -209,13 +210,13 @@ function GroupDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
 
       <h3 style={{ marginTop: 20 }}>Reservations ({data.rooming.length})</h3>
       {!data.rooming.length ? <p className="muted">No one booked yet.</p> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="groups-2"><table className="data-table compact">
           <thead><tr><th>Guest</th><th>Conf #</th><th>Type</th><th>Room</th><th>Stay</th><th>Status</th></tr></thead>
           <tbody>{data.rooming.map((r: any) => (
             <tr key={r.id}><td><a href={`#/reservations/${r.id}`}>{r.guest}</a></td><td className="mono">{r.conf}</td><td>{r.roomType ?? "—"}</td><td>{r.room ?? "—"}</td>
               <td>{day(r.arrival)} → {day(r.departure)}</td><td>{pill(R_STATUS, r.status)}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </div>
   );
@@ -237,7 +238,7 @@ function CompanyList() {
         </span>
       </div>
       {!data ? <Loading error={error} /> : !list.length ? <div className="empty-note">{q ? "No match." : "No company accounts yet."}</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="groups-3"><table className="data-table compact">
           <thead><tr><th>Company</th><th>Contact</th><th>Rate</th><th>Direct bill</th><th className="num">In house</th><th className="num">Upcoming</th><th className="num">Stays</th><th>Status</th></tr></thead>
           <tbody>{list.map((c) => (
             <tr key={c.id} style={{ cursor: "pointer" }} onClick={() => setOpen(c)} className={c.isActive ? "" : "row-muted"}>
@@ -249,7 +250,7 @@ function CompanyList() {
               <td>{c.isActive ? <span className="pill green">Active</span> : <span className="pill">Inactive</span>}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
       <Sheet open={!!open} wide onClose={() => setOpen(null)}>{open && <CompanyForm c={open} onDone={() => { setOpen(null); reload(); }} />}</Sheet>
     </div>
@@ -307,10 +308,10 @@ function CompanyForm({ c, onDone }: { c: any; onDone: () => void }) {
         <>
           <h3 style={{ marginTop: 22 }}>Stays ({detail.data.stays.length})</h3>
           {!detail.data.stays.length ? <p className="muted">None yet.</p> : (
-            <div className="table-wrap"><table className="data-table compact">
+            <SmartTable id="groups-4"><table className="data-table compact">
               <thead><tr><th>Guest</th><th>Conf #</th><th>Stay</th><th>Status</th></tr></thead>
               <tbody>{detail.data.stays.map((r: any) => <tr key={r.id}><td><a href={`#/reservations/${r.id}`}>{r.guest}</a></td><td className="mono">{r.conf}</td><td>{day(r.arrival)} → {day(r.departure)}</td><td>{pill(R_STATUS, r.status)}</td></tr>)}</tbody>
-            </table></div>
+            </table></SmartTable>
           )}
           {detail.data.groups.length > 0 && <>
             <h3 style={{ marginTop: 18 }}>Groups</h3>

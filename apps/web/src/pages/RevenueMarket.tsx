@@ -7,6 +7,7 @@ import { useState } from "react";
 import { MapPin, RefreshCw, Star } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 
@@ -45,7 +46,7 @@ export function MarketPanel({ onChanged }: { onChanged: () => void }) {
       {showSetup && can("settings.property") && <MarketSetup m={m} candidates={data.candidates ?? []} onSave={saveMarket} />}
 
       {!data.setup && data.nights.length > 0 && (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="revenuemarket-1"><table className="data-table compact">
           <thead><tr><th>Night</th><th className="num">You ({data.rateCode} {data.baseRoomType})</th><th className="num">Nearby median</th><th className="num">Lowest – highest</th><th className="num">Hotels</th><th>You vs. market</th><th /></tr></thead>
           <tbody>{data.nights.map((n: any) => {
             const diff = n.ourCents != null && n.medianCents ? Math.round(((n.ourCents - n.medianCents) / n.medianCents) * 100) : null;
@@ -61,12 +62,12 @@ export function MarketPanel({ onChanged }: { onChanged: () => void }) {
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
       {night && (
         <div className="form-section">
           <h3>{day(night.date)}: {night.hotels.length} nearby hotel{night.hotels.length === 1 ? "" : "s"}</h3>
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="revenuemarket-2"><table className="data-table compact">
             <thead><tr><th>Hotel</th><th className="num">Miles</th><th>Stars</th><th>Rating</th><th className="num">Price</th><th /></tr></thead>
             <tbody>{night.hotels.map((h: any) => (
               <tr key={h.token}>
@@ -78,7 +79,7 @@ export function MarketPanel({ onChanged }: { onChanged: () => void }) {
                 <td className="num">{can("settings.property") && <button className="btn sm" title="Leave this hotel out of the comparison" onClick={() => saveMarket({ excludedTokens: [...m.excludedTokens, h.token] }, `${h.name} left out`)}>Don't compare</button>}</td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
           {m.excludedTokens.length > 0 && can("settings.property") && <p className="hint">{m.excludedTokens.length} hotel{m.excludedTokens.length === 1 ? "" : "s"} left out. <a href="#/revenue" onClick={(e) => { e.preventDefault(); saveMarket({ excludedTokens: [] }, "All hotels compared again"); }}>Compare all again</a></p>}
         </div>
       )}

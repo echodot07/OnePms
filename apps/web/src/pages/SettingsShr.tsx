@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { CheckCircle2, Copy, FileCode, Play, Plug, Plus, RefreshCcw, RotateCcw, ShieldCheck, Trash2, TriangleAlert, XCircle } from "lucide-react";
 import { api } from "../api";
 import { Field, Loading, Sheet, Switch, useDialog, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const TABS = [
   { id: "connection", label: "Connection" },
@@ -264,7 +265,7 @@ function MappingsTab({ preset, onDone }: { preset?: { mappingType: string; remot
           <Panel key={t.id} title={t.label} sub={t.id === "room_type" ? "Mapped by OnePMS room type (not by name). One SHR code per room type." : t.id === "rate_plan" ? "Send ARI publishes this rate's prices and restrictions to SHR." : "Values come from Administration → Reservation lists."}
             actions={canEdit ? <button className="btn sm" onClick={() => setEdit({ mappingType: t.id, remoteCode: "", isActive: true, sendAri: true, scope: "", currency: "USD" })}><Plus size={14} /> Add</button> : undefined}>
             {!rows.length ? <div className="empty-note">No {t.label.toLowerCase()} mapped yet.</div> : (
-              <div className="table-wrap"><table className="data-table compact">
+              <SmartTable id="settingsshr-1"><table className="data-table compact">
                 <thead><tr><th>{t.local}</th><th>OnePMS code</th><th>SHR code</th>{t.id === "rate_plan" && <><th>Room type</th><th>Currency</th><th>Send ARI</th></>}<th>Enabled</th><th>Status</th><th /></tr></thead>
                 <tbody>{rows.map((m: any) => {
                   const st = status(m);
@@ -282,7 +283,7 @@ function MappingsTab({ preset, onDone }: { preset?: { mappingType: string; remot
                     </tr>
                   );
                 })}</tbody>
-              </table></div>
+              </table></SmartTable>
             )}
           </Panel>
         );
@@ -343,7 +344,7 @@ function ActivityTab() {
         {data && <span className="muted">{data.counts.queued} waiting · {data.counts.dead} failed</span>}
       </div>
       {!data ? <Loading error={error} /> : !data.rows.length ? <div className="panel"><div className="empty-note">No SHR messages yet.</div></div> : (
-        <div className="panel"><div className="table-wrap"><table className="data-table compact">
+        <div className="panel"><SmartTable id="settingsshr-2"><table className="data-table compact">
           <thead><tr><th>Timestamp</th><th>Direction</th><th>Message type</th><th>Reservation</th><th>Confirmation</th><th>Message ID</th><th>HTTP</th><th>Result</th><th>Retries</th></tr></thead>
           <tbody>{data.rows.map((m: any) => (
             <tr key={m.id} className={can("integration.logs") ? "clickable" : ""} onClick={() => can("integration.logs") && setOpen(m.id)}>
@@ -358,7 +359,7 @@ function ActivityTab() {
               <td>{Math.max(0, m.retryCount - 1)}</td>
             </tr>
           ))}</tbody>
-        </table></div></div>
+        </table></SmartTable></div>
       )}
       <Sheet open={!!open} wide onClose={() => setOpen(null)}>{open && <MessageDetail id={open} onChanged={reload} />}</Sheet>
     </>
@@ -446,7 +447,7 @@ function ErrorsTab() {
         <span className="muted">Nothing is ever assigned to a guessed room, rate or source: fix the mapping, then Retry Processing.</span>
       </div>
       {!data.rows.length ? <div className="panel"><div className="empty-note"><CheckCircle2 /> No {show === "open" ? "open " : ""}errors.</div></div> : (
-        <div className="panel"><div className="table-wrap"><table className="data-table compact">
+        <div className="panel"><SmartTable id="settingsshr-3"><table className="data-table compact">
           <thead><tr><th>Timestamp</th><th>Reservation</th><th>External ID</th><th>SHR code</th><th>Reason</th><th>Raw payload</th><th>Actions</th></tr></thead>
           <tbody>{data.rows.map((e: any) => (
             <tr key={e.id}>
@@ -468,7 +469,7 @@ function ErrorsTab() {
               </span>}</td>
             </tr>
           ))}</tbody>
-        </table></div></div>
+        </table></SmartTable></div>
       )}
       <Sheet open={!!xml} wide onClose={() => setXml(null)}>{xml && <div className="sheet-form"><h2>Raw payload</h2><p className="muted">Passwords and card numbers are masked.</p><Code>{pretty(xml)}</Code></div>}</Sheet>
       <Sheet open={!!map} wide onClose={() => setMap(null)}>{map && <div className="sheet-form"><h2>Create mapping for {map.remoteCode}</h2><MappingsTab preset={map} onDone={() => { setMap(null); reload(); }} /></div>}</Sheet>
@@ -539,10 +540,10 @@ function TestCenterTab() {
             </div>
           ))}
         </div>
-        {!!results.length && <div className="table-wrap"><table className="data-table compact">
+        {!!results.length && <SmartTable id="settingsshr-4"><table className="data-table compact">
           <thead><tr><th>Test</th><th>Result</th><th>Why</th><th /></tr></thead>
           <tbody>{results.map((r: any) => <ResultRow key={r.id} r={r} label={data.catalog.find((t: any) => t.key === r.test)?.label ?? r.test} onDetail={setDetail} />)}</tbody>
-        </table></div>}
+        </table></SmartTable>}
       </Panel>
 
       <Panel title="Test history" sub="Deleting a result never deletes the message log or change history."
@@ -554,7 +555,7 @@ function TestCenterTab() {
         }}><Trash2 size={16} /> Delete Mock Test Data</button> : undefined}>
         {can("integration.config") && <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 20px 0" }}><input type="checkbox" checked={clearHistory} onChange={(e) => setClearHistory(e.target.checked)} /> Also delete the test history below (the Certification checklist keeps its mock results)</label>}
         {!data.runs.length ? <div className="empty-note">No tests yet.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="settingsshr-5"><table className="data-table compact">
             <thead><tr><th>Timestamp</th><th>Test</th><th>Result</th><th>Message ID</th><th>Reservation</th><th>Duration</th><th>Environment</th><th>Failure reason</th><th /></tr></thead>
             <tbody>{data.runs.map((r: any) => (
               <tr key={r.id}>
@@ -573,7 +574,7 @@ function TestCenterTab() {
                 </span></td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </Panel>
       <Sheet open={!!detail} wide onClose={() => setDetail(null)}>{detail && <TestDetail id={detail} />}</Sheet>
@@ -651,7 +652,7 @@ function CertificationTab() {
 
       {[...new Set(data.items.map((i: any) => i.section))].map((sec: any) => (
         <Panel key={sec} title={sec}>
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="settingsshr-6"><table className="data-table compact">
             <thead><tr><th>Test</th><th>Mock</th><th>UAT</th><th>UAT evidence</th><th /></tr></thead>
             <tbody>{data.items.filter((i: any) => i.section === sec).map((i: any) => (
               <tr key={i.key}>
@@ -663,7 +664,7 @@ function CertificationTab() {
                 </span>}</td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         </Panel>
       ))}
 

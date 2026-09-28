@@ -11,6 +11,7 @@ import { Check, Copy, KeyRound, LogOut, Plus, RefreshCw, X } from "lucide-react"
 import { api, dollars, type Me } from "../api";
 import { Field, Loading, Sheet, useDialog, useLoad, useToast } from "../ui";
 import { METHOD, PAY_STATUS } from "./Billing";
+import { SmartTable } from "../smartTable";
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const day = (d: string | null | undefined) => (d ? new Date(d.length === 10 ? d + "T12:00:00" : d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
@@ -34,7 +35,8 @@ function ShownOnce({ title, value, note }: { title: string; value: string; note:
 }
 
 export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
-  const [tab, setTab] = useState<"hotels" | "billing" | "codes" | "activity">("hotels");
+  const [tab, setTab] = useState<"hotels" | "billing" | "support" | "codes" | "activity">("hotels");
+  const open = useLoad<{ open: number }>("/platform/support?status=open");
   return (
     <div style={{ minHeight: "100vh", background: "var(--background)" }}>
       <header className="topbar" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -43,10 +45,11 @@ export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => vo
       </header>
       <main style={{ maxWidth: 1280, margin: "0 auto", padding: "24px 16px" }}>
         <nav className="subnav" aria-label="Super Admin">
-          {([["hotels", "Hotels"], ["billing", "Billing"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}</a>)}
+          {([["hotels", "Hotels"], ["billing", "Billing"], ["support", "Support"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}{id === "support" && !!open.data?.open && <span className="count-badge">{open.data.open}</span>}</a>)}
         </nav>
         {tab === "hotels" && <Hotels />}
         {tab === "billing" && <BillingAdmin />}
+        {tab === "support" && <SupportAdmin onChanged={open.reload} />}
         {tab === "codes" && <AccessCodes />}
         {tab === "activity" && <Activity />}
       </main>
@@ -70,7 +73,7 @@ function Hotels() {
       </div>
       <Panel title="Hotel accounts" sub="One hotel per account. Click a hotel to manage billing, users and access." actions={<button className="btn sm" onClick={reload}><RefreshCw size={14} /> Refresh</button>}>
         {!data.hotels.length ? <div className="empty-note">No hotels yet. Create an access code and send it to your first hotel.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="platform-1"><table className="data-table compact">
             <thead><tr><th>Hotel</th><th>Owner</th><th>Status</th><th>Billing</th><th className="num">Monthly</th><th>Paid through</th><th className="num">Users</th><th className="num">Rooms</th><th>Last sign-in</th><th>Joined</th></tr></thead>
             <tbody>{data.hotels.map((h: any) => (
               <tr key={h.id} style={{ cursor: "pointer" }} onClick={() => setOpen(h.id)}>
@@ -81,7 +84,7 @@ function Hotels() {
                 <td className="num">{h.users}</td><td className="num">{h.rooms}</td><td>{when(h.lastLoginAt)}</td><td>{day(h.createdAt)}</td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </Panel>
       <Sheet open={!!open} wide onClose={() => { setOpen(null); reload(); }}>{open && <HotelDetail id={open} />}</Sheet>
@@ -131,7 +134,7 @@ function HotelDetail({ id }: { id: string }) {
 
       <h3 style={{ marginTop: 20 }}>Users</h3>
       {temp && <ShownOnce title={`Temporary password for ${temp.email}`} value={temp.password} note="Shown once. They sign in with it (plus the emailed code) and must choose a new password." />}
-      <div className="table-wrap"><table className="data-table compact">
+      <SmartTable id="platform-2"><table className="data-table compact">
         <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
         <tbody>{data.users.map((u: any) => (
           <tr key={u.id}>
@@ -150,7 +153,7 @@ function HotelDetail({ id }: { id: string }) {
             </span></td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></SmartTable>
 
       <h3 style={{ marginTop: 20 }}>Super Admin history for this hotel</h3>
       {!data.history.length ? <p className="muted">Nothing yet.</p> : <ul className="plain-list">{data.history.map((a: any) => <li key={a.id}>{when(a.createdAt)} · {a.action.replace("platform.", "").replace(/_/g, " ")}{a.after?.reason ? `: ${a.after.reason}` : ""}</li>)}</ul>}
@@ -212,14 +215,15 @@ function PaymentsTable({ rows, onChange, showHotel }: { rows: any[]; onChange: (
   };
   if (!rows.length) return <div className="empty-note" style={{ padding: 24 }}>No payments yet.</div>;
   return (
-    <div className="table-wrap"><table className="data-table compact">
+    <SmartTable id="platform-3"><table className="data-table compact">
       <thead><tr><th>Date</th>{showHotel && <th>Hotel</th>}<th className="num">Amount</th><th>Paid with</th><th className="num">Months</th><th>Covers</th><th>Status</th><th className="num" /></tr></thead>
       <tbody>{rows.map((p) => (
         <tr key={p.id}>
           <td>{when(p.createdAt)}{p.reportedBy && <small className="muted" style={{ display: "block" }}>by {p.reportedBy}</small>}</td>
           {showHotel && <td><b>{p.hotel}</b></td>}
           <td className="num">{dollars(p.amountCents)}</td>
-          <td>{METHOD[p.method] ?? p.method}{p.reference && <small className="muted" style={{ display: "block" }}>{p.reference}</small>}{p.note && <small className="muted" style={{ display: "block" }}>{p.note}</small>}</td>
+          <td>{METHOD[p.method] ?? p.method}{p.reference && <small className="muted" style={{ display: "block" }}>{p.reference}</small>}{p.note && <small className="muted" style={{ display: "block" }}>{p.note}</small>}
+            {p.hasProof && <a className="proof-link" href={`/api/platform/payments/${p.id}/proof`} target="_blank" rel="noreferrer"><img src={`/api/platform/payments/${p.id}/proof`} alt="Payment screenshot" loading="lazy" />View screenshot</a>}</td>
           <td className="num">{p.months}</td>
           <td>{p.periodFrom ? `${day(p.periodFrom)} – ${day(p.periodTo)}` : "—"}</td>
           <td>{pill(PAY_STATUS, p.status)}{p.rejectReason && <small className="muted" style={{ display: "block" }}>{p.rejectReason}</small>}</td>
@@ -229,7 +233,7 @@ function PaymentsTable({ rows, onChange, showHotel }: { rows: any[]; onChange: (
           </span>}</td>
         </tr>
       ))}</tbody>
-    </table></div>
+    </table></SmartTable>
   );
 }
 
@@ -260,7 +264,7 @@ function RenewalsTable({ hotels }: { hotels: any[] }) {
   const rows = [...hotels].filter((h) => h.billingStatus !== "cancelled").sort((a, b) => (a.paidThrough ?? "9999").localeCompare(b.paidThrough ?? "9999"));
   if (!rows.length) return <div className="empty-note" style={{ padding: 24 }}>No hotels yet.</div>;
   return (
-    <div className="table-wrap"><table className="data-table compact">
+    <SmartTable id="platform-4"><table className="data-table compact">
       <thead><tr><th>Hotel</th><th>Owner</th><th className="num">Monthly</th><th>Paid through</th><th>Left</th><th>Billing</th><th>Account</th></tr></thead>
       <tbody>{rows.map((h) => { const n = left(h.paidThrough); return (
         <tr key={h.id}>
@@ -270,7 +274,7 @@ function RenewalsTable({ hotels }: { hotels: any[] }) {
           <td>{pill(BILLING, h.billingStatus)}</td>
           <td>{h.status === "active" ? <span className="pill green">Active</span> : <span className="pill red" title={h.suspendReason ?? ""}>Suspended</span>}</td>
         </tr>); })}</tbody>
-    </table></div>
+    </table></SmartTable>
   );
 }
 
@@ -345,7 +349,7 @@ function AccessCodes() {
       </Panel>
       <Panel title="Access codes" sub="Revoking a used code suspends the hotel that signed up with it.">
         {!data ? <Loading error={error} /> : !data.length ? <div className="empty-note">No access codes yet.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="platform-5"><table className="data-table compact">
             <thead><tr><th>Code</th><th>For</th><th>Email</th><th className="num">Monthly</th><th>Status</th><th>Hotel</th><th>Expires</th><th>Created</th><th /></tr></thead>
             <tbody>{data.map((c) => (
               <tr key={c.id}>
@@ -360,7 +364,7 @@ function AccessCodes() {
                 }}>Revoke</button>}</td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </Panel>
     </>
@@ -373,14 +377,65 @@ function Activity() {
   return (
     <Panel title="Super Admin activity" sub="Every access code, suspension, password reset and billing change.">
       {!data ? <Loading error={error} /> : !data.length ? <div className="empty-note">Nothing yet.</div> : (
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="platform-6"><table className="data-table compact">
           <thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Details</th></tr></thead>
           <tbody>{data.map((a) => (
             <tr key={a.id}><td>{when(a.createdAt)}</td><td>{a.actor ?? "—"}</td><td>{a.action.replace("platform.", "").replace(/_/g, " ")}</td>
               <td className="wrap" style={{ maxWidth: 480 }}><small className="muted">{a.after ? Object.entries(a.after).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ") : ""}</small></td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       )}
     </Panel>
+  );
+}
+
+// ================================================================ Support
+const TOPIC_LABEL: Record<string, string> = { question: "Question", problem: "Something isn't working", billing: "Billing", feature: "Idea", other: "Other" };
+const SUPPORT_STATUS: Record<string, [string, string]> = { open: ["Open", "orange"], answered: ["Answered", "green"], closed: ["Closed", ""] };
+
+/** Requests from hotel staff: read, reply by email, then mark answered or closed. */
+function SupportAdmin({ onChanged }: { onChanged: () => void }) {
+  const [status, setStatus] = useState("open");
+  const { data, error, reload } = useLoad<{ open: number; rows: any[] }>(`/platform/support?status=${status}`);
+  const toast = useToast();
+  const dialog = useDialog();
+  const update = async (r: any, patch: object, msg: string) => {
+    try { await api("PATCH", `/platform/support/${r.id}`, patch); toast(msg); reload(); onChanged(); } catch (e: any) { toast(e.message, "error"); }
+  };
+  const note = async (r: any) => {
+    const t = await dialog.ask({ title: "Note for the hotel", message: "Shown to them next to their request (for example what you did). Reply by email as usual.", input: { multiline: true, required: false }, ok: "Save note" });
+    if (t !== null) update(r, { adminNote: t || null, status: r.status === "open" ? "answered" : r.status }, "Note saved");
+  };
+  return (
+    <div className="panel">
+      <div className="panel-head"><div><h2>Support requests</h2><span>{data ? `${data.open} open` : "…"} · you also get each one by email.</span></div>
+        <div className="seg">{[["open", "Open"], ["answered", "Answered"], ["closed", "Closed"], ["all", "All"]].map(([k, l]) => <button key={k} className={status === k ? "active" : ""} onClick={() => setStatus(k!)}>{l}</button>)}</div>
+      </div>
+      {!data ? <Loading error={error} /> : !data.rows.length ? <div className="empty-note">No {status === "all" ? "" : status} requests.</div> : (
+        <SmartTable id="platform-support" placeholder="Search name, hotel, message">
+          <table className="data-table compact">
+            <thead><tr><th>Sent</th><th>From</th><th>Hotel</th><th>Topic</th><th>Message</th><th>Status</th><th data-nosort /></tr></thead>
+            <tbody>{data.rows.map((r) => (
+              <tr key={r.id}>
+                <td data-sort={r.createdAt}>{new Date(r.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td>
+                <td><b>{r.firstName} {r.lastName}</b><a style={{ display: "block" }} href={`mailto:${r.email}?subject=${encodeURIComponent("OnePMS support")}`}>{r.email}</a>{r.phone && <small className="muted" style={{ display: "block" }}>{r.phone}</small>}</td>
+                <td>{r.hotel ?? "—"}{r.hotelCode && <small className="muted" style={{ display: "block" }}>{r.hotelCode}</small>}</td>
+                <td>{TOPIC_LABEL[r.topic] ?? r.topic}</td>
+                <td className="cell-wrap" style={{ maxWidth: 420 }}>{r.reason}
+                  {r.hasScreenshot && <a className="proof-link" href={`/api/support/${r.id}/screenshot`} target="_blank" rel="noreferrer"><img src={`/api/support/${r.id}/screenshot`} alt="Screenshot" loading="lazy" />Open screenshot</a>}
+                  {r.adminNote && <small className="muted" style={{ display: "block", marginTop: 4 }}>Your note: {r.adminNote}</small>}</td>
+                <td><span className={`pill ${SUPPORT_STATUS[r.status]?.[1] ?? ""}`}>{SUPPORT_STATUS[r.status]?.[0] ?? r.status}</span></td>
+                <td className="num"><span className="row-actions">
+                  <button className="btn sm" onClick={() => note(r)}>Note</button>
+                  {r.status === "open" && <button className="btn sm primary" onClick={() => update(r, { status: "answered" }, "Marked answered")}><Check size={14} /> Answered</button>}
+                  {r.status !== "closed" ? <button className="btn sm" onClick={() => update(r, { status: "closed" }, "Closed")}>Close</button>
+                    : <button className="btn sm" onClick={() => update(r, { status: "open" }, "Reopened")}>Reopen</button>}
+                </span></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </SmartTable>
+      )}
+    </div>
   );
 }

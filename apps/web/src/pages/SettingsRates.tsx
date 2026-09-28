@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, Sheet, useLoad, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const UNIT = { night: { label: "per night", days: 1 }, week: { label: "per week", days: 7 }, month: { label: "per month (30 nights)", days: 30 } } as const;
 type Unit = keyof typeof UNIT;
@@ -23,7 +24,7 @@ export function RatesTab() {
           <div><h2>Rate codes</h2><span>New reservations pick the rate automatically by number of nights. Expedia and Booking.com rates follow your nightly, weekly and monthly rates: change yours and theirs change too (sent to the CRS).</span></div>
           <button className="btn" onClick={() => setEdit({ code: "", name: "", autoSelect: false, minNights: 1, maxNights: null, priceUnit: "night", sortOrder: plans.data!.length + 1, isActive: true, prices: {} })}><Plus size={16} /> New rate code</button>
         </div>
-        <div className="table-wrap"><table className="data-table">
+        <SmartTable id="settingsrates-1"><table className="data-table">
           <thead><tr><th>Code</th><th>Name</th><th>Stay length</th>{activeTypes.map((t) => <th key={t.id}>{t.code}</th>)}<th></th></tr></thead>
           <tbody>{plans.data.map((p) => (
             <tr key={p.id} className={p.isActive ? "" : "row-muted"}>
@@ -38,7 +39,7 @@ export function RatesTab() {
               <td><button className="btn sm" onClick={() => setEdit(p)}>Edit</button></td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </div>
       <p className="hint">Prices apply to new bookings and to re-rated nights. Existing reservations keep the price they were booked at.</p>
       <Sheet open={!!edit} onClose={() => setEdit(null)} wide>
@@ -180,7 +181,7 @@ export function ListsTab({ only, note }: { only?: string[]; note?: string } = {}
       </div>
       <div className="panel">
         <div className="panel-head"><div><h2>{data.lists[list]}</h2><span>{note ?? "Shown in the reservation screen drop-downs."} Codes can't change once used; hide an option instead.</span></div></div>
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settingsrates-2"><table className="data-table compact">
           <thead><tr><th>Code</th><th>Label</th><th>Shown</th></tr></thead>
           <tbody>{rows.map((v) => (
             <tr key={v.id} className={v.isActive ? "" : "row-muted"}>
@@ -189,7 +190,7 @@ export function ListsTab({ only, note }: { only?: string[]; note?: string } = {}
               <td><input type="checkbox" checked={v.isActive} onChange={(e) => patch(v.id, { isActive: e.target.checked }, e.target.checked ? "Shown" : "Hidden")} /></td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
         <form className="panel-body" style={{ display: "flex", gap: 8, flexWrap: "wrap" }} onSubmit={async (e) => {
           e.preventDefault();
           try { await api("POST", "/lookups", { list, ...adding }); toast("Added"); setAdding({ code: "", label: "" }); reload(); } catch (err: any) { toast(err.message, "error"); }

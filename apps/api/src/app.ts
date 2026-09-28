@@ -37,6 +37,7 @@ import { shift4Routes } from "./routes/shift4.js";
 import { shift4SandboxRoutes } from "./routes/shift4Sandbox.js";
 import { platformRoutes } from "./routes/platform.js";
 import { billingRoutes } from "./routes/billing.js";
+import { supportRoutes } from "./routes/support.js";
 import { groupRoutes } from "./routes/groups.js";
 import { websiteRoutes } from "./routes/website.js";
 import { revenueRoutes } from "./routes/revenue.js";
@@ -157,6 +158,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(authRoutes(ctx), { prefix: "/api" });
   await app.register(platformRoutes(ctx), { prefix: "/api" });
   await app.register(billingRoutes(ctx), { prefix: "/api" });
+  await app.register(supportRoutes(ctx), { prefix: "/api" });
   await app.register(groupRoutes(ctx), { prefix: "/api" });
   await app.register(websiteRoutes(ctx, opts.shift4SandboxTransport), { prefix: "/api" });
   await app.register(revenueRoutes(ctx, opts.marketFetch), { prefix: "/api" });

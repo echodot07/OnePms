@@ -247,3 +247,19 @@ export const integrationCertificationResults = pgTable(
   },
   (t) => [uniqueIndex("integration_cert_uq").on(t.propertyId, t.integrationId, t.environment, t.testKey)],
 );
+
+/**
+ * What OnePMS last queued for SHR, night by night (availability, prices,
+ * restrictions). Every 5 minutes the current numbers are compared with this
+ * and anything different is queued again, so SHR can't drift out of step.
+ */
+export const crsSyncState = pgTable("crs_sync_state", {
+  propertyId: uuid("property_id").primaryKey().references(() => properties.id),
+  /** First night of the snapshot arrays. */
+  startDate: text("start_date").notNull(),
+  /** { "avail:<roomTypeId>": [..per night..], "rate:<planId>:<roomTypeId>": [...], "restr:<roomTypeId>": [...] } */
+  snapshot: jsonb("snapshot").notNull().default({}),
+  checkedAt: tstz("checked_at").notNull(),
+  lastQueuedAt: tstz("last_queued_at"),
+  lastQueued: integer("last_queued").notNull().default(0),
+});

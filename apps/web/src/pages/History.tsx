@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Loading, PageHead, useLoad } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const LABELS: Record<string, string> = {
   "setup.owner_created": "Owner account created",
@@ -84,7 +85,7 @@ export function History() {
           <h2>Latest {rows.length}</h2>
           <label className="check" style={{ margin: 0 }}><input type="checkbox" checked={showLogins} onChange={(e) => setShowLogins(e.target.checked)} /> Show sign-ins</label>
         </div>
-        <div className="table-wrap"><table className="data-table">
+        <SmartTable id="history-1"><table className="data-table">
           <thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
           <tbody>{rows.map((e) => (
             <tr key={e.seq} className={e.action === "auth.login_failed" ? "row-warn" : ""}>
@@ -94,7 +95,7 @@ export function History() {
               <td className="cell-details">{summarize(e)}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </div>
     </>
   );

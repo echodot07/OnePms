@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
   Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, SlidersHorizontal, Sparkles, Sun, Upload, Users, UsersRound, Wrench, TrendingUp,
-  PanelLeftClose, PanelLeftOpen, Wallet,
+  LifeBuoy, PanelLeftClose, PanelLeftOpen, Wallet,
 } from "lucide-react";
 import { api, dollars, longDate, type Me } from "./api";
 import { Field, MeCtx, useLoad, useMe, useToast } from "./ui";
@@ -31,18 +31,19 @@ import { Dashboard } from "./pages/Dashboard";
 import { Settlement } from "./pages/Settlement";
 import { PhoneCapture } from "./pages/PhoneCapture";
 import { StationPicker } from "./pages/FrontDesk";
+import { Support } from "./pages/Support";
 
 type NavItem = { id: string; label: string; ico: ComponentType<{ size?: number; strokeWidth?: number }>; perm?: string; ready?: boolean; group?: string };
 
 const NAV: NavItem[] = [
-  { id: "dashboard", label: "Dashboard", ico: LayoutDashboard, ready: true },
+  { id: "dashboard", label: "Dashboard", ico: LayoutDashboard, ready: true, group: "Front desk" },
   { id: "reservations", label: "Reservations", ico: CalendarDays, ready: true, perm: "reservation.view" },
   { id: "guests", label: "Guests", ico: Users, ready: true, perm: "guest.view" },
   { id: "rooms", label: "Room Rack", ico: BedDouble, ready: true },
   { id: "availability", label: "Availability", ico: CalendarRange, ready: true, perm: "rate.view" },
   { id: "rates", label: "Rates & Restrictions", ico: BadgeDollarSign, ready: true, perm: "rate.view" },
   { id: "folios", label: "Folios & Payments", ico: Receipt, ready: true, perm: "folio.view" },
-  { id: "channels", label: "Channel Manager", ico: RefreshCcw, ready: true, perm: "rate.view" },
+  { id: "channels", label: "Channel Manager", ico: RefreshCcw, ready: true, perm: "rate.view", group: "Sales" },
   { id: "revenue", label: "Revenue", ico: TrendingUp, ready: true, perm: "rate.view" },
   { id: "groups", label: "Groups & Companies", ico: UsersRound, ready: true, perm: "reservation.view" },
   { id: "housekeeping", label: "Housekeeping", ico: Sparkles, group: "Operations", ready: true, perm: "housekeeping.view" },
@@ -53,6 +54,7 @@ const NAV: NavItem[] = [
   { id: "import", label: "Jonas Import", ico: Upload, ready: true, perm: "data.import" },
   { id: "settings", label: "Administration", ico: SettingsIcon, ready: true },
   { id: "history", label: "Change History", ico: ScrollText, ready: true, perm: "audit_log.view" },
+  { id: "support", label: "Support", ico: LifeBuoy, ready: true, group: "Help" },
 ];
 
 function useHashRoute() {
@@ -227,6 +229,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "settlement" && can("settlement.view") && <Settlement tab={sub} />}
           {section === "settings" && <Settings tab={sub} />}
           {section === "history" && can("audit_log.view") && <History />}
+          {section === "support" && <Support />}
           {item && !item.ready && <ComingSoon label={item.label} />}
           {!item && <ComingSoon label="Page not found" />}
         </div>
@@ -235,8 +238,8 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-/** Always in the menu: the start page, and Administration (where everything else is set up). */
-const LOCKED = new Set(["dashboard", "settings"]);
+/** Always in the menu: the start page, Administration (where everything else is set up) and Support. */
+const LOCKED = new Set(["dashboard", "settings", "support"]);
 const groupOf = (items: NavItem[], n: NavItem) => {
   let g: string | undefined;
   for (const x of items) { if (x.group) g = x.group; if (x === n) break; }

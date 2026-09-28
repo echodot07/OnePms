@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { BadgeDollarSign, ChartColumn, ConciergeBell, Plus, Settings as SettingsIcon, ShieldCheck, Sparkles, Trash2, Wallet } from "lucide-react";
 import { api } from "../api";
 import { Field, Loading, PageHead, Sheet, Switch, useDialog, useLoad, useMe, useToast } from "../ui";
 import { ListsTab, RatesTab } from "./SettingsRates";
@@ -12,6 +12,7 @@ import { BillingTab } from "./Billing";
 import { WebsiteTab } from "./SettingsWebsite";
 import { Shift4Page } from "./SettingsShift4";
 import { AccountingOptionsTab, CreditCardTab, DefaultsTab, DepartmentCodesTab, HousekeepingAdminTab, LoyaltyTab, NightAuditSettingsTab } from "./AdminExtra";
+import { SmartTable } from "../smartTable";
 
 type Tab = { id: string; label: string; perm?: string; group: string; note?: string };
 
@@ -19,29 +20,29 @@ type Tab = { id: string; label: string; perm?: string; group: string; note?: str
 const TABS: Tab[] = [
   { id: "hotel", label: "Hotel information", perm: "settings.property", group: "Property" },
   { id: "defaults", label: "Default settings", perm: "settings.property", group: "Property" },
-  { id: "cards", label: "Credit card settings", perm: "settings.property", group: "Property" },
   { id: "night-audit", label: "Night audit settings", perm: "settings.property", group: "Property" },
-  { id: "documents", label: "Documents & signatures", perm: "document.templates", group: "Property" },
+  { id: "housekeeping", label: "Housekeeping", perm: "settings.property", group: "Property" },
   { id: "website", label: "Website & booking engine", perm: "settings.property", group: "Property", note: "Your hotel's public page, photos, and direct online booking" },
-  { id: "staff", label: "Users", perm: "settings.users", group: "Security" },
-  { id: "roles", label: "Security roles", perm: "settings.users", group: "Security" },
-  { id: "email", label: "Email configuration", perm: "settings.property", group: "Messages" },
-  { id: "messages", label: "Message templates", perm: "document.templates", group: "Messages" },
-  { id: "shr", label: "SHR Windsurfer (HTNG)", perm: "integration.view", group: "Integrations", note: "Connection, mappings, activity, errors, mock test center and certification" },
-  { id: "shift4", label: "Shift4 (card payments)", perm: "shift4.view", group: "Integrations", note: "Connection, devices, payments, activity, errors, test center and certification" },
-  { id: "loyalty", label: "Loyalty & ARC partners", perm: "settings.property", group: "Central reservations" },
-  { id: "devices", label: "Local devices", perm: "settings.devices", group: "Interfaces", note: "Stations, devices, keys, signatures, ID scanning, call accounting" },
-  { id: "taxes", label: "Tax codes", perm: "settings.tax", group: "Accounting" },
-  { id: "departments", label: "Department codes", perm: "settings.property", group: "Accounting" },
-  { id: "accounting", label: "Taxes, shift close & fiscal", perm: "settings.property", group: "Accounting" },
-  { id: "housekeeping", label: "Housekeeping", perm: "settings.property", group: "Housekeeping" },
-  { id: "lists", label: "Reservation lists", perm: "settings.property", group: "Reservations" },
-  { id: "rates", label: "Rates", perm: "rate.edit", group: "Reservations" },
-  { id: "room-types", label: "Room types", perm: "settings.rooms", group: "Rooms" },
-  { id: "rooms", label: "Rooms", perm: "settings.rooms", group: "Rooms" },
-  { id: "room-lists", label: "Room classes & features", perm: "settings.property", group: "Rooms" },
-  { id: "billing", label: "OnePMS subscription", perm: "settings.property", group: "You", note: "Paid through, how to pay (cash, Cash App, Venmo, Zelle) and renewals" },
-  { id: "account", label: "My account", group: "You" },
+  { id: "room-types", label: "Room types", perm: "settings.rooms", group: "Rooms & rates" },
+  { id: "rooms", label: "Rooms", perm: "settings.rooms", group: "Rooms & rates" },
+  { id: "room-lists", label: "Room classes & features", perm: "settings.property", group: "Rooms & rates" },
+  { id: "rates", label: "Rates", perm: "rate.edit", group: "Rooms & rates" },
+  { id: "lists", label: "Reservation lists", perm: "settings.property", group: "Rooms & rates" },
+  { id: "cards", label: "Credit card settings", perm: "settings.property", group: "Money & taxes" },
+  { id: "taxes", label: "Tax codes", perm: "settings.tax", group: "Money & taxes" },
+  { id: "departments", label: "Department codes", perm: "settings.property", group: "Money & taxes" },
+  { id: "accounting", label: "Taxes, shift close & fiscal", perm: "settings.property", group: "Money & taxes" },
+  { id: "staff", label: "Users", perm: "settings.users", group: "Staff & security" },
+  { id: "roles", label: "Security roles", perm: "settings.users", group: "Staff & security" },
+  { id: "email", label: "Email configuration", perm: "settings.property", group: "Guest messages & documents" },
+  { id: "messages", label: "Message templates", perm: "document.templates", group: "Guest messages & documents" },
+  { id: "documents", label: "Documents & signatures", perm: "document.templates", group: "Guest messages & documents" },
+  { id: "shr", label: "SHR Windsurfer (HTNG)", perm: "integration.view", group: "Connections", note: "Connection, mappings, activity, errors, mock test center and certification" },
+  { id: "shift4", label: "Shift4 (card payments)", perm: "shift4.view", group: "Connections", note: "Connection, devices, payments, activity, errors, test center and certification" },
+  { id: "loyalty", label: "Loyalty & ARC partners", perm: "settings.property", group: "Connections" },
+  { id: "devices", label: "Local devices", perm: "settings.devices", group: "Connections", note: "Stations, devices, keys, signatures, ID scanning, call accounting" },
+  { id: "billing", label: "OnePMS subscription", perm: "settings.property", group: "Your account", note: "Paid through, how to pay (cash, Cash App, Venmo, Zelle) and renewals" },
+  { id: "account", label: "My account", group: "Your account" },
 ];
 
 const RESERVATION_LISTS = ["source", "market", "vip", "hold_type", "payment_type", "phone_type", "id_type", "cancel_reason", "denial_reason", "group_booking_method",
@@ -247,7 +248,7 @@ function TaxesTab() {
     <>
       <Panel title={`Room taxes · ${total.toFixed(3)}% total today`} sub="To change a rate, add a new version with a start date. Stays before that date keep the old rate."
         actions={<button className="btn" onClick={() => setEditing({ mode: "new" })}><Plus size={16} /> New tax</button>}>
-        <div className="table-wrap"><table className="data-table">
+        <SmartTable id="settings-1"><table className="data-table">
           <thead><tr><th>Code</th><th>Name</th><th>Rate</th><th>Long stay</th><th>From</th><th>To</th><th></th></tr></thead>
           <tbody>
             {codes.map((code) => data.filter((t) => t.code === code).map((t, i) => {
@@ -265,7 +266,7 @@ function TaxesTab() {
               );
             }))}
           </tbody>
-        </table></div>
+        </table></SmartTable>
       </Panel>
       <Sheet open={!!editing} onClose={() => setEditing(null)}>
         {editing && <TaxForm {...editing} onDone={() => { setEditing(null); reload(); }} />}
@@ -332,7 +333,7 @@ function RoomTypesTab() {
     <>
       <Panel title="Room types" sub="Codes must match the SHR room mapping."
         actions={<button className="btn" onClick={() => setEdit({ code: "", name: "", maxOccupancy: 2, isAccessible: false, sortOrder: data.length + 1, isActive: true })}><Plus size={16} /> New room type</button>}>
-        <div className="table-wrap"><table className="data-table">
+        <SmartTable id="settings-2"><table className="data-table">
           <thead><tr><th>Code</th><th>Name</th><th>Rooms</th><th>Max guests</th><th>Accessible</th><th>Status</th><th></th></tr></thead>
           <tbody>{data.map((t) => (
             <tr key={t.id} className={t.isActive ? "" : "row-muted"}>
@@ -341,7 +342,7 @@ function RoomTypesTab() {
               <td><button className="btn sm" onClick={() => setEdit(t)}>Edit</button></td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </Panel>
       <Sheet open={!!edit} onClose={() => setEdit(null)}>{edit && <RoomTypeForm t={edit} onDone={() => { setEdit(null); reload(); }} />}</Sheet>
     </>
@@ -439,7 +440,7 @@ function RoomsTab() {
             <button className="btn sm" onClick={() => setPicked(new Set())}>Clear</button>
           </div>
         )}
-        <div className="table-wrap"><table className="data-table compact rooms-table">
+        <SmartTable id="settings-rooms" searchable={false}><table className="data-table compact rooms-table">
           <thead><tr>
             {canEdit && <th style={{ width: 36 }}><input type="checkbox" aria-label="Select all shown" checked={list.length > 0 && list.every((r) => picked.has(r.id))} onChange={(e) => setPicked(e.target.checked ? new Set(list.map((r) => r.id)) : new Set())} /></th>}
             <th>Room</th><th>Type</th><th>Floor</th><th>Notes</th><th>Status</th><th>Availability</th><th className="num">Actions</th>
@@ -465,7 +466,7 @@ function RoomsTab() {
               </div></td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </Panel>
       <Sheet open={!!edit} onClose={() => setEdit(null)}>
         {edit && <RoomForm r={edit} types={types.data} onDone={() => { setEdit(null); rooms.reload(); types.reload(); }} />}
@@ -569,7 +570,7 @@ function StaffTab() {
   return (
     <>
       <Panel title="Staff accounts" actions={<button className="btn" onClick={() => setEdit({ email: "", displayName: "", roleId: roles.data!.find((r) => r.name === "Front Desk")?.id ?? roles.data![0]?.id, password: "" })}><Plus size={16} /> Add staff</button>}>
-        <div className="table-wrap"><table className="data-table">
+        <SmartTable id="settings-4"><table className="data-table">
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Two-factor</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
           <tbody>{users.data.map((u) => (
             <tr key={u.id} className={u.isActive ? "" : "row-muted"}>
@@ -581,7 +582,7 @@ function StaffTab() {
               <td><button className="btn sm" onClick={() => setEdit({ ...u, password: "" })}>Edit</button></td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </Panel>
       <Sheet open={!!edit} onClose={() => setEdit(null)}>
         {edit && <StaffForm u={edit} roles={roles.data} self={edit.id === me.user.id} onDone={() => { setEdit(null); users.reload(); }} />}
@@ -666,27 +667,55 @@ function RolesTab() {
           <button className="btn sm" disabled={busy}>Add</button>
         </form>
       </Panel>
-      <Panel title={role.name} sub={role.locked ? "The Owner role always has every permission, so you can never be locked out." : "⚠ = needs manager sign-off when used."}
+      <Panel title={role.name} sub={role.locked ? "The Owner role always has every permission, so you can never be locked out." : "Tick what this role may do. \"Manager OK\" = a manager approves each time it's used."}
         actions={!role.locked && <button className="btn primary" disabled={!dirty || busy} onClick={async () => {
           if (await save("PUT", `/roles/${role.id}/permissions`, { codes: [...sel] }, `${role.name} permissions saved`)) roles.reload();
         }}>Save</button>}>
         <div className="perm-grid">
-          {Object.entries(groups).map(([g, list]) => (
-            <div key={g} className="perm-group">
-              <h4>{g.replace("_", " ")}</h4>
-              {list.map((p) => (
-                <label key={p.code} className="check">
-                  <input type="checkbox" disabled={role.locked} checked={role.locked || sel.has(p.code)}
-                    onChange={(e) => { const n = new Set(sel); e.target.checked ? n.add(p.code) : n.delete(p.code); setSel(n); }} />
-                  {p.description}{p.requiresApproval && <span title="Needs manager approval"> ⚠</span>}
-                </label>
-              ))}
-            </div>
-          ))}
+          {permCategories(groups).map((c) => {
+            const on = c.list.filter((p) => role.locked || sel.has(p.code)).length;
+            const setAll = (yes: boolean) => { const n = new Set(sel); c.list.forEach((p) => (yes ? n.add(p.code) : n.delete(p.code))); setSel(n); };
+            return (
+              <section key={c.key} className={`perm-card tone-${c.tone}`}>
+                <header>
+                  <span className="perm-ico"><c.ico size={18} strokeWidth={1.9} /></span>
+                  <div><h4>{c.label}</h4><small>{on} of {c.list.length} allowed</small></div>
+                  {!role.locked && <span className="perm-all"><button type="button" onClick={() => setAll(true)}>All</button><button type="button" onClick={() => setAll(false)}>None</button></span>}
+                </header>
+                <div className="perm-items">
+                  {c.list.map((p) => (
+                    <label key={p.code} className={`perm-item ${role.locked || sel.has(p.code) ? "on" : ""}`}>
+                      <input type="checkbox" disabled={role.locked} checked={role.locked || sel.has(p.code)}
+                        onChange={(e) => { const n = new Set(sel); e.target.checked ? n.add(p.code) : n.delete(p.code); setSel(n); }} />
+                      <span>{p.description}</span>
+                      {p.requiresApproval && <span className="perm-flag" title="Needs a manager to approve each time it's used">Manager OK</span>}
+                    </label>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
         </div>
       </Panel>
     </div>
   );
+}
+
+/** Permissions grouped the way a hotel thinks about them. */
+const PERM_CATEGORIES = [
+  { key: "front", label: "Front desk", ico: ConciergeBell, tone: "blue", prefixes: ["dashboard", "reservation", "guest", "room", "key", "document"] },
+  { key: "money", label: "Payments & cash", ico: Wallet, tone: "green", prefixes: ["folio", "payment", "cash", "discount", "settlement"] },
+  { key: "rates", label: "Rates & channels", ico: BadgeDollarSign, tone: "purple", prefixes: ["rate", "channel", "integration"] },
+  { key: "ops", label: "Housekeeping & night audit", ico: Sparkles, tone: "orange", prefixes: ["housekeeping", "maintenance", "night_audit"] },
+  { key: "records", label: "Reports & records", ico: ChartColumn, tone: "teal", prefixes: ["report", "audit_log", "data"] },
+  { key: "admin", label: "Administration", ico: SettingsIcon, tone: "slate", prefixes: ["settings", "user", "role"] },
+] as const;
+function permCategories(groups: Record<string, any[]>) {
+  const used = new Set<string>();
+  const out = PERM_CATEGORIES.map((c) => ({ ...c, list: c.prefixes.flatMap((p) => { used.add(p); return groups[p] ?? []; }) as any[] }));
+  const rest = Object.entries(groups).filter(([g]) => !used.has(g)).flatMap(([, l]) => l);
+  if (rest.length) out.push({ key: "other", label: "Other", ico: ShieldCheck, tone: "slate", prefixes: [], list: rest } as any);
+  return out.filter((c) => c.list.length);
 }
 
 // ================================================================ Account

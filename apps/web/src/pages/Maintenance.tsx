@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import { api, dollars } from "../api";
 import { Field, Loading, PageHead, Sheet, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const CATS: [string, string][] = [["hvac", "Heating / AC"], ["plumbing", "Plumbing"], ["electrical", "Electrical"], ["appliance", "Appliance"], ["furniture", "Furniture"], ["tv_internet", "TV / Internet"], ["door_lock", "Door / lock"], ["pest", "Pest"], ["other", "Other"]];
 const PRI: Record<string, string> = { urgent: "red", normal: "orange", low: "" };
@@ -21,7 +22,7 @@ export function Maintenance() {
       <div className="subnav">{(["open", "done", "all"] as const).map((v) => <button key={v} className={view === v ? "active" : ""} onClick={() => setView(v)}>{v === "open" ? "Open" : v === "done" ? "Finished" : "All"}</button>)}</div>
       <div className="panel">
         {!data.tickets.length ? <div className="empty-note">No work orders here.</div> : (
-          <div className="table-wrap"><table className="data-table">
+          <SmartTable id="maintenance-1"><table className="data-table">
             <thead><tr><th>Room / place</th><th>Problem</th><th>Priority</th><th>Assigned</th><th>Status</th><th>Out of order</th><th>Reported</th></tr></thead>
             <tbody>{data.tickets.map((t: any) => (
               <tr key={t.id} className="clickable" onClick={() => setEdit(t)}>
@@ -34,7 +35,7 @@ export function Maintenance() {
                 <td><small className="muted">{new Date(t.createdAt).toLocaleDateString()} · {t.reporterName}</small></td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </div>
       <Sheet open={!!edit} onClose={() => setEdit(null)}>

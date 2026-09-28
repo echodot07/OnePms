@@ -2,10 +2,12 @@
  * OnePMS platform (Super Admin): access codes that let a new hotel sign up.
  * The code itself is shown once when created; only its SHA-256 is stored.
  */
-import { bigint, check, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, check, customType, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createdAt, id, tstz } from "./common.js";
-import { organizations, users } from "./org.js";
+import { organizations, properties, users } from "./org.js";
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 
 export const accessCodes = pgTable("platform_access_codes", {
   id: id(),
@@ -58,6 +60,9 @@ export const platformPayments = pgTable("platform_payments", {
   confirmedBy: uuid("confirmed_by").references(() => users.id),
   confirmedAt: tstz("confirmed_at"),
   rejectReason: text("reject_reason"),
+  /** Screenshot of the Cash App / Venmo / Zelle payment, sent by the hotel (JPEG/PNG/WebP, up to 5 MB). */
+  proofImage: bytea("proof_image"),
+  proofContentType: text("proof_content_type"),
   createdAt: createdAt(),
 }, (t) => [
   index("platform_payments_org_idx").on(t.organizationId, t.createdAt),
@@ -73,3 +78,33 @@ export const platformSettings = pgTable("platform_settings", {
   data: jsonb("data").notNull().default({}),
   updatedAt: tstz("updated_at"),
 });
+
+/** "Contact support" messages from hotel staff to the OnePMS operator. */
+export const supportRequests = pgTable("support_requests", {
+  id: id(),
+  organizationId: uuid("organization_id").references(() => organizations.id),
+  propertyId: uuid("property_id").references(() => properties.id),
+  userId: uuid("user_id").references(() => users.id),
+  firstName: text("first_name").notNull(),
+  lastName: text("last_name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  /** question | problem | billing | feature | other */
+  topic: text("topic").notNull().default("question"),
+  reason: text("reason").notNull(),
+  /** The screen they were on when they wrote. */
+  page: text("page"),
+  screenshot: bytea("screenshot"),
+  screenshotContentType: text("screenshot_content_type"),
+  /** open | answered | closed */
+  status: text("status").notNull().default("open"),
+  adminNote: text("admin_note"),
+  handledBy: uuid("handled_by").references(() => users.id),
+  handledAt: tstz("handled_at"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("support_requests_status_idx").on(t.status, t.createdAt),
+  index("support_requests_org_idx").on(t.organizationId, t.createdAt),
+  check("support_requests_status_ck", sql`${t.status} in ('open','answered','closed')`),
+  check("support_requests_topic_ck", sql`${t.topic} in ('question','problem','billing','feature','other')`),
+]);

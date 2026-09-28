@@ -6,6 +6,7 @@ import { useState } from "react";
 import { BadgePercent, FileSpreadsheet } from "lucide-react";
 import { api, dollars, downloadJonasCsv, jonasMoney } from "../api";
 import { Loading, useLoad, useMe, useToast } from "../ui";
+import { SmartTable } from "../smartTable";
 
 const md = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" });
 const addDays = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
@@ -64,7 +65,7 @@ export function RatesTaxes({ id, onChanged, onTaxExempt }: { id: string; onChang
         <button className="btn sm" onClick={exportCsv}><FileSpreadsheet size={16} /> Export to Excel</button>
         <span className="muted" style={{ marginLeft: "auto" }}>Room {dollars(data.totals.roomCents)} · Tax {dollars(data.totals.taxCents)} · <b>Total {dollars(data.totals.roomCents + data.totals.taxCents)}</b></span>
       </div>
-      <div className="table-wrap"><table className="data-table compact rt-table">
+      <SmartTable id="ratestaxes-1"><table className="data-table compact rt-table">
         <thead><tr>
           <th>Start Date</th><th>End Date</th><th>Nights</th><th>Rate Code</th><th>Package Rate</th><th style={{ textAlign: "right" }}>Rate Amount</th><th style={{ textAlign: "right" }}>Tax / night</th>
           <th>Complimentary<br /><input type="checkbox" aria-label="All complimentary" checked={allOn("complimentary")} disabled={!canEdit || !manager || busy || !editable.length} onChange={(e) => setAll("complimentary", e.target.checked)} /></th>
@@ -96,7 +97,7 @@ export function RatesTaxes({ id, onChanged, onTaxExempt }: { id: string; onChang
             </tr>
           );
         })}</tbody>
-      </table></div>
+      </table></SmartTable>
       {!manager && canEdit && <p className="hint" style={{ padding: "0 14px" }}>You can change the rate code and confidential. Typing a rate or making nights complimentary needs a manager.</p>}
     </div>
   );

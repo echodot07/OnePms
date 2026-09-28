@@ -8,6 +8,7 @@ import { Download, ExternalLink, FileText, Lock, LockOpen, RefreshCw } from "luc
 import { api, dollars } from "../api";
 import { Loading, PageHead, Sheet, useDialog, useLoad, useMe, useToast } from "../ui";
 import { TestBadge } from "./FrontDesk";
+import { SmartTable } from "../smartTable";
 
 const TABS = [
   { id: "dashboard", label: "Dashboard" },
@@ -231,7 +232,7 @@ function Transactions() {
       <div className="panel">
         <div className="panel-head"><div><h2>{VIEWS.find(([v]) => v === view)?.[1]}</h2><span>{rows.data ? `${rows.data.length} transaction(s)` : ""}</span></div><Exports path="/settlement/transactions" query={query} /></div>
         {!rows.data ? <Loading error={rows.error} /> : !rows.data.length ? <div className="empty-note">No card transactions match.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="settlement-1"><table className="data-table compact">
             <thead><tr><th>Time</th><th>Bus. date</th><th>Type</th><th>Result</th><th className="r">Amount</th><th>Card</th><th>Auth</th><th>Processor ref</th><th>Guest / room</th><th>Folio</th><th>Terminal</th><th>Employee</th><th>Batch</th><th></th></tr></thead>
             <tbody>{rows.data.map((r) => (
               <tr key={r.id} className={r.status !== "approved" ? "row-warn" : ""}>
@@ -251,7 +252,7 @@ function Transactions() {
                 </td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </div>
     </>
@@ -277,7 +278,7 @@ function Batches() {
       <div className="panel">
         <div className="panel-head"><div><h2>Batches</h2><span>{rows.data ? `${rows.data.length} batch(es)` : ""}</span></div><Exports path="/settlement/batches" query={query} /></div>
         {!rows.data ? <Loading error={rows.error} /> : !rows.data.length ? <div className="empty-note">No batches match.</div> : (
-          <div className="table-wrap"><table className="data-table compact">
+          <SmartTable id="settlement-2"><table className="data-table compact">
             <thead><tr><th>PMS #</th><th>Bus. date</th><th>Status</th><th>Processor batch</th><th className="r">Txns</th><th className="r">Sales</th><th className="r">Refunds</th><th className="r">Voids</th><th className="r">Net</th><th className="r">Processor</th><th className="r">Bank</th><th>Closed</th></tr></thead>
             <tbody>{rows.data.map((b) => (
               <tr key={b.id} className={`clickable ${b.status === "mismatch" || b.status === "held" ? "row-warn" : ""}`} onClick={() => setOpen(b.id)}>
@@ -291,7 +292,7 @@ function Batches() {
                 <td>{b.closedAt ? new Date(b.closedAt).toLocaleString() : ""} <small className="muted">{b.closedByName ?? "Night audit"}</small></td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></SmartTable>
         )}
       </div>
       <Sheet open={!!open} onClose={() => setOpen(null)} wide>{open && <BatchDetail id={open} onChanged={rows.reload} />}</Sheet>
@@ -313,13 +314,13 @@ function MatchCheck({ check, held, canRelease, onRelease }: { check: any; held: 
         <div><span>Card deposits</span><b>{dollars(check.depositNetCents)}</b></div>
         <div className={check.differenceCents ? "diff" : ""}><span>Difference</span><b>{dollars(check.differenceCents)}</b></div>
       </div>
-      {check.problems.length > 0 && <div className="table-wrap"><table className="data-table compact">
+      {check.problems.length > 0 && <SmartTable id="settlement-3"><table className="data-table compact">
         <thead><tr><th>Date</th><th>Card</th><th>Type</th><th className="r">Amount</th><th className="r">Expected</th><th className="r">Found</th><th>Problem</th></tr></thead>
         <tbody>{check.problems.map((p: any) => (
           <tr key={p.paymentId}><td>{p.businessDate}</td><td>{p.card}</td><td>{p.type}{p.purpose === "deposit" ? " (deposit)" : ""}</td><td className="r">{dollars(p.amountCents)}</td>
             <td className="r">{dollars(p.expectedCents)}</td><td className="r">{p.foundCents == null ? "none" : dollars(p.foundCents)}</td><td className="wrap">{p.reason}</td></tr>
         ))}</tbody>
-      </table></div>}
+      </table></SmartTable>}
       {held && canRelease && <div className="action-row">
         <button type="button" className="btn primary" onClick={() => onRelease(false)}><RefreshCw size={16} /> Check again</button>
         <button type="button" className="btn danger" onClick={() => onRelease(true)}>Settle anyway…</button>
@@ -387,22 +388,22 @@ function BatchDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       )}
       {b.reconciliations.length > 0 && <>
         <h3>Reconciliation history</h3>
-        <div className="table-wrap"><table className="data-table compact">
+        <SmartTable id="settlement-4"><table className="data-table compact">
           <thead><tr><th>When</th><th>By</th><th className="r">Processor</th><th className="r">Diff.</th><th className="r">Bank</th><th className="r">Bank − processor</th><th>Note</th></tr></thead>
           <tbody>{b.reconciliations.map((r: any) => (
             <tr key={r.id}><td>{new Date(r.createdAt).toLocaleString()}</td><td>{r.by}</td><td className="r">{dollars(r.processorTotalCents)}</td>
               <td className={`r ${r.processorDifferenceCents ? "text-due" : ""}`}>{dollars(r.processorDifferenceCents)}</td><td className="r">{dollars(r.bankDepositCents)}</td>
               <td className={`r ${r.bankDifferenceCents ? "text-due" : ""}`}>{dollars(r.bankDifferenceCents)}</td><td className="wrap">{r.note ?? ""}</td></tr>
           ))}</tbody>
-        </table></div>
+        </table></SmartTable>
       </>}
       <h3>Transactions ({b.transactions.length})</h3>
-      <div className="table-wrap"><table className="data-table compact">
+      <SmartTable id="settlement-5"><table className="data-table compact">
         <thead><tr><th>Time</th><th>Type</th><th className="r">Amount</th><th>Card</th><th>Auth</th><th>Guest</th><th>Room</th><th>Terminal</th><th>Employee</th></tr></thead>
         <tbody>{b.transactions.map((t: any) => (
           <tr key={t.id}><td>{new Date(t.time).toLocaleString()}</td><td>{t.type}</td><td className="r">{dollars(t.amount)}</td><td>{t.card}</td><td>{t.authCode ?? ""}</td><td>{t.guest ?? ""}</td><td>{t.room ?? ""}</td><td>{t.terminal}</td><td>{t.employee ?? ""}</td></tr>
         ))}</tbody>
-      </table></div>
+      </table></SmartTable>
     </div>
   );
 }

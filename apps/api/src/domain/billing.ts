@@ -86,15 +86,15 @@ export async function superAdminEmails(db: Db, b?: BillingSettings) {
   return [...new Set([...rows.map((r) => r.email), ...(extra ? [extra] : [])])];
 }
 
-const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+export const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const usd = (c: number | null | undefined) => (c == null ? "—" : `$${(c / 100).toFixed(2)}`);
 const nice = (d: string | null) => (d ? toUtc(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }) : "—");
 const APP_URL = () => (process.env.ONEPMS_PUBLIC_URL ?? "https://pms.onedashboard.info").replace(/\/$/, "");
 
 /** A plain email: heading, lines, optional "how to pay" list. */
-function mail(title: string, lines: string[], pay: ReturnType<typeof howToPay> = []) {
+export function mail(title: string, lines: string[], pay: ReturnType<typeof howToPay> = [], footer = "OnePMS billing") {
   const payHtml = pay.length ? `<p style="margin:16px 0 6px"><b>How to pay</b></p><ul style="margin:0;padding-left:18px">${pay.map((p) => `<li>${esc(p.label)}: <b>${esc(p.to)}</b></li>`).join("")}</ul><p style="color:#64748b;font-size:13px">After paying, open OnePMS → Settings → Billing → Report a payment.</p>` : "";
-  const html = `<div style="font-family:Inter,Arial,sans-serif;font-size:15px;color:#0f172a;max-width:560px"><h2 style="font-size:18px">${esc(title)}</h2>${lines.map((l) => `<p style="margin:6px 0">${l}</p>`).join("")}${payHtml}<p style="margin-top:20px"><a href="${APP_URL()}">Open OnePMS</a></p><p style="color:#94a3b8;font-size:12px">OnePMS billing</p></div>`;
+  const html = `<div style="font-family:Inter,Arial,sans-serif;font-size:15px;color:#0f172a;max-width:560px"><h2 style="font-size:18px">${esc(title)}</h2>${lines.map((l) => `<p style="margin:6px 0">${l}</p>`).join("")}${payHtml}<p style="margin-top:20px"><a href="${APP_URL()}">Open OnePMS</a></p><p style="color:#94a3b8;font-size:12px">${esc(footer)}</p></div>`;
   const strip = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
   const text = [title, "", ...lines.map(strip), ...(pay.length ? ["", "How to pay:", ...pay.map((p) => `- ${p.label}: ${p.to}`), "After paying, open OnePMS > Settings > Billing > Report a payment."] : []), "", APP_URL()].join("\n");
   return { html, text };
@@ -102,7 +102,7 @@ function mail(title: string, lines: string[], pay: ReturnType<typeof howToPay> =
 
 type Mailer = PlatformMailer | null;
 type Log = { warn?: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
-async function send(mailer: Mailer, log: Log | undefined, to: string[], subject: string, body: { html: string; text: string }, key: string) {
+export async function send(mailer: Mailer, log: Log | undefined, to: string[], subject: string, body: { html: string; text: string }, key: string) {
   if (!to.length) return false;
   if (!mailer) { log?.warn?.({ to, subject }, "billing email not sent: no platform mailer (set RESEND_API_KEY)"); return false; }
   try { await mailer.send({ to, subject, ...body }, key); return true; }
@@ -168,19 +168,20 @@ export async function rejectPayment(db: Db, paymentId: string, reason: string, b
 }
 
 /** A hotel says it paid: saved as pending, and the Super Admins are told. */
-export async function reportPayment(db: Db, organizationId: string, b: { amountCents: number; method: PayMethod; months: number; reference: string | null; note: string | null },
+export async function reportPayment(db: Db, organizationId: string, b: { amountCents: number; method: PayMethod; months: number; reference: string | null; note: string | null; proofImage?: Buffer | null; proofContentType?: string | null },
   by: { userId: string; email: string; ip: string }, opts: { mailer: Mailer; log?: Log }) {
   const { org, propertyId } = await orgWithTz(db, organizationId);
   const [pending] = await db.select({ n: sql<number>`count(*)::int` }).from(s.platformPayments).where(and(eq(s.platformPayments.organizationId, organizationId), eq(s.platformPayments.status, "pending")));
   if (pending!.n >= 3) throw new HttpError(429, "You already have payments waiting to be confirmed. Wait for OnePMS to check them.");
-  const [row] = await db.insert(s.platformPayments).values({ organizationId, ...b, status: "pending", reportedBy: by.userId }).returning();
+  const [row] = await db.insert(s.platformPayments).values({ organizationId, ...b, status: "pending", reportedBy: by.userId }).returning({ id: s.platformPayments.id, status: s.platformPayments.status });
   await writeAudit(db, { propertyId: propertyId ?? null, actorUserId: by.userId, action: "platform.payment_reported", subjectType: "platform_payment", subjectId: row!.id,
-    after: { hotel: org.name, amount: usd(b.amountCents), method: METHOD_LABEL[b.method], months: b.months, reference: b.reference }, ipAddress: by.ip });
+    after: { hotel: org.name, amount: usd(b.amountCents), method: METHOD_LABEL[b.method], months: b.months, reference: b.reference, screenshot: !!b.proofImage }, ipAddress: by.ip });
   await send(opts.mailer, opts.log, await superAdminEmails(db), `Payment reported: ${org.name} ${usd(b.amountCents)} by ${METHOD_LABEL[b.method]}`,
     mail("A hotel reported a payment", [
       `<b>${esc(org.name)}</b> says it paid <b>${usd(b.amountCents)}</b> by ${esc(METHOD_LABEL[b.method])} for ${b.months} month${b.months === 1 ? "" : "s"}.`,
       b.reference ? `Reference: <b>${esc(b.reference)}</b>` : "No reference given.",
       b.note ? `Note: ${esc(b.note)}` : "",
+      b.proofImage ? "They attached a screenshot of the payment: open it in Super Admin → Billing." : "No screenshot attached.",
       `Reported by ${esc(by.email)}. Check your ${esc(METHOD_LABEL[b.method])} account, then confirm or reject it in Super Admin → Billing.`,
     ].filter(Boolean)), `pay-reported-${row!.id}`);
   return row!;
