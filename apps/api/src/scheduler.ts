@@ -12,6 +12,7 @@ import { deliverPending, queueAuditReport } from "./domain/reportMail.js";
 import { archiveAuditReports } from "./domain/reportArchive.js";
 import { purgeExpiredIdImages } from "./domain/idScan.js";
 import { runBillingReminders } from "./domain/billing.js";
+import { releaseCutoffGroups } from "./domain/groups.js";
 import { processOutbound } from "./integrations/shr/queue.js";
 import { notifyHealth } from "./integrations/shr/health.js";
 import { businessDate } from "./routes/auth.js";
@@ -96,6 +97,8 @@ export async function runScheduledJobs(ctx: Ctx, log: { error: (o: unknown, m?: 
     if (ticks++ % 60 === 0) { try { await purgeExpiredIdImages(ctx.db); } catch (e) { log.error(e, "ID photo purge failed"); } }
     // Every 15 minutes: subscription renewal / expired emails (each is sent once per paid-through date).
     if (ticks % 15 === 1) { try { await runBillingReminders(ctx.db, { mailer: ctx.platformMailer, log }); } catch (e) { log.error(e, "billing reminders failed"); } }
+    // Every 15 minutes: groups past their cutoff give unbooked held rooms back to sale.
+    if (ticks % 15 === 2) { try { await releaseCutoffGroups(ctx.db); } catch (e) { log.error(e, "group cutoff release failed"); } }
     // SHR outbox: send what's due (background only; front desk actions never wait for SHR).
     try { await processOutbound({ db: ctx.db, secrets: ctx.secrets }); } catch (e) { log.error(e, "SHR send failed"); }
     if (ticks % 5 === 1) {

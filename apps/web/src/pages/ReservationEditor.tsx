@@ -22,7 +22,7 @@ interface Form {
   sourceCode: string; marketCode: string; specialRequests: string; hasNoVehicle: boolean; licensePlate: string; plateRegion: string;
   vehicleDescription: string; eta: string; comments: string;
   guaranteeType: string; paymentType: string; billingReference: string; saveDefaultPayment: boolean;
-  travelAgent: string; booker: string; corporateName: string; otherNames: { firstName: string; lastName: string }[];
+  travelAgent: string; booker: string; corporateName: string; companyAccountId: string; groupBlockId: string; otherNames: { firstName: string; lastName: string }[];
   taxExempt: boolean; taxExemptReason: string; taxExemptId: string;
 }
 
@@ -41,7 +41,7 @@ function blank(bd: string, walkIn: boolean): Form {
     doNotShare: false, isPrivate: false, idType: "", idNumber: "", idLast4: null,
     sourceCode: walkIn ? "WALKIN" : "PHONE", marketCode: "", specialRequests: "", hasNoVehicle: false, licensePlate: "", plateRegion: "",
     vehicleDescription: "", eta: "", comments: "", guaranteeType: "CC", paymentType: "", billingReference: "", saveDefaultPayment: true,
-    travelAgent: "", booker: "", corporateName: "", otherNames: [],
+    travelAgent: "", booker: "", corporateName: "", companyAccountId: "", groupBlockId: "", otherNames: [],
     taxExempt: false, taxExemptReason: "", taxExemptId: "",
   };
 }
@@ -61,7 +61,7 @@ function fromDetail(d: any): Form {
     sourceCode: n(r.sourceCode), marketCode: n(r.marketCode), specialRequests: n(r.specialRequests), hasNoVehicle: r.hasNoVehicle,
     licensePlate: n(r.licensePlate), plateRegion: n(r.plateRegion), vehicleDescription: n(r.vehicleDescription), eta: n(r.eta),
     comments: n(r.comments), guaranteeType: n(r.guaranteeType), paymentType: n(r.paymentType), billingReference: n(r.billingReference),
-    saveDefaultPayment: false, travelAgent: n(r.travelAgent), booker: n(r.booker), corporateName: n(r.corporateName),
+    saveDefaultPayment: false, travelAgent: n(r.travelAgent), booker: n(r.booker), corporateName: n(r.corporateName), companyAccountId: n(r.companyAccountId), groupBlockId: n(r.groupBlockId),
     otherNames: d.otherNames,
     taxExempt: r.taxExempt, taxExemptReason: n(r.taxExemptReason), taxExemptId: n(r.taxExemptId),
   };
@@ -78,7 +78,7 @@ const detailPayload = (f: Form) => ({
   adults: f.adults, children: f.children, childrenUnder: f.childrenUnder, sourceCode: f.sourceCode, marketCode: f.marketCode,
   guaranteeType: f.guaranteeType, paymentType: f.paymentType, billingReference: f.billingReference,
   nextPaymentDue: f.nextPaymentDue || null, eta: f.eta || null, travelAgent: f.travelAgent, booker: f.booker,
-  corporateName: f.corporateName, specialRequests: f.specialRequests, comments: f.comments, hasNoVehicle: f.hasNoVehicle,
+  corporateName: f.corporateName, companyAccountId: f.companyAccountId || null, specialRequests: f.specialRequests, comments: f.comments, hasNoVehicle: f.hasNoVehicle,
   licensePlate: f.licensePlate, plateRegion: f.plateRegion, vehicleDescription: f.vehicleDescription,
   saveDefaultPayment: f.saveDefaultPayment, taxExempt: f.taxExempt, taxExemptReason: f.taxExempt ? f.taxExemptReason : "", taxExemptId: f.taxExempt ? f.taxExemptId : "",
   otherNames: f.otherNames.filter((o) => o.firstName.trim() && o.lastName.trim()),
@@ -105,6 +105,8 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const dialog = useDialog();
   const dnrGuard = useDnrGuard();
   const lookups = useLoad<{ lists: Record<string, string>; values: any[] }>("/lookups");
+  const companies = useLoad<any[]>("/companies");
+  const groups = useLoad<any[]>(id ? null : "/groups?show=upcoming");
   const admin = useLoad<any>("/admin-settings");
   const detail = useLoad<any>(id ? `/reservations/${id}` : null);
   const [f, setF] = useState<Form | null>(null);
@@ -161,7 +163,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
   const validDates = !!f && nights > 0;
   const overrideCents = f ? cents(f.rateOverride) : null;
   const quoteUrl = f && validDates
-    ? `/availability?arrival=${f.arrivalDate}&departure=${f.departureDate}${f.ratePlanId ? `&ratePlanId=${f.ratePlanId}` : ""}${overrideCents != null ? `&rateOverrideCents=${overrideCents}` : ""}${f.taxExempt ? "&taxExempt=1" : ""}`
+    ? `/availability?arrival=${f.arrivalDate}&departure=${f.departureDate}${f.ratePlanId ? `&ratePlanId=${f.ratePlanId}` : ""}${overrideCents != null ? `&rateOverrideCents=${overrideCents}` : ""}${f.taxExempt ? "&taxExempt=1" : ""}${f.groupBlockId ? `&groupBlockId=${f.groupBlockId}` : ""}`
     : null;
   const avail = useLoad<any>(quoteUrl);
   const typeRow = avail.data?.types.find((t: any) => t.id === f?.roomTypeId);
@@ -203,7 +205,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
           ...detailPayload(f), guest: { ...(f.guestId ? { id: f.guestId } : {}), ...guestPayload(f) },
           arrivalDate: f.arrivalDate, departureDate: f.departureDate, roomTypeId: f.roomTypeId, roomId: f.roomId || null,
           channel: f.walkIn ? "walk_in" : f.sourceCode === "PHONE" ? "phone" : "direct",
-          ratePlanId: f.ratePlanId || null, rateOverrideCents: overrideCents, checkInNow: f.walkIn,
+          ratePlanId: f.ratePlanId || null, rateOverrideCents: overrideCents, checkInNow: f.walkIn, groupBlockId: f.groupBlockId || null,
           overrideRestrictions, idScanId: pendingScan, ...(ack ? { dnrAcknowledged: true } : {}),
         }));
         if (!res) return;
@@ -595,7 +597,21 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
               <F label="Pay by"><select value={f.paymentType} onChange={(e) => set("paymentType", e.target.value)}>{options("payment_type", f.paymentType)}</select></F>
 
               <F label="Billing reference"><input value={f.billingReference} onChange={(e) => set("billingReference", e.target.value)} /></F>
-              <F label="Company"><input value={f.corporateName} onChange={(e) => set("corporateName", e.target.value)} /></F>
+              <F label="Company account">
+                <select value={f.companyAccountId} onChange={(e) => { const c = companies.data?.find((x) => x.id === e.target.value); setF({ ...f, companyAccountId: e.target.value, corporateName: c ? c.name : f.corporateName }); }}>
+                  <option value="">None</option>
+                  {(companies.data ?? []).filter((c) => c.isActive || c.id === f.companyAccountId).map((c) => <option key={c.id} value={c.id}>{c.name}{c.rateCode ? ` · ${c.rateCode}` : ""}</option>)}
+                </select>
+              </F>
+              {!f.companyAccountId && <F label="Company (name only)"><input value={f.corporateName} onChange={(e) => set("corporateName", e.target.value)} /></F>}
+              {isNew ? (
+                <F label="Group">
+                  <select value={f.groupBlockId} onChange={(e) => { const g = groups.data?.find((x) => x.id === e.target.value); setF({ ...f, groupBlockId: e.target.value, ...(g ? { arrivalDate: f.arrivalDate < g.startDate || f.arrivalDate >= g.endDate ? g.startDate : f.arrivalDate, departureDate: f.departureDate > g.endDate || f.departureDate <= g.startDate ? g.endDate : f.departureDate, companyAccountId: g.companyAccountId ?? f.companyAccountId, corporateName: g.company ?? f.corporateName } : {}) }); }}>
+                    <option value="">None</option>
+                    {(groups.data ?? []).filter((g) => g.status !== "cancelled").map((g) => <option key={g.id} value={g.id}>{g.code} · {g.name}</option>)}
+                  </select>
+                </F>
+              ) : f.groupBlockId ? <F label="Group"><a href="#/groups">{detail.data?.group?.code ?? "In a group"}</a></F> : null}
               <F label="Travel agent"><input value={f.travelAgent} onChange={(e) => set("travelAgent", e.target.value)} /></F>
               <F label="Booked by"><input value={f.booker} onChange={(e) => set("booker", e.target.value)} /></F>
 

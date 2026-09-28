@@ -901,3 +901,9 @@ a.kpi:hover { transform: translateY(-2px); }
 .pay-item b { font-size: 16px; overflow-wrap: anywhere; }
 .kpi-mini.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 700px) { .kpi-mini.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Groups */
+.pickup-bar { width: 80px; height: 6px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--border); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+.pickup-bar > span { display: block; height: 100%; background: var(--primary); }
+.allot-grid input { width: 64px; height: 32px !important; text-align: right; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); padding: 0 6px; }
+.allot-grid td, .allot-grid th { white-space: nowrap; }

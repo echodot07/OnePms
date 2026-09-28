@@ -4,6 +4,7 @@ import type { Db } from "@onepms/db";
 import { HttpError } from "../auth.js";
 import { nightsBetween } from "./dates.js";
 import { derivePrice, queueInventoryChange } from "./channels.js";
+import { groupHolds } from "./groups.js";
 
 // ---------------------------------------------------------------- Inventory
 
@@ -24,7 +25,7 @@ async function overbookLimit(tx: Db, propertyId: string) {
  * from `from` to `to`. Rows are locked, so two clerks can't both sell the
  * last room; the database CHECK constraint is the final backstop.
  */
-export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: string, from: string, to: string, delta: 1 | -1, opts: { force?: boolean } = {}) {
+export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: string, from: string, to: string, delta: 1 | -1, opts: { force?: boolean; groupBlockId?: string | null } = {}) {
   const nights = nightsBetween(from, to);
   if (!nights.length) return;
   const { rows, limit } = await lockNights(tx, propertyId, roomTypeId, nights);
@@ -40,8 +41,13 @@ export async function adjustInventory(tx: Db, propertyId: string, roomTypeId: st
     return;
   }
   if (delta > 0) {
-    const full = rows.find((r) => r.sold + 1 > r.physicalRooms - r.outOfOrder + limit);
-    if (full) throw new HttpError(409, `Sold out: no rooms of this type left on ${full.stayDate}.`);
+    // Rooms held for groups aren't for sale, except to a booking in that group (it uses one of its own held rooms).
+    const holds = await groupHolds(tx, propertyId, nights, roomTypeId);
+    const own = (night: string) => (opts.groupBlockId && holds.remaining(opts.groupBlockId, roomTypeId, night) > 0 ? 1 : 0);
+    const full = rows.find((r) => r.sold + 1 + holds.held(roomTypeId, r.stayDate) - own(r.stayDate) > r.physicalRooms - r.outOfOrder + limit);
+    if (full) throw new HttpError(409, holds.held(roomTypeId, full.stayDate) > 0
+      ? `Sold out on ${full.stayDate}: the rooms left are held for a group. Book it into the group, or change the group's rooms.`
+      : `Sold out: no rooms of this type left on ${full.stayDate}.`);
   }
 
   await tx.update(s.roomTypeInventory)
@@ -58,7 +64,8 @@ export async function adjustOutOfOrder(tx: Db, propertyId: string, roomTypeId: s
   if (!nights.length) return;
   const { rows, limit } = await lockNights(tx, propertyId, roomTypeId, nights);
   if (delta > 0) {
-    const full = rows.find((r) => r.sold > r.physicalRooms - (r.outOfOrder + 1) + limit);
+    const holds = await groupHolds(tx, propertyId, nights, roomTypeId);
+    const full = rows.find((r) => r.sold + holds.held(roomTypeId, r.stayDate) > r.physicalRooms - (r.outOfOrder + 1) + limit);
     if (full) throw new HttpError(409, `Can't take the room out: this room type is fully booked on ${full.stayDate}. Move a booking or pick other dates.`);
   }
   await tx.update(s.roomTypeInventory)
@@ -89,8 +96,8 @@ async function lockNights(tx: Db, propertyId: string, roomTypeId: string, nights
   return { rows, limit };
 }
 
-/** Rooms of each type still available for every night of a stay. */
-export async function availability(db: Db, propertyId: string, arrival: string, departure: string) {
+/** Rooms of each type still available for every night of a stay (group-held rooms excluded, except the group's own when booking into it). */
+export async function availability(db: Db, propertyId: string, arrival: string, departure: string, opts: { groupBlockId?: string | null } = {}) {
   const nights = nightsBetween(arrival, departure);
   const limit = await overbookLimit(db, propertyId);
   const types = await db.select({ ...roomTypeCols, physical: sql<number>`count(${s.rooms.id}) filter (where ${s.rooms.isActive})::int` })
@@ -100,10 +107,12 @@ export async function availability(db: Db, propertyId: string, arrival: string, 
   const inv = nights.length ? await db.select().from(s.roomTypeInventory)
     .where(and(eq(s.roomTypeInventory.propertyId, propertyId), inArray(s.roomTypeInventory.stayDate, nights))) : [];
 
+  const holds = await groupHolds(db, propertyId, nights);
   return types.map((t) => {
     const left = nights.map((n) => {
       const row = inv.find((r) => r.roomTypeId === t.id && r.stayDate === n);
-      return t.physical - (row?.sold ?? 0) - (row?.outOfOrder ?? 0) + limit;
+      const held = holds.held(t.id, n) - (opts.groupBlockId ? holds.remaining(opts.groupBlockId, t.id, n) : 0);
+      return t.physical - (row?.sold ?? 0) - (row?.outOfOrder ?? 0) + limit - held;
     });
     return { ...t, available: Math.max(0, Math.min(...left, t.physical + limit)) };
   });
@@ -121,9 +130,10 @@ export async function sellableByNight(db: Db, propertyId: string, roomTypeId: st
   const physical = await sellableRooms(db, roomTypeId);
   const inv = await db.select().from(s.roomTypeInventory)
     .where(and(eq(s.roomTypeInventory.propertyId, propertyId), eq(s.roomTypeInventory.roomTypeId, roomTypeId), inArray(s.roomTypeInventory.stayDate, nights)));
+  const holds = await groupHolds(db, propertyId, nights, roomTypeId);
   return nights.map((date) => {
     const row = inv.find((r) => r.stayDate === date);
-    let left = physical - (row?.sold ?? 0) - (row?.outOfOrder ?? 0) + limit;
+    let left = physical - (row?.sold ?? 0) - (row?.outOfOrder ?? 0) + limit - holds.held(roomTypeId, date);
     if (row?.channelAllotment != null) left = Math.min(left, row.channelAllotment);
     return { date, count: Math.max(0, left) };
   });

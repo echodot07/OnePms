@@ -29,7 +29,15 @@ export const companyAccounts = pgTable(
     creditLimitCents: cents("credit_limit_cents"),
     directBillStatus: text("direct_bill_status").notNull().default("none"), // none | approved | suspended
     taxExemptId: text("tax_exempt_id"),
+    contactName: text("contact_name"),
+    phone: text("phone"),
+    address: text("address"),
+    /** Negotiated rate code used when booking for this company. */
+    ratePlanId: uuid("rate_plan_id").references(() => ratePlans.id),
+    notes: text("notes"),
+    isActive: boolean("is_active").notNull().default(true),
     createdAt: createdAt(),
+    updatedAt: tstz("updated_at"),
   },
   (t) => [index("company_accounts_property_idx").on(t.propertyId, t.name)],
 );
@@ -43,11 +51,26 @@ export const groupBlocks = pgTable("group_blocks", {
   ratePlanId: uuid("rate_plan_id").references(() => ratePlans.id),
   startDate: date("start_date", { mode: "string" }).notNull(),
   endDate: date("end_date", { mode: "string" }).notNull(),
+  /** Last day unbooked held rooms are kept; the day after, they go back on sale. */
   cutoffDate: date("cutoff_date", { mode: "string" }),
-  /** Rooms held per room type per night: { "QBSK": { "2026-10-01": 5 } } */
+  /** Rooms held per room type id per night (startDate .. endDate − 1): { "<roomTypeId>": { "2026-10-01": 5 } } */
   allotment: jsonb("allotment").notNull().default({}),
+  /** tentative | definite | cancelled. Cancelled groups hold nothing. */
+  status: text("status").notNull().default("definite"),
+  contactName: text("contact_name"),
+  contactEmail: text("contact_email"),
+  contactPhone: text("contact_phone"),
+  notes: text("notes"),
+  /** Set when the cutoff passed and unbooked rooms went back on sale. */
+  releasedAt: tstz("released_at"),
+  createdBy: uuid("created_by").references(() => users.id),
   createdAt: createdAt(),
-});
+  updatedAt: tstz("updated_at"),
+}, (t) => [
+  uniqueIndex("group_blocks_property_code_uq").on(t.propertyId, t.code),
+  check("group_blocks_status_ck", sql`${t.status} in ('tentative','definite','cancelled')`),
+  check("group_blocks_dates_ck", sql`${t.endDate} > ${t.startDate}`),
+]);
 
 export const reservationStatus = pgEnum("reservation_status", [
   "tentative",

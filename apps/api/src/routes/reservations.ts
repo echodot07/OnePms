@@ -45,6 +45,8 @@ const DetailFields = z.object({
   billingReference: str(100), nextPaymentDue: opt(IsoDate),
   eta: opt(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM")),
   travelAgent: str(), booker: str(), corporateName: str(),
+  /** Company account the stay is for (direct bill / negotiated rate). */
+  companyAccountId: opt(z.uuid()),
   specialRequests: str(2000), comments: str(4000),
   hasNoVehicle: z.boolean().optional(), licensePlate: str(15), plateRegion: str(10), vehicleDescription: str(200),
   saveDefaultPayment: z.boolean().optional(),
@@ -59,8 +61,10 @@ const CreateBody = DetailFields.extend({
   roomTypeId: z.uuid(),
   roomId: opt(z.uuid()),
   channel: z.enum(["direct", "phone", "walk_in"]),
-  /** Omit to pick automatically by length of stay. */
+  /** Omit to pick automatically by length of stay (or the group's / company's rate). */
   ratePlanId: opt(z.uuid()),
+  /** Book into a group: uses one of the group's held rooms. */
+  groupBlockId: opt(z.uuid()),
   rateOverrideCents: opt(z.number().int().min(0).max(10_000_00)),
   checkInNow: z.boolean().optional(),
   /** Walk-ins when the hotel requires ID at check-in: the scan staff just reviewed. */
@@ -110,12 +114,13 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       arrival: IsoDate, departure: IsoDate, ratePlanId: z.uuid().optional(),
       rateOverrideCents: z.coerce.number().int().min(0).max(10_000_00).optional(),
       taxExempt: z.enum(["0", "1"]).optional(),
+      groupBlockId: z.uuid().optional(),
     }).parse(req.query);
     const nights = nightsBetween(q.arrival, q.departure);
     if (!nights.length) throw new HttpError(400, "Departure must be after arrival");
     if (nights.length > MAX_NIGHTS) throw new HttpError(400, `Stays are limited to ${MAX_NIGHTS} nights`);
     const plans = await ratePlansWithPrices(db, auth.propertyId);
-    const types = await availability(db, auth.propertyId, q.arrival, q.departure);
+    const types = await availability(db, auth.propertyId, q.arrival, q.departure, { groupBlockId: q.groupBlockId ?? null });
     const rows = await Promise.all(types.map(async (t) => {
       const chosen = q.ratePlanId ? { plan: plans.find((p) => p.id === q.ratePlanId) ?? null, warning: null } : pickRatePlan(plans, nights.length, t.id);
       const plan = chosen.plan;
@@ -491,7 +496,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
         .orderBy(desc(s.reservationRooms.startDate)).limit(1);
       if (!old) throw new HttpError(409, "The original booking details weren't found");
 
-      await adjustInventory(tx, auth.propertyId, old.roomTypeId, old.startDate, old.endDate, 1);
+      await adjustInventory(tx, auth.propertyId, old.roomTypeId, old.startDate, old.endDate, 1, { groupBlockId: res.groupBlockId });
       // Keep the room only if nobody else has it (or it isn't blocked) on those nights.
       let roomKept = !!old.roomId;
       if (old.roomId) {
@@ -714,7 +719,7 @@ function dueNotAfterDeparture(due: string | null | undefined, departure: string)
 /** Maps request fields to reservation columns (only those present). */
 function detailValues(b: { [K in keyof z.infer<typeof DetailFields>]?: z.infer<typeof DetailFields>[K] | undefined }) {
   const keys = ["adults", "children", "childrenUnder", "sourceCode", "marketCode", "guaranteeType", "paymentType", "billingReference",
-    "nextPaymentDue", "eta", "travelAgent", "booker", "corporateName", "specialRequests", "comments",
+    "nextPaymentDue", "eta", "travelAgent", "booker", "corporateName", "companyAccountId", "specialRequests", "comments",
     "hasNoVehicle", "licensePlate", "plateRegion", "vehicleDescription", "taxExempt", "taxExemptReason", "taxExemptId"] as const;
   const out: Partial<typeof s.reservations.$inferInsert> = {};
   for (const k of keys) if (b[k] !== undefined) (out as any)[k] = b[k];
@@ -760,6 +765,24 @@ async function setOtherNames(tx: Db, auth: AuthContext, reservationId: string, n
 }
 
 /** Pick-list values must exist in Settings → Lists. */
+/** The company account, if it belongs to this hotel and is active. */
+async function companyFor(tx: Db, propertyId: string, id: string | null | undefined) {
+  if (!id) return null;
+  const [c] = await tx.select().from(s.companyAccounts).where(and(eq(s.companyAccounts.id, id), eq(s.companyAccounts.propertyId, propertyId)));
+  if (!c || !c.isActive) throw new HttpError(400, "Unknown company account");
+  return c;
+}
+
+/** The group, if it belongs to this hotel, isn't cancelled and covers the stay. */
+async function groupFor(tx: Db, propertyId: string, id: string | null | undefined, arrival: string, departure: string) {
+  if (!id) return null;
+  const [g] = await tx.select().from(s.groupBlocks).where(and(eq(s.groupBlocks.id, id), eq(s.groupBlocks.propertyId, propertyId)));
+  if (!g) throw new HttpError(400, "Unknown group");
+  if (g.status === "cancelled") throw new HttpError(409, `Group ${g.code} is cancelled`);
+  if (arrival < g.startDate || departure > g.endDate) throw new HttpError(400, `Group ${g.code} runs ${g.startDate} to ${g.endDate}. Pick dates inside it.`);
+  return g;
+}
+
 async function checkLookups(tx: Db, propertyId: string, r: Record<string, any>, g: Record<string, any>) {
   const checks: [string, unknown][] = [
     ["source", r.sourceCode], ["market", r.marketCode], ["hold_type", r.guaranteeType], ["payment_type", r.paymentType],
@@ -934,8 +957,12 @@ export async function createReservation(db: Db, auth: AuthContext, bd: string, b
   await checkLookups(db, auth.propertyId, b, b.guest);
   checkExemption(auth, b, null);
 
+  const group = await groupFor(db, auth.propertyId, b.groupBlockId, b.arrivalDate, b.departureDate);
+  const company = await companyFor(db, auth.propertyId, b.companyAccountId ?? group?.companyAccountId);
   const plans = await ratePlansWithPrices(db, auth.propertyId);
-  const plan = b.ratePlanId ? plans.find((p) => p.id === b.ratePlanId && p.isActive) : pickRatePlan(plans, nights.length, b.roomTypeId).plan;
+  // Rate: the one picked, else the group's, else the company's negotiated rate, else by length of stay.
+  const fixedPlanId = b.ratePlanId ?? group?.ratePlanId ?? company?.ratePlanId ?? null;
+  const plan = fixedPlanId ? plans.find((p) => p.id === fixedPlanId && p.isActive) : pickRatePlan(plans, nights.length, b.roomTypeId).plan;
   if (!plan) throw new HttpError(400, "Unknown rate code");
   const ownRates = b.rateOverrideCents != null
     ? nights.map((date) => ({ date, rateCents: b.rateOverrideCents! }))
@@ -952,13 +979,15 @@ export async function createReservation(db: Db, auth: AuthContext, bd: string, b
 
   return db.transaction(async (tx) => {
     const guestId = await upsertGuest(tx, auth, b.guest, b.saveDefaultPayment ? b.paymentType ?? null : undefined);
-    await adjustInventory(tx, auth.propertyId, b.roomTypeId, b.arrivalDate, b.departureDate, 1);
+    await adjustInventory(tx, auth.propertyId, b.roomTypeId, b.arrivalDate, b.departureDate, 1, { groupBlockId: group?.id ?? null });
 
     const [res] = await tx.insert(s.reservations).values({
       propertyId: auth.propertyId, confirmationNumber: newConfirmation(), status: "confirmed", primaryGuestId: guestId,
       arrivalDate: b.arrivalDate, departureDate: b.departureDate, channel: b.channel, createdBy: auth.user.id,
-      ratePlanLocked: !!b.ratePlanId, rateOverrideCents: b.rateOverrideCents ?? null,
+      ratePlanLocked: !!fixedPlanId, rateOverrideCents: b.rateOverrideCents ?? null,
       ...detailValues(b), ...(x.values ?? {}),
+      ...(group ? { groupBlockId: group.id } : {}),
+      ...(company ? { companyAccountId: company.id, corporateName: b.corporateName ?? company.name } : {}),
     }).returning();
 
     const [rr] = await tx.insert(s.reservationRooms).values({
@@ -998,6 +1027,7 @@ export async function updateReservationDetails(db: Db, auth: AuthContext, id: st
       if (adults + children > type!.maxOccupancy) throw new HttpError(400, `${type!.code} holds at most ${type!.maxOccupancy} guests`);
     }
     await checkLookups(tx, auth.propertyId, b, b.guest ?? {});
+    if (b.companyAccountId) await companyFor(tx, auth.propertyId, b.companyAccountId);
     const exemptChanged = checkExemption(auth, b, res);
     if (b.guest) await upsertGuest(tx, auth, { ...b.guest, id: res.primaryGuestId }, b.saveDefaultPayment ? (b.paymentType ?? res.paymentType) : undefined);
     else if (b.saveDefaultPayment) await tx.update(s.guests).set({ defaultPaymentType: b.paymentType ?? res.paymentType }).where(eq(s.guests.id, res.primaryGuestId));
@@ -1049,7 +1079,7 @@ export async function changeReservationDates(db: Db, auth: AuthContext, bd: stri
     const removed = [...oldNights].filter((n) => !newNights.includes(n));
 
     for (const n of removed) await adjustInventory(tx, auth.propertyId, room.roomTypeId, n, addDays(n, 1), -1);
-    for (const n of added) await adjustInventory(tx, auth.propertyId, room.roomTypeId, n, addDays(n, 1), 1);
+    for (const n of added) await adjustInventory(tx, auth.propertyId, room.roomTypeId, n, addDays(n, 1), 1, { groupBlockId: res.groupBlockId });
 
     try {
       await tx.update(s.reservationRooms).set({ startDate: newStart, endDate: b.departureDate }).where(eq(s.reservationRooms.id, room.id));
@@ -1140,7 +1170,7 @@ export async function moveReservation(db: Db, auth: AuthContext, bd: string, id:
     const typeChanges = newTypeId !== room.roomTypeId;
     if (typeChanges) {
       await adjustInventory(tx, auth.propertyId, room.roomTypeId, moveFrom, room.endDate, -1);
-      await adjustInventory(tx, auth.propertyId, newTypeId, moveFrom, room.endDate, 1);
+      await adjustInventory(tx, auth.propertyId, newTypeId, moveFrom, room.endDate, 1, { groupBlockId: res.groupBlockId });
     }
 
     const oldRates = await tx.select().from(s.reservationNightlyRates).where(eq(s.reservationNightlyRates.reservationRoomId, room.id));

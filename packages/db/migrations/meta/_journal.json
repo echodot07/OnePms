@@ -162,6 +162,13 @@
       "when": 1790568961263,
       "tag": "0022_platform_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1790571287775,
+      "tag": "0023_groups_companies",
+      "breakpoints": true
     }
   ]
 }

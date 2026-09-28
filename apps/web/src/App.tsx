@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
-  Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, Wrench,
+  Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, Sparkles, Sun, Upload, Users, UsersRound, Wrench,
 } from "lucide-react";
 import { api, longDate, type Me } from "./api";
 import { MeCtx, useLoad, useMe, useToast } from "./ui";
@@ -12,6 +12,7 @@ import { ChannelManager } from "./pages/ChannelManager";
 import { RoomRack } from "./pages/RoomRack";
 import { Settings } from "./pages/Settings";
 import { BillingBanner } from "./pages/Billing";
+import { Groups } from "./pages/Groups";
 import { History } from "./pages/History";
 import { Reservations } from "./pages/Reservations";
 import { NightAudit } from "./pages/NightAudit";
@@ -39,6 +40,7 @@ const NAV: NavItem[] = [
   { id: "rates", label: "Rates & Restrictions", ico: BadgeDollarSign, ready: true, perm: "rate.view" },
   { id: "channels", label: "Channel Manager", ico: RefreshCcw, ready: true, perm: "rate.view" },
   { id: "guests", label: "Guests", ico: Users, ready: true, perm: "guest.view" },
+  { id: "groups", label: "Groups & Companies", ico: UsersRound, ready: true, perm: "reservation.view" },
   { id: "folios", label: "Folios & Payments", ico: Receipt, ready: true, perm: "folio.view" },
   { id: "housekeeping", label: "Housekeeping", ico: Sparkles, group: "Operations", ready: true, perm: "housekeeping.view" },
   { id: "maintenance", label: "Maintenance", ico: Wrench, ready: true, perm: "maintenance.view" },
@@ -188,6 +190,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "maintenance" && can("maintenance.view") && <Maintenance />}
           {section === "reports" && can("report.view") && <Reports tab={sub} />}
           {section === "guests" && can("guest.view") && <Guests sub={sub} />}
+          {section === "groups" && can("reservation.view") && <Groups sub={sub} />}
           {section === "availability" && can("rate.view") && <Availability tab={sub} />}
           {section === "rates" && can("rate.view") && <RatesCalendar />}
           {section === "channels" && can("rate.view") && <ChannelManager />}

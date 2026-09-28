@@ -5,6 +5,7 @@
  * checked when booking.
  */
 import type { FastifyPluginAsync } from "fastify";
+import { groupHolds } from "../domain/groups.js";
 import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "@onepms/db";
@@ -46,14 +47,15 @@ export const calendarRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const bar = plans.find((p) => p.code === "BAR");
     const daily = bar ? await db.select().from(s.dailyRates).where(and(eq(s.dailyRates.ratePlanId, bar.id), inArray(s.dailyRates.stayDate, dates))) : [];
 
+    const holds = await groupHolds(db, auth.propertyId, dates);
     const rows = types.map((t) => ({
       ...t,
       days: dates.map((d) => {
         const i = inv.find((x) => x.roomTypeId === t.id && x.stayDate === d);
         const r = restr.find((x) => x.roomTypeId === t.id && x.stayDate === d);
-        const sold = i?.sold ?? 0, ooo = i?.outOfOrder ?? 0;
+        const sold = i?.sold ?? 0, ooo = i?.outOfOrder ?? 0, groupHeld = holds.held(t.id, d);
         return {
-          date: d, sold, outOfOrder: ooo, available: t.physical - sold - ooo + limit,
+          date: d, sold, outOfOrder: ooo, groupHeld, available: t.physical - sold - ooo - groupHeld + limit,
           barCents: daily.find((x) => x.roomTypeId === t.id && x.stayDate === d)?.amountCents ?? bar?.prices[t.id] ?? null,
           stopSell: !!r?.stopSell, closedToArrival: !!r?.closedToArrival, closedToDeparture: !!r?.closedToDeparture, minStay: r?.minStay ?? null,
         };
@@ -63,7 +65,8 @@ export const calendarRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       const physical = rows.reduce((a, r) => a + r.physical, 0);
       const sold = rows.reduce((a, r) => a + r.days[i]!.sold, 0);
       const ooo = rows.reduce((a, r) => a + r.days[i]!.outOfOrder, 0);
-      return { date: d, sold, available: physical - sold - ooo, occupancyPercent: physical - ooo ? Math.round((sold / (physical - ooo)) * 1000) / 10 : 0 };
+      const held = rows.reduce((a, r) => a + r.days[i]!.groupHeld, 0);
+      return { date: d, sold, groupHeld: held, available: physical - sold - ooo - held, occupancyPercent: physical - ooo ? Math.round((sold / (physical - ooo)) * 1000) / 10 : 0 };
     });
     return { dates, types: rows, totals };
   });
