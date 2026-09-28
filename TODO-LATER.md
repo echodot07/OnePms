@@ -20,10 +20,12 @@ Tick items off (`[x]`) as they get done.
 
 ## 🏨 Selling to hotels (SaaS)
 - [ ] Pick a billing provider (flat price per hotel per month)
-- [ ] Full live test: access code → sign up → email code → set up a hotel
+- [x] Live test: access code, signup, login and email-code checks all pass
+- [ ] Finish the live test in a browser: email code arrives, suspend / reactivate a hotel
+- [ ] Remove the test hotel "ZZ Live Test Inn" (ZZLIVE5927) from the live site
 - [ ] Local device bridge at each hotel (key encoder, card reader)
 
 ## 🔒 Server & code safety
-- [ ] Save the code to git and a private GitHub repo (nothing is committed yet)
-- [ ] Switch server SSH to key-only login (no passwords)
+- [ ] Push the code to a private GitHub repo (committed on this PC; needs your GitHub sign-in)
+- [x] Switch server SSH to key-only login (no passwords)
 - [ ] Look over the new screens on a real browser (Channel Manager, Super Admin, Shift4 tabs)
