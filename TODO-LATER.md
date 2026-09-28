@@ -19,7 +19,8 @@ Tick items off (`[x]`) as they get done.
 - [ ] Move the Shift4 webhook to `pms.onedashboard.info` instead of this PC
 
 ## 🏨 Selling to hotels (SaaS)
-- [ ] Pick a billing provider (flat price per hotel per month)
+- [x] Billing: cash, Cash App, Venmo, Zelle with renewal emails (built)
+- [ ] Fill in your Cash App, Venmo and Zelle details in Super Admin → Billing
 - [x] Live test: access code, signup, login and email-code checks all pass
 - [ ] Finish the live test in a browser: email code arrives, suspend / reactivate a hotel
 - [ ] Remove the test hotel "ZZ Live Test Inn" (ZZLIVE5927) from the live site
