@@ -73,9 +73,21 @@ export function Support() {
   const [shot, setShot] = useState<Shot | null>(null);
   const [busy, setBusy] = useState(false);
   const [sentOk, setSentOk] = useState(false);
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const [missing, setMissing] = useState<string[]>([]);
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setSentOk(false); };
+
+  /** Says exactly what's still needed instead of a greyed-out button. */
+  const problems = () => [
+    !f.firstName.trim() && ["firstName", "your first name"],
+    !f.lastName.trim() && ["lastName", "your last name"],
+    !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim()) && ["email", "a valid email"],
+    f.reason.trim().length < 5 && ["reason", "how we can help (at least a few words)"],
+  ].filter(Boolean) as [string, string][];
 
   const submit = async () => {
+    const p = problems();
+    setMissing(p.map(([, label]) => label));
+    if (p.length) { document.querySelector<HTMLElement>(`[name="${p[0]![0]}"]`)?.focus(); return; }
     setBusy(true);
     try {
       await api("POST", "/support", { ...f, phone: f.phone.trim() || null, screenshot: shot ? { contentType: shot.contentType, dataBase64: shot.dataBase64 } : null });
@@ -88,14 +100,14 @@ export function Support() {
     <>
       <PageHead eyebrow="Help" title="Support" sub="Questions, problems or ideas: write to the OnePMS team. We answer by email." />
       <div className="support-layout">
-        <form className="panel" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <form className="panel" noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div className="panel-head"><div><h2><LifeBuoy size={18} style={{ verticalAlign: -3 }} /> Contact support</h2><span>Fields marked * are required.</span></div></div>
           {sentOk && <div className="info-box" style={{ margin: "16px 20px 0" }}>✅ Your message was sent. You'll find it below with its status.</div>}
           <div className="form-section">
             <div className="form-grid cols-2">
-              <Field label="First name *"><input value={f.firstName} onChange={set("firstName")} required maxLength={60} autoComplete="given-name" /></Field>
-              <Field label="Last name *"><input value={f.lastName} onChange={set("lastName")} required maxLength={60} autoComplete="family-name" /></Field>
-              <Field label="Email *" hint="We reply here."><input type="email" value={f.email} onChange={set("email")} required maxLength={200} autoComplete="email" /></Field>
+              <Field label="First name *"><input name="firstName" value={f.firstName} onChange={set("firstName")} required maxLength={60} autoComplete="given-name" /></Field>
+              <Field label="Last name *"><input name="lastName" value={f.lastName} onChange={set("lastName")} required maxLength={60} autoComplete="family-name" /></Field>
+              <Field label="Email *" hint="We reply here."><input name="email" type="email" value={f.email} onChange={set("email")} required maxLength={200} autoComplete="email" /></Field>
               <Field label="Phone (optional)"><input type="tel" value={f.phone} onChange={set("phone")} maxLength={40} autoComplete="tel" /></Field>
               <Field label="What is it about? *" wide>
                 <div className="topic-chips" role="radiogroup" aria-label="Topic">
@@ -107,12 +119,13 @@ export function Support() {
                 </div>
               </Field>
               <Field label="How can we help? *" wide hint="What happened, on which screen, and what you expected. The more detail, the faster we can help.">
-                <textarea rows={6} value={f.reason} onChange={set("reason")} required minLength={5} maxLength={4000} placeholder="e.g. The room rack doesn't load on the lobby PC since this morning…" />
+                <textarea name="reason" rows={6} value={f.reason} onChange={set("reason")} required minLength={5} maxLength={4000} placeholder="e.g. The room rack doesn't load on the lobby PC since this morning…" />
               </Field>
               <ShotPicker shot={shot} onChange={setShot} />
             </div>
             <div className="action-row" style={{ marginTop: 16 }}>
-              <button className="btn primary" disabled={busy || !f.firstName.trim() || !f.lastName.trim() || !f.email.trim() || f.reason.trim().length < 5}><Send size={16} /> {busy ? "Sending…" : "Send to support"}</button>
+              {missing.length > 0 && problems().length > 0 && <div className="form-error" role="alert" style={{ width: "100%" }}>Please add {problems().map(([, l]) => l).join(", ")}.</div>}
+              <button className="btn primary" disabled={busy}><Send size={16} /> {busy ? "Sending…" : "Send to support"}</button>
             </div>
           </div>
         </form>
