@@ -4,7 +4,7 @@ import fastifyStatic from "@fastify/static";
 import { existsSync } from "node:fs";
 import { ZodError } from "zod";
 import type { Db } from "@onepms/db";
-import { HttpError, loadAuth, SESSION_COOKIE } from "./auth.js";
+import { HttpError, loadAuth } from "./auth.js";
 import { authRoutes } from "./routes/auth.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { roomRoutes } from "./routes/rooms.js";
@@ -217,8 +217,9 @@ export async function buildApp(opts: AppOptions) {
     // index: false so "/" is decided below, not by the static file server.
     await app.register(fastifyStatic, { root: opts.webDist, index: false });
     const page = (url: string) => url.split("?")[0]!.replace(/\/+$/, "") || "/";
-    // "/": the public website for visitors; the app for anyone with a sign-in cookie (staff bookmarks and the installed app keep working).
-    app.get("/", (req, reply) => reply.sendFile(req.cookies[SESSION_COOKIE] ? "index.html" : "site.html"));
+    // The public domain always opens on the product website. Staff enter the
+    // application through /login (also the installed app's start URL).
+    app.get("/", (_req, reply) => reply.sendFile("site.html"));
     app.setNotFoundHandler((req, reply) =>
       req.url.startsWith("/api/") ? reply.status(404).send({ error: "Not found" })
         : req.url.startsWith("/h/") ? reply.sendFile("book.html")
