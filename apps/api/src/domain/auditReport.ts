@@ -159,83 +159,112 @@ const moneyDept = (method: string | null, brand: string | null) =>
   method === "cash" ? "Cash" : method === "check" ? "Check" : brand ? BRANDS[brand.toUpperCase()] ?? brand : "Card";
 
 export type DeptLine = {
-  folio: string | null; room: string | null; time: string; reference: string;
-  gross: number; void: number; adjust: number; net: number; ledger: "Guest" | "Adv Dep"; agent: string;
+  /** Business date, 9/23/2026. */
+  date: string; folio: string | null; room: string | null; time: string; voucher: string; reference: string;
+  gross: number; void: number; adjust: number; net: number; ledger: "Guest" | "Adv Dep" | "City"; agent: string;
+  /** For the "with tax" version: Void/Adjust, whether tax applies, and the tax charged on this posting. */
+  status: string; taxable: boolean; tax: number; total: number;
 };
 export type Department = {
-  key: string; code: string; name: string; type: "Debit" | "Credit"; lines: DeptLine[];
-  totals: { gross: number; void: number; adjust: number; net: number; postings: number; corrections: number; adjustments: number; guestLedger: number; depLedger: number };
+  key: string; code: string; name: string; type: "Debit" | "Credit"; category: string; lines: DeptLine[];
+  totals: { gross: number; void: number; adjust: number; net: number; postings: number; corrections: number; adjustments: number; guestLedger: number; depLedger: number; cityLedger: number; tax: number; total: number };
+};
+const emptyTotals = () => ({ gross: 0, void: 0, adjust: 0, net: 0, postings: 0, corrections: 0, adjustments: 0, guestLedger: 0, depLedger: 0, cityLedger: 0, tax: 0, total: 0 });
+const mdy = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}/${d.slice(0, 4)}`;
+type Sortable = DeptLine & { sort: string };
+/** Room numbers in number order (104 before 1004), then date and time; no room last. */
+const byRoom = (a: Sortable, b: Sortable) => {
+  if (!a.room !== !b.room) return a.room ? -1 : 1;
+  return (a.room ?? "").localeCompare(b.room ?? "", "en", { numeric: true }) || a.sort.localeCompare(b.sort);
 };
 
-/** Every posting of the business date, grouped like the Jonas Department Audit. */
-export async function departmentAudit(db: Db, pid: string, date: string, timezone: string) {
+/** Every posting of the business dates date..to, grouped like the Jonas Department Audit, sorted by room number. */
+export async function departmentAudit(db: Db, pid: string, date: string, timezone: string, to = date) {
+  const from = date;
   const time = (t: Date | string) => new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     .format(new Date(t)).replace(",", "");
   const roomOf = sql`(select rm.number from reservation_rooms rr join rooms rm on rm.id = rr.room_id where rr.reservation_id = f.reservation_id and rr.room_id is not null order by (rr.state = 'active') desc, rr.start_date desc limit 1)`;
   const entries = rowsOf(await db.execute(sql`
     select e.kind, e.transaction_code as code, coalesce(tc.name, e.transaction_code) as name, coalesce(tc.category, 'other') as category,
-      e.description, e.amount_cents as amount, e.created_at, f.folio_number as folio, ${roomOf} as room,
+      e.description, e.amount_cents as amount, e.created_at, e.business_date::text as bdate, f.folio_number as folio, f.reservation_id is null as city,
+      coalesce(${roomOf}, case when f.reservation_id is null then f.label end) as room,
       coalesce(u.display_name, case e.posted_by_system when 'night_audit' then 'Night audit' else e.posted_by_system end, 'System') as agent,
-      p.method, p.card_brand as brand
+      p.method, p.card_brand as brand, p.auth_code, p.reason as note,
+      -- Tax on a room night is posted as its own entries (same folio, night and day); a void or adjustment matches the tax voided or adjusted with it.
+      (case when tc.category = 'room' then (select coalesce(sum(t.amount_cents), 0) from folio_entries t
+        left join folio_entries o on o.id = t.reverses_entry_id
+        join transaction_codes ttc on ttc.property_id = t.property_id and ttc.code = t.transaction_code and ttc.category = 'tax'
+        where t.folio_id = e.folio_id and t.business_date = e.business_date and coalesce(t.stay_date, o.stay_date) = coalesce(e.stay_date, eo.stay_date)
+          and (case when e.kind in ('reversal', 'adjustment') then t.kind = e.kind else t.kind = 'tax' end)) else 0 end)::bigint as tax
     from folio_entries e
     join folios f on f.id = e.folio_id
     left join transaction_codes tc on tc.property_id = e.property_id and tc.code = e.transaction_code
     left join users u on u.id = e.posted_by
     left join payment_transactions p on p.id = e.payment_transaction_id
-    where e.property_id = ${pid} and e.business_date = ${date}
+    left join folio_entries eo on eo.id = e.reverses_entry_id
+    where e.property_id = ${pid} and e.business_date between ${from} and ${to}
     order by e.created_at, e.transaction_code`));
   const deposits = rowsOf(await db.execute(sql`
-    select dt.kind, dt.amount_cents as amount, dt.created_at, dt.reason, p.method, p.card_brand as brand, p.card_last4 as last4,
+    select dt.kind, dt.amount_cents as amount, dt.created_at, dt.business_date::text as bdate, dt.reason, p.method, p.card_brand as brand, p.card_last4 as last4, p.auth_code,
       coalesce(u.display_name, 'System') as agent, f.folio_number as folio, ${roomOf} as room
     from deposit_transactions dt
     join security_deposits sd on sd.id = dt.security_deposit_id
     join payment_transactions p on p.id = dt.payment_transaction_id
     left join users u on u.id = dt.created_by
     left join lateral (select * from folios f0 where f0.reservation_id = sd.reservation_id order by f0.created_at limit 1) f on true
-    where sd.property_id = ${pid} and dt.business_date = ${date} and dt.kind in ('hold', 'return') and p.type in ('sale', 'cash', 'refund')
+    where sd.property_id = ${pid} and dt.business_date between ${from} and ${to} and dt.kind in ('hold', 'return') and p.type in ('sale', 'cash', 'refund')
     order by dt.created_at`));
 
   const depts = new Map<string, Department>();
-  const dept = (key: string, code: string, name: string, type: "Debit" | "Credit") => {
+  const dept = (key: string, code: string, name: string, type: "Debit" | "Credit", category: string) => {
     let d = depts.get(key);
-    if (!d) depts.set(key, d = { key, code, name, type, lines: [], totals: { gross: 0, void: 0, adjust: 0, net: 0, postings: 0, corrections: 0, adjustments: 0, guestLedger: 0, depLedger: 0 } });
+    if (!d) depts.set(key, d = { key, code, name, type, category, lines: [], totals: emptyTotals() });
     return d;
   };
-  const add = (d: Department, line: Omit<DeptLine, "gross" | "void" | "adjust" | "net">, shown: number, kind: string, guest: number, depLedger: number) => {
+  type Base = Pick<DeptLine, "date" | "folio" | "room" | "time" | "voucher" | "reference" | "ledger" | "agent"> & { sort: string };
+  const add = (d: Department, line: Base, shown: number, kind: string, ledgers: { guest: number; dep: number; city: number }, tax = { taxable: false, cents: 0 }) => {
     const isVoid = kind === "reversal", isAdjust = kind === "adjustment";
-    const l: DeptLine = { ...line, gross: isVoid || isAdjust ? 0 : shown, void: isVoid ? shown : 0, adjust: isAdjust ? shown : 0, net: shown };
+    const l: Sortable = { ...line, gross: isVoid || isAdjust ? 0 : shown, void: isVoid ? shown : 0, adjust: isAdjust ? shown : 0, net: shown,
+      status: isVoid ? "Void" : isAdjust ? "Adjust" : "", taxable: tax.taxable, tax: tax.cents, total: shown + tax.cents };
     d.lines.push(l);
     const t = d.totals;
-    t.gross += l.gross; t.void += l.void; t.adjust += l.adjust; t.net += l.net;
+    t.gross += l.gross; t.void += l.void; t.adjust += l.adjust; t.net += l.net; t.tax += l.tax; t.total += l.total;
     if (isVoid) t.corrections++; else if (isAdjust) t.adjustments++; else t.postings++;
-    t.guestLedger += guest; t.depLedger += depLedger;
+    t.guestLedger += ledgers.guest; t.depLedger += ledgers.dep; t.cityLedger += ledgers.city;
   };
 
   for (const e of entries) {
     const amount = n(e.amount);
-    const base = { folio: e.folio, room: e.room, time: time(e.created_at), reference: e.description, ledger: "Guest" as const, agent: e.agent };
+    const city = !!e.city;
+    const base: Base = {
+      date: mdy(e.bdate), folio: e.folio, room: e.room, time: time(e.created_at), voucher: (e.method === "card" ? e.auth_code : e.note) ?? "",
+      reference: e.description, ledger: city ? "City" : "Guest", agent: e.agent, sort: `${e.bdate} ${new Date(e.created_at).toISOString()}`,
+    };
+    const led = (dep = 0) => ({ guest: city ? 0 : amount, dep, city: city ? amount : 0 });
     if (e.category === "payment") {
       const name = moneyDept(e.method ?? (e.code === "PMT-CASH" ? "cash" : e.code === "PMT-CHECK" ? "check" : "card"), e.brand);
-      add(dept(`pay:${name}`, name.toUpperCase().slice(0, 6), name, "Credit"), base, -amount, e.kind, amount, 0);
+      add(dept(`pay:${name}`, name.toUpperCase().slice(0, 6), name, "Credit", "payment"), base, -amount, e.kind, led());
     } else if (e.category === "deposit") {
-      add(dept("dep-apply", e.code, "Deposit applied to folio", "Credit"), base, -amount, e.kind, amount, -amount);
+      add(dept("dep-apply", e.code, "Deposit applied to folio", "Credit", "deposit"), base, -amount, e.kind, led(-amount));
     } else {
-      add(dept(`code:${e.code}`, e.code, e.name, "Debit"), base, amount, e.kind, amount, 0);
+      add(dept(`code:${e.code}`, e.code, e.name, "Debit", e.category), base, amount, e.kind, led(), { taxable: e.category === "room", cents: n(e.tax) });
     }
   }
   for (const d of deposits) {
     const amount = n(d.amount);
     const name = moneyDept(d.method, d.brand);
-    add(dept(`pay:${name}`, name.toUpperCase().slice(0, 6), name, "Credit"),
-      { folio: d.folio, room: d.room, time: time(d.created_at), reference: d.kind === "return" ? `Deposit returned${d.reason ? ` · ${d.reason}` : ""}` : `Security deposit${d.last4 ? ` · ${d.brand ?? ""} ${d.last4}` : ""}`, ledger: "Adv Dep", agent: d.agent },
-      amount, "posting", 0, -amount);
+    add(dept(`pay:${name}`, name.toUpperCase().slice(0, 6), name, "Credit", "payment"), {
+      date: mdy(d.bdate), folio: d.folio, room: d.room, time: time(d.created_at), voucher: (d.method === "card" ? d.auth_code : null) ?? "",
+      reference: d.kind === "return" ? `Deposit returned${d.reason ? ` · ${d.reason}` : ""}` : `Security deposit${d.last4 ? ` · ${d.brand ?? ""} ${d.last4}` : ""}`,
+      ledger: "Adv Dep", agent: d.agent, sort: `${d.bdate} ${new Date(d.created_at).toISOString()}`,
+    }, amount, "posting", { guest: 0, dep: -amount, city: 0 });
   }
   const list = [...depts.values()].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "Credit" ? -1 : 1));
-  const totals = list.reduce((a, d) => ({
-    gross: a.gross + d.totals.gross, void: a.void + d.totals.void, adjust: a.adjust + d.totals.adjust, net: a.net + d.totals.net,
-    postings: a.postings + d.totals.postings, corrections: a.corrections + d.totals.corrections, adjustments: a.adjustments + d.totals.adjustments,
-    guestLedger: a.guestLedger + d.totals.guestLedger, depLedger: a.depLedger + d.totals.depLedger,
-  }), { gross: 0, void: 0, adjust: 0, net: 0, postings: 0, corrections: 0, adjustments: 0, guestLedger: 0, depLedger: 0 });
+  for (const d of list) d.lines = (d.lines as Sortable[]).sort(byRoom).map(({ sort: _, ...l }) => l);
+  const totals = list.reduce((a, d) => {
+    for (const k of Object.keys(a) as (keyof typeof a)[]) a[k] += d.totals[k];
+    return a;
+  }, emptyTotals());
   return { departments: list, totals };
 }
 

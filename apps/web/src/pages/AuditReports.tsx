@@ -6,8 +6,9 @@ import { useEffect, useState } from "react";
 import { Download, FileDown, FileText, Printer } from "lucide-react";
 import { Loading, useLoad, useMe } from "../ui";
 import { SmartTable } from "../smartTable";
+import { DateRange } from "../dateRange";
 
-type Col = { key: string; label: string; type?: "text" | "money" | "int" | "pct" | "bool" };
+type Col = { key: string; label: string; type?: "text" | "money" | "int" | "pct" | "bool" | "figure" };
 type Section = { title?: string; note?: string; columns: Col[]; rows: Record<string, any>[]; totals?: Record<string, any>; empty?: string };
 type Report = { id: string; title: string; subtitle: string; sections: Section[]; notes?: string[] };
 type Def = { id: string; title: string; description: string; period: "date" | "range" | "now" };
@@ -22,11 +23,11 @@ function cell(v: any, type?: Col["type"]) {
   if (type === "bool") return v ? "Yes" : "";
   return String(v);
 }
-const isRight = (t?: Col["type"]) => t === "money" || t === "int" || t === "pct";
+const isRight = (t?: Col["type"]) => t === "money" || t === "int" || t === "pct" || t === "figure";
 /** Long free text wraps; everything else stays on one line. */
 const WRAP = new Set(["reason", "details", "reference", "error", "original", "action", "next", "what", "type", "for"]);
 /** On screen, these columns are hidden when nothing in them (Print and CSV keep every column). */
-const HIDE_WHEN_EMPTY = new Set(["void", "adjust", "adjustments", "voids", "override", "comp", "exempt", "confidential", "auth", "reference", "ledger", "originalAmount", "lastAmount", "exemptId", "payBy"]);
+const HIDE_WHEN_EMPTY = new Set(["void", "adjust", "adjustments", "voids", "override", "comp", "exempt", "confidential", "auth", "reference", "ledger", "originalAmount", "lastAmount", "exemptId", "payBy", "voucher", "status", "cityLedger"]);
 const blank = (v: any) => v == null || v === "" || v === 0 || v === false;
 const visible = (s: Section) => s.columns.filter((c) => !HIDE_WHEN_EMPTY.has(c.key) || s.rows.some((r) => !blank(r[c.key])) || (s.totals && !blank(s.totals[c.key])));
 const load = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
@@ -90,10 +91,7 @@ export function AuditReports() {
               <select value={archVersion ?? archDay.versions[0]!.version} onChange={(e) => setArchVersion(Number(e.target.value))}>{archDay.versions.map((v) => <option key={v.version} value={v.version}>v{v.version} · {new Date(v.createdAt).toLocaleString()}</option>)}</select></div>}
           </>)}
           {source === "live" && def.period === "date" && <div className="field sm"><label>Business date</label><input type="date" value={date} max={me.businessDate} onChange={(e) => e.target.value && setDate(e.target.value)} /></div>}
-          {source === "live" && def.period === "range" && <>
-            <div className="field sm"><label>From</label><input type="date" value={from} max={me.businessDate} onChange={(e) => e.target.value && setFrom(e.target.value)} /></div>
-            <div className="field sm"><label>To</label><input type="date" value={to} max={me.businessDate} onChange={(e) => e.target.value && setTo(e.target.value)} /></div>
-          </>}
+          {source === "live" && def.period === "range" && <DateRange from={from} to={to} today={me.businessDate} onChange={(f, t) => { setFrom(f); setTo(t > me.businessDate ? me.businessDate : t); }} />}
           {(def.id === "deposits" || def.id === "expiring-rates") && <div className="field sm"><label>Look ahead (days)</label><input type="number" min={1} max={90} value={days} onChange={(e) => setDays(e.target.value)} /></div>}
           {def.id === "credit-limit" && <div className="field sm"><label>Credit limit ($)</label><input type="number" min={0} step={50} value={limit} onChange={(e) => setLimit(e.target.value)} /></div>}
           <div className="ar-actions">

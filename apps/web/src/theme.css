@@ -1205,3 +1205,38 @@ input[type=checkbox], input[type=radio] { width: 18px !important; min-width: 18p
 .scan-ready.busy .scan-dot { background: var(--primary); }
 @keyframes scan-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent); } 50% { box-shadow: 0 0 0 6px transparent; } }
 @media (prefers-reduced-motion: reduce) { .scan-dot { animation: none; } }
+
+/* ================================================================ Report date range */
+.date-range { display: grid; gap: 10px; padding: 14px 16px; margin-bottom: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); }
+.dr-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.dr-dates .field { margin: 0; min-width: 160px; }
+.dr-ico { color: var(--primary); align-self: center; margin-top: 18px; }
+.dr-arrow { color: var(--text-muted); padding-bottom: 10px; }
+.dr-days { padding-bottom: 10px; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.dr-quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dr-sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; }
+.dr-year { height: 32px !important; padding: 0 30px 0 10px !important; border-radius: 999px !important; font-size: 13px; font-weight: 600; }
+.chip-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-secondary); font: 500 13px/1 inherit; font-family: inherit; cursor: pointer; transition: background-color var(--ease), border-color var(--ease), color var(--ease); }
+.chip-btn small { font-size: 11px; color: var(--text-muted); }
+.chip-btn:hover { border-color: var(--primary); color: var(--text-primary); }
+.chip-btn.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.chip-btn.on small { color: rgba(255, 255, 255, .8); }
+.dr-hint { margin: 0; font-size: 12px; color: var(--text-muted); }
+
+/* ================================================================ Payments collected */
+.pay-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.pay-kpi { --tone: var(--text-secondary); display: grid; gap: 4px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); border-top: 3px solid var(--tone); }
+.pay-kpi small { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.pay-kpi b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.pay-kpi span { font-size: 12px; color: var(--text-muted); }
+.pay-kpi.total { --tone: var(--primary); grid-column: span 2; background: linear-gradient(135deg, var(--primary-light), var(--surface)); }
+.pay-kpi.total b { font-size: 30px; }
+@media (max-width: 560px) { .pay-kpi.total { grid-column: auto; } }
+.tone-green { --tone: var(--success); } .tone-blue { --tone: var(--primary); } .tone-orange { --tone: var(--warning); }
+.tone-purple { --tone: var(--purple); } .tone-teal { --tone: #0d9488; } .tone-slate { --tone: #64748b; }
+.type-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); display: inline-block; flex: none; }
+.type-chip { --tone: #64748b; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--tone) 12%, var(--surface)); color: var(--text-primary); white-space: nowrap; }
+.type-chip.tone-green { --tone: var(--success); } .type-chip.tone-blue { --tone: var(--primary); } .type-chip.tone-orange { --tone: var(--warning); }
+.type-chip.tone-purple { --tone: var(--purple); } .type-chip.tone-teal { --tone: #0d9488; }
+.type-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.data-table tfoot td { border-top: 2px solid var(--border); background: var(--surface-soft); padding: 10px 14px; }

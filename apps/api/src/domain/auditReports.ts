@@ -12,10 +12,12 @@ import { HttpError } from "../auth.js";
 import { addDays, nightsBetween } from "./dates.js";
 import { buildAuditReport, departmentAudit, type Metrics } from "./auditReport.js";
 
-export type ColType = "text" | "money" | "int" | "pct" | "bool";
+/** figure = a number already written out ("$1,253.22", "84.50"), shown right-aligned. */
+export type ColType = "text" | "money" | "int" | "pct" | "bool" | "figure";
 export type Col = { key: string; label: string; type?: ColType };
 export type Section = { title?: string; note?: string; columns: Col[]; rows: Record<string, unknown>[]; totals?: Record<string, unknown>; empty?: string };
-export type ReportOut = { id: string; title: string; subtitle: string; sections: Section[]; notes?: string[] };
+/** onePage: printed and PDF copies are squeezed onto one sheet (Managers Report). */
+export type ReportOut = { id: string; title: string; subtitle: string; sections: Section[]; notes?: string[]; onePage?: boolean };
 export type Params = { date: string; from: string; to: string; businessDate: string; timezone: string; days: number; limitCents: number };
 type Def = {
   id: string; title: string; description: string;
@@ -60,6 +62,12 @@ async function dayWindow(db: Db, pid: string, date: string, tz: string) {
   return { start: prev ?? tzMidnight(date, tz), end: cur ?? new Date() };
 }
 
+/** From the start of the first business day to the end of the last. */
+async function rangeWindow(db: Db, pid: string, p: Params) {
+  const a = await dayWindow(db, pid, p.from, p.timezone);
+  return { start: a.start, end: p.to === p.from ? a.end : (await dayWindow(db, pid, p.to, p.timezone)).end };
+}
+
 const guestName = sql`(select g.last_name || ', ' || g.first_name from guests g where g.id = r.primary_guest_id)`;
 const roomNo = sql`(select rm.number from reservation_rooms rr0 join rooms rm on rm.id = rr0.room_id where rr0.reservation_id = r.id and rr0.room_id is not null order by (rr0.state = 'active') desc, rr0.start_date desc limit 1)`;
 const typeCode = sql`(select rt.code from reservation_rooms rr1 join room_types rt on rt.id = rr1.room_type_id where rr1.reservation_id = r.id order by (rr1.state = 'active') desc, rr1.start_date desc limit 1)`;
@@ -70,17 +78,19 @@ const RES_COLS: Col[] = [{ key: "room", label: "Room" }, { key: "guest", label: 
 // ---------------------------------------------------------------- Reports
 
 const dailyActivity: Def = {
-  id: "daily-activity", title: "Daily Activity", period: "date",
-  description: "Arrivals, departures, no-shows, cancellations, new bookings and room moves for the day.",
+  id: "daily-activity", title: "Daily Activity", period: "range",
+  description: "Arrivals, departures, no-shows, cancellations, new bookings and room moves for the days picked.",
   async run(db, pid, p) {
-    const { start, end } = await dayWindow(db, pid, p.date, p.timezone);
+    const { start, end } = await rangeWindow(db, pid, p);
+    const many = p.from !== p.to;
+    const day: Col[] = many ? [{ key: "day", label: "Date" }] : [];
     const base = sql`select r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, ${typeCode} as type,
       r.arrival_date::text as arrival, r.departure_date::text as departure, (r.departure_date - r.arrival_date) as nights, r.channel,
       r.checked_in_at, r.checked_out_at, r.cancelled_at, r.cancellation_reason, r.created_at, r.adults, r.children, ${balanceOf} as balance
       from reservations r where r.property_id = ${pid} and not r.is_test`;
-    const arrivals = await q(db, sql`${base} and r.arrival_date = ${p.date} and r.status in ('checked_in','checked_out') order by room`);
-    const departures = await q(db, sql`${base} and r.departure_date = ${p.date} and r.status = 'checked_out' order by room`);
-    const noShows = await q(db, sql`${base} and r.arrival_date = ${p.date} and r.status = 'no_show' order by guest`);
+    const arrivals = await q(db, sql`${base} and r.arrival_date between ${p.from} and ${p.to} and r.status in ('checked_in','checked_out') order by r.arrival_date, room`);
+    const departures = await q(db, sql`${base} and r.departure_date between ${p.from} and ${p.to} and r.status = 'checked_out' order by r.departure_date, room`);
+    const noShows = await q(db, sql`${base} and r.arrival_date between ${p.from} and ${p.to} and r.status = 'no_show' order by r.arrival_date, guest`);
     const cancels = await q(db, sql`${base} and r.cancelled_at > ${start} and r.cancelled_at <= ${end} order by r.cancelled_at`);
     const made = await q(db, sql`${base} and r.created_at > ${start} and r.created_at <= ${end} order by r.created_at`);
     const moves = await q(db, sql`
@@ -89,14 +99,14 @@ const dailyActivity: Def = {
       where r.property_id = ${pid} and e.event_type in ('moved', 'room_moved') and e.created_at > ${start} and e.created_at <= ${end} order by e.created_at`);
     const res = (rows: any[], extra: (r: any) => Record<string, unknown>) => rows.map((r) => ({ room: r.room ?? "—", guest: r.guest, conf: r.conf, type: r.type, ...extra(r) }));
     return {
-      subtitle: long(p.date),
+      subtitle: span(p),
       sections: [
-        { title: `Arrivals (${arrivals.length})`, columns: [...RES_COLS, { key: "type", label: "Type" }, { key: "departure", label: "Departure" }, { key: "nights", label: "Nights", type: "int" }, { key: "guests", label: "Ad / Ch" }, { key: "how", label: "Came as" }, { key: "at", label: "Checked in" }],
-          rows: res(arrivals, (r) => ({ departure: short(r.departure), nights: n(r.nights), guests: `${r.adults} / ${r.children}`, how: r.channel === "walk_in" ? "Walk-in" : "Reservation", at: clock(r.checked_in_at, p.timezone) })), empty: "No arrivals." },
-        { title: `Departures (${departures.length})`, columns: [...RES_COLS, { key: "arrival", label: "Arrival" }, { key: "nights", label: "Nights", type: "int" }, { key: "balance", label: "Balance", type: "money" }, { key: "at", label: "Checked out" }],
-          rows: res(departures, (r) => ({ arrival: short(r.arrival), nights: n(r.nights), balance: n(r.balance), at: clock(r.checked_out_at, p.timezone) })), empty: "No departures." },
-        { title: `No-shows (${noShows.length})`, columns: [...RES_COLS, { key: "departure", label: "Departure" }, { key: "nights", label: "Nights", type: "int" }],
-          rows: res(noShows, (r) => ({ departure: short(r.departure), nights: n(r.nights) })), empty: "No no-shows." },
+        { title: `Arrivals (${arrivals.length})`, columns: [...day, ...RES_COLS, { key: "type", label: "Type" }, { key: "departure", label: "Departure" }, { key: "nights", label: "Nights", type: "int" }, { key: "guests", label: "Ad / Ch" }, { key: "how", label: "Came as" }, { key: "at", label: "Checked in" }],
+          rows: res(arrivals, (r) => ({ day: short(r.arrival), departure: short(r.departure), nights: n(r.nights), guests: `${r.adults} / ${r.children}`, how: r.channel === "walk_in" ? "Walk-in" : "Reservation", at: clock(r.checked_in_at, p.timezone) })), empty: "No arrivals." },
+        { title: `Departures (${departures.length})`, columns: [...day, ...RES_COLS, { key: "arrival", label: "Arrival" }, { key: "nights", label: "Nights", type: "int" }, { key: "balance", label: "Balance", type: "money" }, { key: "at", label: "Checked out" }],
+          rows: res(departures, (r) => ({ day: short(r.departure), arrival: short(r.arrival), nights: n(r.nights), balance: n(r.balance), at: clock(r.checked_out_at, p.timezone) })), empty: "No departures." },
+        { title: `No-shows (${noShows.length})`, columns: [...day, ...RES_COLS, { key: "departure", label: "Departure" }, { key: "nights", label: "Nights", type: "int" }],
+          rows: res(noShows, (r) => ({ day: short(r.arrival), departure: short(r.departure), nights: n(r.nights) })), empty: "No no-shows." },
         { title: `Cancellations (${cancels.length})`, columns: [...RES_COLS, { key: "arrival", label: "Arrival" }, { key: "nights", label: "Nights", type: "int" }, { key: "reason", label: "Reason" }, { key: "at", label: "Cancelled" }],
           rows: res(cancels, (r) => ({ arrival: short(r.arrival), nights: n(r.nights), reason: r.cancellation_reason ?? "", at: clock(r.cancelled_at, p.timezone) })), empty: "No cancellations." },
         { title: `New reservations (${made.length})`, columns: [...RES_COLS, { key: "arrival", label: "Arrival" }, { key: "departure", label: "Departure" }, { key: "nights", label: "Nights", type: "int" }, { key: "channel", label: "Channel" }, { key: "at", label: "Booked" }],
@@ -108,62 +118,61 @@ const dailyActivity: Def = {
   },
 };
 
+/** Jonas Department Audit columns. */
 const deptCols: Col[] = [
-  { key: "folio", label: "Folio #" }, { key: "room", label: "Room" }, { key: "time", label: "Posted" }, { key: "reference", label: "Reference" },
-  { key: "gross", label: "Gross", type: "money" }, { key: "void", label: "Void", type: "money" }, { key: "adjust", label: "Adjust", type: "money" }, { key: "net", label: "Net", type: "money" },
+  { key: "date", label: "Business Date" }, { key: "folio", label: "Folio #" }, { key: "room", label: "Room# / Acct#" }, { key: "time", label: "Post Date Time" },
+  { key: "voucher", label: "Voucher" }, { key: "reference", label: "Reference" },
+  { key: "gross", label: "Gross Posting", type: "money" }, { key: "void", label: "Void Amount", type: "money" }, { key: "adjust", label: "Adjust Amount", type: "money" }, { key: "net", label: "Net Posting", type: "money" },
   { key: "ledger", label: "Ledger" }, { key: "agent", label: "Agent" },
 ];
 const recapCols: Col[] = [
   { key: "code", label: "Dept" }, { key: "type", label: "Type" }, { key: "name", label: "Description" },
   { key: "gross", label: "Gross", type: "money" }, { key: "void", label: "Corrected", type: "money" }, { key: "adjust", label: "Adjusted", type: "money" }, { key: "net", label: "Net", type: "money" },
   { key: "postings", label: "Postings", type: "int" }, { key: "corrections", label: "Corrections", type: "int" }, { key: "adjustments", label: "Adjustments", type: "int" },
-  { key: "guestLedger", label: "Guest Ledger", type: "money" }, { key: "depLedger", label: "Dep Ledger", type: "money" },
+  { key: "guestLedger", label: "Guest Ledger", type: "money" }, { key: "depLedger", label: "Dep Ledger", type: "money" }, { key: "cityLedger", label: "City Ledger", type: "money" },
 ];
+/** "9/10/2026 - 9/30/2026", or the long date for one day. */
+const span = (p: Params) => (p.from === p.to ? long(p.from) : `${short(p.from)} - ${short(p.to)}`);
+const JONAS_HEAD = "Department: All, Shift: All, Agent: All, Sort By: Room Number";
 
 const departmentAuditReport: Def = {
-  id: "department-audit", title: "Department Audit", period: "date",
-  description: "Every posting of the day by department (payment type, tax, room, fee), with a recap and ledger effects.",
+  id: "department-audit", title: "Department Audit", period: "range",
+  description: "Every posting by department (payment type, tax, room, fee), sorted by room number, with a recap and ledger effects.",
   async run(db, pid, p) {
-    const da = await departmentAudit(db, pid, p.date, p.timezone);
+    const da = await departmentAudit(db, pid, p.from, p.timezone, p.to);
     return {
-      subtitle: long(p.date),
+      subtitle: `${JONAS_HEAD} · ${span(p)}`,
       sections: [
-        ...da.departments.map((d) => ({ title: `${d.name} · ${d.type}`, columns: deptCols, rows: d.lines as unknown as Record<string, unknown>[], totals: { reference: "Totals", gross: d.totals.gross, void: d.totals.void, adjust: d.totals.adjust, net: d.totals.net } })),
-        { title: "Recap", columns: recapCols, rows: da.departments.map((d) => ({ code: d.code, type: d.type, name: d.name, ...d.totals })), totals: { code: "Totals", ...da.totals }, empty: "Nothing was posted." },
+        ...da.departments.map((d) => ({ title: `${d.name} - ${d.type}`, columns: deptCols, rows: d.lines as unknown as Record<string, unknown>[],
+          totals: { date: "Totals", gross: d.totals.gross, void: d.totals.void, adjust: d.totals.adjust, net: d.totals.net } })),
+        { title: "Recap", columns: recapCols, rows: da.departments.map((d) => ({ code: d.code, type: d.type, name: d.name, ...d.totals })), totals: { code: "Totals:", ...da.totals }, empty: "Nothing was posted." },
       ],
     };
   },
 };
 
 const departmentAuditTax: Def = {
-  id: "department-audit-tax", title: "Department Audit with Tax", period: "date",
-  description: "Each room night posted, with every tax charged on it side by side.",
+  id: "department-audit-tax", title: "Department Audit with Tax", period: "range",
+  description: "Every posting by department with the tax charged on it: net posting, tax and total, sorted by room number.",
   async run(db, pid, p) {
-    const rows = await q(db, sql`
-      select f.folio_number as folio, e.stay_date::text as night, r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room,
-        tc.category, e.transaction_code as code, coalesce(tc.name, e.transaction_code) as name, sum(e.amount_cents)::bigint as cents
-      from folio_entries e join folios f on f.id = e.folio_id join reservations r on r.id = f.reservation_id
-      left join transaction_codes tc on tc.property_id = e.property_id and tc.code = e.transaction_code
-      where e.property_id = ${pid} and e.business_date = ${p.date} and tc.category in ('room', 'tax')
-      group by f.folio_number, e.stay_date, r.id, tc.category, e.transaction_code, tc.name order by room, night`);
-    const taxes = [...new Map(rows.filter((r: any) => r.category === "tax").map((r: any) => [r.code, r.name])).entries()].sort();
-    const byKey = new Map<string, Record<string, unknown>>();
-    for (const r of rows) {
-      const k = `${r.folio}|${r.night}`;
-      const row: Record<string, unknown> = byKey.get(k) ?? { folio: r.folio, room: r.room ?? "—", guest: r.guest, conf: r.conf, night: md(r.night), room_cents: 0, tax_total: 0 };
-      if (r.category === "room") row.room_cents = n(row.room_cents) + n(r.cents);
-      else { row[`t_${r.code}`] = n(row[`t_${r.code}`]) + n(r.cents); row.tax_total = n(row.tax_total) + n(r.cents); }
-      byKey.set(k, row);
-    }
-    const out = [...byKey.values()].map((r) => ({ ...r, total: n(r.room_cents) + n(r.tax_total) }));
-    const moneyKeys = ["room_cents", ...taxes.map(([c]) => `t_${c}`), "tax_total", "total"];
+    const da = await departmentAudit(db, pid, p.from, p.timezone, p.to);
+    const depts = da.departments.filter((d) => d.category !== "tax");
+    const cols: Col[] = [
+      { key: "date", label: "Business Date" }, { key: "folio", label: "Folio #" }, { key: "room", label: "Room# / Acct#" }, { key: "time", label: "Post Date Time" },
+      { key: "voucher", label: "Voucher" }, { key: "reference", label: "Reference" }, { key: "status", label: "Posting Status" }, { key: "taxable", label: "Taxable", type: "bool" },
+      { key: "net", label: "Net Posting", type: "money" }, { key: "tax", label: "Tax", type: "money" }, { key: "total", label: "Total", type: "money" }, { key: "agent", label: "Agent" },
+    ];
+    const recap = depts.map((d) => ({ code: d.code, type: d.type, name: d.name, postings: d.totals.postings + d.totals.corrections + d.totals.adjustments, net: d.totals.net, tax: d.totals.tax, total: d.totals.total }));
     return {
-      subtitle: long(p.date),
-      sections: [{
-        columns: [{ key: "room", label: "Room" }, { key: "folio", label: "Folio #" }, { key: "guest", label: "Guest" }, { key: "night", label: "Night" }, { key: "room_cents", label: "Room", type: "money" },
-          ...taxes.map(([code, name]) => ({ key: `t_${code}`, label: name as string, type: "money" as const })), { key: "tax_total", label: "Total tax", type: "money" }, { key: "total", label: "Total", type: "money" }],
-        rows: out, totals: totalsOf(out, moneyKeys, { guest: "Totals" }), empty: "No room charges were posted.",
-      }],
+      subtitle: `${JONAS_HEAD} · ${span(p)}`,
+      notes: ["Tax is shown on the posting it was charged for (room night, fee), so tax departments are not listed on their own."],
+      sections: [
+        ...depts.map((d) => ({ title: `${d.name} - ${d.type}`, columns: cols, rows: d.lines as unknown as Record<string, unknown>[],
+          totals: { date: "Totals", net: d.totals.net, tax: d.totals.tax, total: d.totals.total } })),
+        { title: "Recap", columns: [{ key: "code", label: "Dept" }, { key: "type", label: "Type" }, { key: "name", label: "Description" }, { key: "postings", label: "Postings", type: "int" },
+          { key: "net", label: "Net Posting", type: "money" }, { key: "tax", label: "Tax", type: "money" }, { key: "total", label: "Total", type: "money" }],
+          rows: recap, totals: totalsOf(recap, ["postings", "net", "tax", "total"], { code: "Totals:" }), empty: "Nothing was posted." },
+      ],
     };
   },
 };
@@ -200,42 +209,43 @@ const transactionTotals: Def = {
 };
 
 const ledgerBalance: Def = {
-  id: "ledger-balance", title: "Ledger Balance Reports", period: "date",
-  description: "Guest, city and deposit ledgers: opening balance, the day's activity, closing balance, and who makes up the balance.",
+  id: "ledger-balance", title: "Ledger Balance Reports", period: "range",
+  description: "Guest, city and deposit ledgers: opening balance, the activity in the dates picked, closing balance, and who makes up the balance.",
   async run(db, pid, p) {
+    const end = p.to;
     const [led] = await q(db, sql`
       select
-        coalesce(sum(e.amount_cents) filter (where e.business_date < ${p.date} and f.reservation_id is not null), 0)::bigint as g_open,
-        coalesce(sum(e.amount_cents) filter (where e.business_date = ${p.date} and f.reservation_id is not null and tc.category in ('room', 'tax', 'fee')), 0)::bigint as g_charges,
-        coalesce(sum(e.amount_cents) filter (where e.business_date = ${p.date} and f.reservation_id is not null and tc.category = 'payment'), 0)::bigint as g_payments,
-        coalesce(sum(e.amount_cents) filter (where e.business_date = ${p.date} and f.reservation_id is not null and tc.category = 'deposit'), 0)::bigint as g_deposits,
-        coalesce(sum(e.amount_cents) filter (where e.business_date = ${p.date} and f.reservation_id is not null and coalesce(tc.category, 'other') not in ('room', 'tax', 'fee', 'payment', 'deposit')), 0)::bigint as g_other,
-        coalesce(sum(e.amount_cents) filter (where e.business_date <= ${p.date} and f.reservation_id is not null), 0)::bigint as g_close,
-        coalesce(sum(e.amount_cents) filter (where e.business_date < ${p.date} and f.reservation_id is null), 0)::bigint as c_open,
-        coalesce(sum(e.amount_cents) filter (where e.business_date = ${p.date} and f.reservation_id is null), 0)::bigint as c_day,
-        coalesce(sum(e.amount_cents) filter (where e.business_date <= ${p.date} and f.reservation_id is null), 0)::bigint as c_close
+        coalesce(sum(e.amount_cents) filter (where e.business_date < ${p.from} and f.reservation_id is not null), 0)::bigint as g_open,
+        coalesce(sum(e.amount_cents) filter (where e.business_date between ${p.from} and ${p.to} and f.reservation_id is not null and tc.category in ('room', 'tax', 'fee')), 0)::bigint as g_charges,
+        coalesce(sum(e.amount_cents) filter (where e.business_date between ${p.from} and ${p.to} and f.reservation_id is not null and tc.category = 'payment'), 0)::bigint as g_payments,
+        coalesce(sum(e.amount_cents) filter (where e.business_date between ${p.from} and ${p.to} and f.reservation_id is not null and tc.category = 'deposit'), 0)::bigint as g_deposits,
+        coalesce(sum(e.amount_cents) filter (where e.business_date between ${p.from} and ${p.to} and f.reservation_id is not null and coalesce(tc.category, 'other') not in ('room', 'tax', 'fee', 'payment', 'deposit')), 0)::bigint as g_other,
+        coalesce(sum(e.amount_cents) filter (where e.business_date <= ${end} and f.reservation_id is not null), 0)::bigint as g_close,
+        coalesce(sum(e.amount_cents) filter (where e.business_date < ${p.from} and f.reservation_id is null), 0)::bigint as c_open,
+        coalesce(sum(e.amount_cents) filter (where e.business_date between ${p.from} and ${p.to} and f.reservation_id is null), 0)::bigint as c_day,
+        coalesce(sum(e.amount_cents) filter (where e.business_date <= ${end} and f.reservation_id is null), 0)::bigint as c_close
       from folio_entries e join folios f on f.id = e.folio_id
       left join transaction_codes tc on tc.property_id = e.property_id and tc.code = e.transaction_code
       where e.property_id = ${pid}`);
     const [dep] = await q(db, sql`
-      select coalesce(sum(dt.amount_cents) filter (where dt.business_date < ${p.date}), 0)::bigint as open,
-        coalesce(sum(dt.amount_cents) filter (where dt.business_date = ${p.date} and dt.kind = 'hold'), 0)::bigint as received,
-        coalesce(sum(dt.amount_cents) filter (where dt.business_date = ${p.date} and dt.kind = 'apply_to_folio'), 0)::bigint as applied,
-        coalesce(sum(dt.amount_cents) filter (where dt.business_date = ${p.date} and dt.kind in ('return', 'forfeit')), 0)::bigint as returned,
-        coalesce(sum(dt.amount_cents) filter (where dt.business_date <= ${p.date}), 0)::bigint as close
+      select coalesce(sum(dt.amount_cents) filter (where dt.business_date < ${p.from}), 0)::bigint as open,
+        coalesce(sum(dt.amount_cents) filter (where dt.business_date between ${p.from} and ${p.to} and dt.kind = 'hold'), 0)::bigint as received,
+        coalesce(sum(dt.amount_cents) filter (where dt.business_date between ${p.from} and ${p.to} and dt.kind = 'apply_to_folio'), 0)::bigint as applied,
+        coalesce(sum(dt.amount_cents) filter (where dt.business_date between ${p.from} and ${p.to} and dt.kind in ('return', 'forfeit')), 0)::bigint as returned,
+        coalesce(sum(dt.amount_cents) filter (where dt.business_date <= ${end}), 0)::bigint as close
       from deposit_transactions dt join security_deposits sd on sd.id = dt.security_deposit_id where sd.property_id = ${pid}`);
     const folios = (await q(db, sql`
       select f.folio_number as folio, r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, r.status,
         r.arrival_date::text as arrival, r.departure_date::text as departure, sum(e.amount_cents)::bigint as balance
       from folio_entries e join folios f on f.id = e.folio_id join reservations r on r.id = f.reservation_id
-      where e.property_id = ${pid} and e.business_date <= ${p.date}
+      where e.property_id = ${pid} and e.business_date <= ${end}
       group by f.id, r.id having sum(e.amount_cents) <> 0 order by room nulls last, guest`)).map((r: any) => ({
         room: r.room ?? "—", guest: r.guest, conf: r.conf, folio: r.folio, status: String(r.status).replace("_", " "), arrival: short(r.arrival), departure: short(r.departure), balance: n(r.balance),
       }));
     const deposits = (await q(db, sql`
       select r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, r.status, sum(dt.amount_cents)::bigint as held
       from deposit_transactions dt join security_deposits sd on sd.id = dt.security_deposit_id join reservations r on r.id = sd.reservation_id
-      where sd.property_id = ${pid} and dt.business_date <= ${p.date} group by r.id having sum(dt.amount_cents) <> 0 order by room nulls last`)).map((r: any) => ({
+      where sd.property_id = ${pid} and dt.business_date <= ${end} group by r.id having sum(dt.amount_cents) <> 0 order by room nulls last`)).map((r: any) => ({
         room: r.room ?? "—", guest: r.guest, conf: r.conf, status: String(r.status).replace("_", " "), held: n(r.held),
       }));
     const sumCols: Col[] = [{ key: "ledger", label: "Ledger" }, { key: "open", label: "Opening", type: "money" }, { key: "charges", label: "Charges", type: "money" }, { key: "payments", label: "Payments", type: "money" },
@@ -246,7 +256,7 @@ const ledgerBalance: Def = {
       { ledger: "Deposit ledger", open: n(dep?.open), charges: 0, payments: n(dep?.received), deposits: n(dep?.applied), other: n(dep?.returned), close: n(dep?.close) },
     ];
     return {
-      subtitle: `Balances at the close of ${long(p.date)}`,
+      subtitle: p.from === p.to ? `Balances at the close of ${long(p.to)}` : `${span(p)} · closing balances at the end of ${long(p.to)}`,
       notes: ["Guest ledger: charges add, payments subtract. Deposit ledger: deposits taken add; deposits applied to folios, returned or kept subtract."],
       sections: [
         { title: "Summary", columns: sumCols, rows: summary },
@@ -260,35 +270,35 @@ const ledgerBalance: Def = {
 };
 
 const depositsDue: Def = {
-  id: "deposits", title: "Deposits Due/Received", period: "date",
-  description: "Deposits taken or returned on the day, and upcoming arrivals whose deposit isn't in yet.",
+  id: "deposits", title: "Deposits Due/Received", period: "range",
+  description: "Deposits taken or returned in the dates picked, and upcoming arrivals whose deposit isn't in yet.",
   async run(db, pid, p) {
     const received = (await q(db, sql`
       select dt.kind, dt.amount_cents, dt.created_at, dt.reason, r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room,
         p.method, p.type, p.card_brand as brand, p.card_last4 as last4, coalesce(u.display_name, 'System') as by
       from deposit_transactions dt join security_deposits sd on sd.id = dt.security_deposit_id join reservations r on r.id = sd.reservation_id
       left join payment_transactions p on p.id = dt.payment_transaction_id left join users u on u.id = dt.created_by
-      where sd.property_id = ${pid} and dt.business_date = ${p.date} order by dt.created_at`)).map((r: any) => ({
+      where sd.property_id = ${pid} and dt.business_date between ${p.from} and ${p.to} order by dt.created_at`)).map((r: any) => ({
         room: r.room ?? "—", guest: r.guest, conf: r.conf,
         what: ({ hold: "Received", apply_to_folio: "Applied to folio", return: "Returned", forfeit: "Kept (forfeited)" } as Record<string, string>)[r.kind] ?? r.kind,
         how: r.method === "card" ? `${r.type === "authorization" ? "Card hold" : "Card"} ${r.brand ?? ""} ${r.last4 ?? ""}`.trim() : r.method ?? "", amount: n(r.amount_cents), by: r.by, at: clock(r.created_at, p.timezone),
       }));
     const [prop] = await db.select({ dflt: s.properties.securityDepositCents }).from(s.properties).where(eq(s.properties.id, pid));
-    const until = addDays(p.date, p.days);
+    const until = addDays(p.to, p.days);
     const due = (await q(db, sql`
       select r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, r.arrival_date::text as arrival, r.departure_date::text as departure,
         (select max(sd.required_cents) from security_deposits sd where sd.reservation_id = r.id) as required,
         (select coalesce(sum(dt.amount_cents), 0) from deposit_transactions dt join security_deposits sd on sd.id = dt.security_deposit_id where sd.reservation_id = r.id) as held,
         r.payment_type
-      from reservations r where r.property_id = ${pid} and not r.is_test and r.status = 'confirmed' and r.arrival_date > ${p.date} and r.arrival_date <= ${until}
+      from reservations r where r.property_id = ${pid} and not r.is_test and r.status = 'confirmed' and r.arrival_date > ${p.to} and r.arrival_date <= ${until}
       order by r.arrival_date, guest`)).map((r: any) => {
         const required = r.required == null ? n(prop?.dflt) : n(r.required);
         return { room: r.room ?? "—", guest: r.guest, conf: r.conf, arrival: short(r.arrival), departure: short(r.departure), payBy: r.payment_type ?? "", required, held: n(r.held), due: Math.max(0, required - n(r.held)) };
       }).filter((r) => r.due > 0);
     return {
-      subtitle: long(p.date),
+      subtitle: span(p),
       sections: [
-        { title: "Received / returned today", columns: [...RES_COLS, { key: "what", label: "What" }, { key: "how", label: "How" }, { key: "amount", label: "Amount", type: "money" }, { key: "by", label: "By" }, { key: "at", label: "When" }],
+        { title: p.from === p.to ? "Received / returned today" : "Received / returned", columns: [...RES_COLS, { key: "what", label: "What" }, { key: "how", label: "How" }, { key: "amount", label: "Amount", type: "money" }, { key: "by", label: "By" }, { key: "at", label: "When" }],
           rows: received, totals: totalsOf(received, ["amount"], { guest: "Net" }), empty: "No deposit activity." },
         { title: `Due: arrivals in the next ${p.days} days without their deposit`, columns: [...RES_COLS, { key: "arrival", label: "Arrival" }, { key: "departure", label: "Departure" }, { key: "payBy", label: "Pay by" }, { key: "required", label: "Required", type: "money" }, { key: "held", label: "Held", type: "money" }, { key: "due", label: "Due", type: "money" }],
           rows: due, totals: totalsOf(due, ["required", "held", "due"], { guest: "Total" }), empty: "Every upcoming arrival has its deposit." },
@@ -297,52 +307,52 @@ const depositsDue: Def = {
   },
 };
 
-/** One row per room occupied on the night, with the rate code's price next to the rate charged. */
-async function rateNights(db: Db, pid: string, date: string) {
+/** One row per room per night occupied, with the rate code's price next to the rate charged. */
+async function rateNights(db: Db, pid: string, from: string, to: string) {
   return (await q(db, sql`
-    select r.id, r.confirmation_number as conf, ${guestName} as guest, rm.number as room, rt.code as type, r.status,
+    select r.id, nr.stay_date::text as night, r.confirmation_number as conf, ${guestName} as guest, rm.number as room, rt.code as type, r.status,
       coalesce(np.code, rp.code) as rate_code, nr.amount_cents as rate, nr.is_override, nr.is_complimentary, nr.is_confidential, r.tax_exempt,
       coalesce(dr.amount_cents, pp.nightly_cents) as standard,
-      (select sum(e.amount_cents) from folio_entries e join folios f on f.id = e.folio_id where f.reservation_id = r.id and e.transaction_code = 'RM' and e.stay_date = ${date}) as charged
+      (select sum(e.amount_cents) from folio_entries e join folios f on f.id = e.folio_id where f.reservation_id = r.id and e.transaction_code = 'RM' and e.stay_date = nr.stay_date) as charged
     from reservation_rooms rr
     join reservations r on r.id = rr.reservation_id and not r.is_test
-    join reservation_nightly_rates nr on nr.reservation_room_id = rr.id and nr.stay_date = ${date}
+    join reservation_nightly_rates nr on nr.reservation_room_id = rr.id and nr.stay_date between ${from} and ${to} and nr.stay_date >= rr.start_date and nr.stay_date < rr.end_date
     left join rooms rm on rm.id = rr.room_id
     join room_types rt on rt.id = rr.room_type_id
     join rate_plans rp on rp.id = rr.rate_plan_id
     left join rate_plans np on np.id = nr.rate_plan_id
     left join rate_plan_prices pp on pp.rate_plan_id = coalesce(nr.rate_plan_id, rr.rate_plan_id) and pp.room_type_id = rr.room_type_id
-    left join daily_rates dr on dr.rate_plan_id = coalesce(nr.rate_plan_id, rr.rate_plan_id) and dr.room_type_id = rr.room_type_id and dr.stay_date = ${date}
-    where r.property_id = ${pid} and rr.state <> 'cancelled' and rr.start_date <= ${date} and rr.end_date > ${date}
+    left join daily_rates dr on dr.rate_plan_id = coalesce(nr.rate_plan_id, rr.rate_plan_id) and dr.room_type_id = rr.room_type_id and dr.stay_date = nr.stay_date
+    where r.property_id = ${pid} and rr.state <> 'cancelled' and rr.start_date <= ${to} and rr.end_date > ${from}
       and r.status in ('checked_in', 'checked_out', 'confirmed')
-    order by length(rm.number), rm.number`)).map((r: any) => ({
-      room: r.room ?? "—", guest: r.guest, conf: r.conf, type: r.type, status: String(r.status).replace("_", " "), rateCode: r.rate_code,
+    order by nr.stay_date, length(rm.number), rm.number`)).map((r: any) => ({
+      night: short(r.night), room: r.room ?? "—", guest: r.guest, conf: r.conf, type: r.type, status: String(r.status).replace("_", " "), rateCode: r.rate_code,
       standard: r.standard == null ? null : n(r.standard), rate: n(r.rate), variance: r.standard == null ? 0 : n(r.rate) - n(r.standard),
       charged: r.charged == null ? null : n(r.charged), override: !!r.is_override, comp: !!r.is_complimentary, confidential: !!r.is_confidential, exempt: !!r.tax_exempt,
     }));
 }
-const rateCols: Col[] = [...RES_COLS, { key: "type", label: "Type" }, { key: "rateCode", label: "Rate code" }, { key: "standard", label: "Rate code price", type: "money" }, { key: "rate", label: "Rate", type: "money" },
+const rateCols = (p: Params): Col[] => [...(p.from === p.to ? [] : [{ key: "night", label: "Night" }]), ...RES_COLS, { key: "type", label: "Type" }, { key: "rateCode", label: "Rate code" }, { key: "standard", label: "Rate code price", type: "money" }, { key: "rate", label: "Rate", type: "money" },
   { key: "variance", label: "Variance", type: "money" }, { key: "charged", label: "Posted", type: "money" }, { key: "override", label: "Override", type: "bool" }, { key: "comp", label: "Comp", type: "bool" }, { key: "exempt", label: "Tax exempt", type: "bool" }];
 
 const roomRateAudit: Def = {
-  id: "room-rate-audit", title: "Room Rate Audit", period: "date",
-  description: "Every occupied room for the night with its rate code, rate, and what was posted.",
+  id: "room-rate-audit", title: "Room Rate Audit", period: "range",
+  description: "Every occupied room for each night with its rate code, rate, and what was posted.",
   async run(db, pid, p) {
-    const rows = await rateNights(db, pid, p.date);
+    const rows = await rateNights(db, pid, p.from, p.to);
     return {
-      subtitle: long(p.date),
+      subtitle: span(p),
       notes: ["Posted is the room charge on the folio for this night. It stays blank until Close day posts it."],
-      sections: [{ columns: rateCols, rows, totals: { ...totalsOf(rows, ["rate", "variance", "charged"], { guest: count(rows.length, "room") }) }, empty: "No rooms occupied." }],
+      sections: [{ columns: rateCols(p), rows, totals: { ...totalsOf(rows, ["rate", "variance", "charged"], { guest: count(rows.length, p.from === p.to ? "room" : "room night") }) }, empty: "No rooms occupied." }],
     };
   },
 };
 
 const roomRateVariance: Def = {
-  id: "room-rate-variance", title: "Room Rate Variance", period: "date",
+  id: "room-rate-variance", title: "Room Rate Variance", period: "range",
   description: "Rooms whose rate differs from their rate code's price (overrides, comps, discounts).",
   async run(db, pid, p) {
-    const rows = (await rateNights(db, pid, p.date)).filter((r) => r.variance !== 0 || r.override || r.comp);
-    return { subtitle: long(p.date), sections: [{ columns: rateCols, rows, totals: totalsOf(rows, ["rate", "variance"], { guest: count(rows.length, "room") }), empty: "Every room is at its rate code's price." }] };
+    const rows = (await rateNights(db, pid, p.from, p.to)).filter((r) => r.variance !== 0 || r.override || r.comp);
+    return { subtitle: span(p), sections: [{ columns: rateCols(p), rows, totals: totalsOf(rows, ["rate", "variance"], { guest: count(rows.length, p.from === p.to ? "room" : "room night") }), empty: "Every room is at its rate code's price." }] };
   },
 };
 
@@ -413,12 +423,12 @@ const managersReport: Def = {
     const r = await buildAuditReport(db, pid, p.date);
     const cols = [["today", "Today"], ["ptd", "Period To Date"], ["ytd", "Year To Date"], ["lyToday", "Last Year Today"], ["lyPtd", "Last Year PTD"], ["lyYtd", "Last Year YTD"]] as const;
     return {
-      subtitle: long(p.date),
+      subtitle: long(p.date), onePage: true,
       notes: ["Day-use and comp rooms count as rooms sold. Out-of-order rooms are included in RevPAR."],
       sections: [
         ...MANAGER.map(([title, lines]) => ({
           title,
-          columns: [{ key: "item", label: "" }, ...cols.map(([k, l]) => ({ key: k, label: l, type: "text" as const }))],
+          columns: [{ key: "item", label: "" }, ...cols.map(([k, l]) => ({ key: k, label: l, type: "figure" as const }))],
           rows: lines.map(([label, f, type]) => ({ item: label, ...Object.fromEntries(cols.map(([k]) => [k, fmtCell(f(r.columns[k]), type)])) })),
         })),
         { title: "Forecast", columns: [{ key: "night", label: "Night" }, { key: "arrivals", label: "Arrivals", type: "int" }, { key: "departures", label: "Depart.", type: "int" }, { key: "stayOvers", label: "Stay Overs", type: "int" },
@@ -455,7 +465,7 @@ const creditLimit: Def = {
 };
 
 const voided: Def = {
-  id: "voided", title: "Voided Transactions", period: "date",
+  id: "voided", title: "Voided Transactions", period: "range",
   description: "Charges reversed or adjusted, and card payments voided or refunded, with who did it.",
   async run(db, pid, p) {
     const entries = (await q(db, sql`
@@ -463,7 +473,7 @@ const voided: Def = {
         f.folio_number as folio, r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, coalesce(u.display_name, e.posted_by_system, 'System') as by
       from folio_entries e join folios f on f.id = e.folio_id left join reservations r on r.id = f.reservation_id
       left join folio_entries o on o.id = e.reverses_entry_id left join users u on u.id = e.posted_by
-      where e.property_id = ${pid} and e.business_date = ${p.date} and e.kind in ('reversal', 'adjustment') order by e.created_at`)).map((r: any) => ({
+      where e.property_id = ${pid} and e.business_date between ${p.from} and ${p.to} and e.kind in ('reversal', 'adjustment') order by e.created_at`)).map((r: any) => ({
         room: r.room ?? "—", guest: r.guest ?? "", conf: r.conf ?? "", folio: r.folio, what: r.kind === "reversal" ? "Void" : "Adjustment", code: r.code,
         original: r.original ?? "", originalAmount: r.original_amount == null ? null : n(r.original_amount), amount: n(r.amount_cents), reason: r.description, by: r.by, at: clock(r.created_at, p.timezone),
       }));
@@ -471,12 +481,12 @@ const voided: Def = {
       select pt.type, pt.amount_cents, pt.created_at, pt.reason, pt.card_brand as brand, pt.card_last4 as last4, pt.method, pt.purpose,
         r.confirmation_number as conf, ${guestName} as guest, ${roomNo} as room, coalesce(u.display_name, 'System') as by
       from payment_transactions pt left join folios f on f.id = pt.folio_id left join reservations r on r.id = f.reservation_id left join users u on u.id = pt.created_by
-      where pt.property_id = ${pid} and pt.business_date = ${p.date} and pt.type in ('void', 'refund') and pt.status = 'approved' order by pt.created_at`)).map((r: any) => ({
+      where pt.property_id = ${pid} and pt.business_date between ${p.from} and ${p.to} and pt.type in ('void', 'refund') and pt.status = 'approved' order by pt.created_at`)).map((r: any) => ({
         room: r.room ?? "—", guest: r.guest ?? "", conf: r.conf ?? "", what: r.type === "void" ? "Void" : "Refund", for: r.purpose === "deposit" ? "Deposit" : "Folio",
         card: r.method === "card" ? `${r.brand ?? ""} ${r.last4 ?? ""}`.trim() : r.method, amount: n(r.amount_cents), reason: r.reason ?? "", by: r.by, at: clock(r.created_at, p.timezone),
       }));
     return {
-      subtitle: long(p.date),
+      subtitle: span(p),
       sections: [
         { title: "Folio voids & adjustments", columns: [...RES_COLS, { key: "folio", label: "Folio #" }, { key: "what", label: "What" }, { key: "original", label: "Original charge" }, { key: "originalAmount", label: "Original", type: "money" }, { key: "amount", label: "Amount", type: "money" }, { key: "reason", label: "Reason" }, { key: "by", label: "By" }, { key: "at", label: "When" }],
           rows: entries, totals: totalsOf(entries, ["amount"], { guest: count(entries.length, "correction") }), empty: "No voids or adjustments." },
@@ -624,10 +634,10 @@ const OVERRIDES: Record<string, string> = {
 };
 
 const systemOverrides: Def = {
-  id: "system-overrides", title: "System Overrides", period: "date",
+  id: "system-overrides", title: "System Overrides", period: "range",
   description: "Manager decisions that went around the normal rules: rate overrides, voids, tax exemptions, dirty-room check-ins, reinstatements, settings changes.",
   async run(db, pid, p) {
-    const { start, end } = await dayWindow(db, pid, p.date, p.timezone);
+    const { start, end } = await rangeWindow(db, pid, p);
     const logs = await q(db, sql`
       select a.action, a.subject_type, a.subject_id, a.after, a.created_at, coalesce(u.display_name, a.actor_system, 'System') as by,
         r.confirmation_number as conf, (select g.last_name || ', ' || g.first_name from guests g where g.id = r.primary_guest_id) as guest
@@ -650,7 +660,7 @@ const systemOverrides: Def = {
       ...dirty.map((e: any) => ({ at: clock(e.created_at, p.timezone), what: "Checked in to a room that wasn't clean", guest: e.guest, conf: e.conf, details: e.details?.room ? `room: ${e.details.room}` : "", by: e.by, t: new Date(e.created_at).getTime() })),
     ].sort((a, b) => a.t - b.t).map(({ t: _, ...r }) => r);
     return {
-      subtitle: long(p.date),
+      subtitle: span(p),
       sections: [{ columns: [{ key: "at", label: "When" }, { key: "what", label: "Override" }, { key: "guest", label: "Guest" }, { key: "conf", label: "Confirmation" }, { key: "details", label: "Details" }, { key: "by", label: "By" }],
         rows, empty: "No overrides." }],
     };
@@ -671,10 +681,10 @@ const cardQuery = (pid: string, where: ReturnType<typeof sql>) => sql`
   where pt.property_id = ${pid} and pt.method = 'card' and ${where} order by pt.created_at`;
 
 const cardCapture: Def = {
-  id: "cc-capture", title: "Credit Card Capture Report", period: "date",
-  description: "Card money actually charged (sales and captures) and refunds for the day, by card brand, as sent in the settlement batch.",
+  id: "cc-capture", title: "Credit Card Capture Report", period: "range",
+  description: "Card money actually charged (sales and captures) and refunds for the dates picked, by card brand, as sent in the settlement batch.",
   async run(db, pid, p) {
-    const rows = (await q(db, cardQuery(pid, sql`pt.business_date = ${p.date} and pt.status = 'approved' and pt.type in ('sale', 'capture', 'refund')`))).map((r: any) => ({
+    const rows = (await q(db, cardQuery(pid, sql`pt.business_date between ${p.from} and ${p.to} and pt.status = 'approved' and pt.type in ('sale', 'capture', 'refund')`))).map((r: any) => ({
       room: r.room ?? "—", guest: r.guest ?? "", conf: r.conf ?? "", card: `${r.brand ?? ""} ${r.last4 ?? ""}`.trim(),
       type: `${r.type === "refund" ? "Refund" : r.type === "capture" ? "Capture" : "Sale"}${r.purpose === "deposit" ? " (deposit)" : ""}`,
       amount: r.type === "refund" ? -n(r.amount_cents) : n(r.amount_cents), reference: [r.auth_code, r.processor_reference].filter(Boolean).join(" · "), batch: r.batch ? md(String(r.batch).replace(/^SIM-BATCH-/, "")) || String(r.batch) : "Not yet", by: r.by, at: clock(r.created_at, p.timezone), brand: r.brand ?? "Card",
@@ -687,7 +697,7 @@ const cardCapture: Def = {
     }
     const brands = [...byBrand.values()];
     return {
-      subtitle: long(p.date),
+      subtitle: span(p),
       notes: ["Card processing (Shift4) is simulated until the Shift4 credentials arrive."],
       sections: [
         { title: "By card brand", columns: [{ key: "brand", label: "Card" }, { key: "count", label: "Transactions", type: "int" }, { key: "amount", label: "Amount", type: "money" }], rows: brands, totals: totalsOf(brands, ["count", "amount"], { brand: "Total" }), empty: "No card charges." },
@@ -698,16 +708,16 @@ const cardCapture: Def = {
 };
 
 const authRelease: Def = {
-  id: "auth-release", title: "EOD CC Auth Release Report", period: "date",
-  description: "Card holds (authorizations) released on the day, so the guest's money is freed.",
+  id: "auth-release", title: "EOD CC Auth Release Report", period: "range",
+  description: "Card holds (authorizations) released in the dates picked, so the guest's money is freed.",
   async run(db, pid, p) {
-    const rows = (await q(db, cardQuery(pid, sql`pt.business_date = ${p.date} and pt.status = 'approved' and pt.type = 'void'
+    const rows = (await q(db, cardQuery(pid, sql`pt.business_date between ${p.from} and ${p.to} and pt.status = 'approved' and pt.type = 'void'
         and exists (select 1 from payment_transactions pa where pa.id = pt.parent_transaction_id and pa.type in ('authorization', 'incremental_authorization'))`))).map((r: any) => ({
       room: r.room ?? "—", guest: r.guest ?? "", conf: r.conf ?? "", card: `${r.brand ?? ""} ${r.last4 ?? ""}`.trim(), for: r.purpose === "deposit" ? "Deposit hold" : "Folio hold",
       amount: n(r.amount_cents), heldSince: r.parent_at ? clock(r.parent_at, p.timezone) : "", reason: r.reason ?? "", by: r.by, at: clock(r.created_at, p.timezone),
     }));
     return {
-      subtitle: long(p.date),
+      subtitle: span(p),
       sections: [{ columns: [...RES_COLS, { key: "card", label: "Card" }, { key: "for", label: "For" }, { key: "amount", label: "Released", type: "money" }, { key: "heldSince", label: "Held since" }, { key: "reason", label: "Reason" }, { key: "by", label: "By" }, { key: "at", label: "Released at" }],
         rows, totals: totalsOf(rows, ["amount"], { guest: count(rows.length, "hold") }), empty: "No card holds were released." }],
     };
@@ -765,7 +775,7 @@ export type CsvMeta = { hotel: string; businessDate: string; timezone: string; p
 
 /** Section heading on each row, e.g. "Acct Department:" like the Jonas exports. */
 const SECTION_CAPTION: Record<string, string> = {
-  "department-audit": "Acct Department:", "ledger-balance": "Ledger:", "transaction-totals": "Transaction Type:", managers: "Section:", deposits: "Deposits:",
+  "department-audit": "Acct Department:", "department-audit-tax": "Acct Department:", "ledger-balance": "Ledger:", "transaction-totals": "Transaction Type:", managers: "Section:", deposits: "Deposits:",
 };
 
 /**
@@ -815,8 +825,11 @@ export function listCsv(title: string, subtitle: string, rows: Record<string, un
 export function reportHtml(r: ReportOut, hotel: string) {
   const e = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
   const right = (t?: ColType) => t && t !== "text" && t !== "bool";
+  const cap = r.id.startsWith("department-audit") ? "Acct Department: " : "";
+  // Archived Managers Reports were saved before the flag existed.
+  const one = r.onePage ?? r.id === "managers";
   const table = (sct: Section) => `
-    ${sct.title ? `<h2>${e(sct.title)}</h2>` : ""}${sct.note ? `<p class="note">${e(sct.note)}</p>` : ""}
+    ${sct.title ? `<h2>${sct.title === "Recap" ? "" : cap}${e(sct.title)}</h2>` : ""}${sct.note ? `<p class="note">${e(sct.note)}</p>` : ""}
     ${!sct.rows.length ? `<p class="empty">${e(sct.empty ?? "Nothing to show.")}</p>` : `<table><thead><tr>${sct.columns.map((c) => `<th class="${right(c.type) ? "r" : ""}">${e(c.label)}</th>`).join("")}</tr></thead>
     <tbody>${sct.rows.map((row) => `<tr>${sct.columns.map((c) => `<td class="${right(c.type) ? "r" : ""}${c.type === "money" && n(row[c.key]) < 0 ? " neg" : ""}">${e(cellText(row[c.key], c.type))}</td>`).join("")}</tr>`).join("")}</tbody>
     ${sct.totals ? `<tfoot><tr>${sct.columns.map((c) => `<td class="${right(c.type) ? "r" : ""}">${e(cellText(sct.totals![c.key], c.type))}</td>`).join("")}</tr></tfoot>` : ""}</table>`}`;
@@ -826,6 +839,8 @@ export function reportHtml(r: ReportOut, hotel: string) {
     th{background:#f9fafb;color:#6b7280;font-weight:600;text-align:left;padding:5px 7px;border-bottom:1px solid #e5e7eb}
     td{padding:4px 7px;border-bottom:1px solid #e5e7eb;vertical-align:top}.r{text-align:right;white-space:nowrap}.neg{color:#dc2626}
     tfoot td{font-weight:700;border-top:2px solid #111827;border-bottom:0}@media print{body{margin:10mm}h2{break-after:avoid}tr{break-inside:avoid}}
-  </style></head><body><div class="sub">${e(hotel)}</div><h1>${e(r.title)}</h1><div class="sub">${e(r.subtitle)} · printed ${e(new Date().toLocaleString("en-US"))}</div>
+    ${one ? `body.one{font-size:9.5px;margin:12px}body.one h1{font-size:16px}body.one h2{font-size:11px;margin:9px 0 2px}body.one .sub{margin:1px 0 4px}body.one .note{margin:2px 0}
+    body.one th,body.one td{padding:1.5px 6px}body.one th{font-size:9px}@page{size:letter portrait;margin:8mm}@media print{body.one{margin:0}}` : ""}
+  </style></head><body class="${one ? "one" : ""}"><div class="sub">${e(hotel)}</div><h1>${e(r.title)}</h1><div class="sub">${e(r.subtitle)} · printed ${e(new Date().toLocaleString("en-US"))}</div>
   ${(r.notes ?? []).map((x) => `<p class="note">${e(x)}</p>`).join("")}${r.sections.map(table).join("")}</body></html>`;
 }

@@ -117,8 +117,9 @@ export async function renderDocumentPdf(snap: DocSnapshot, signatureDataUrl: str
 }
 
 type Col = { label: string; w: number; right?: boolean };
-function table(doc: Doc, cols: Col[], rows: string[][], opts: { bold?: boolean[]; fontSize?: number } = {}) {
+function table(doc: Doc, cols: Col[], rows: string[][], opts: { bold?: boolean[]; fontSize?: number; gap?: number } = {}) {
   const fs = opts.fontSize ?? 9;
+  const gap = opts.gap ?? 3;
   const x0 = doc.page.margins.left;
   const header = () => {
     const y = doc.y;
@@ -140,7 +141,7 @@ function table(doc: Doc, cols: Col[], rows: string[][], opts: { bold?: boolean[]
     let x = x0;
     doc.fillColor("#111");
     cols.forEach((c, j) => { doc.text(plain(r[j]), x + 2, y, { width: c.w - 4, align: c.right ? "right" : "left" }); x += c.w; });
-    doc.y = y + h + 3;
+    doc.y = y + h + gap;
   });
   doc.x = x0;
 }
@@ -149,7 +150,7 @@ function table(doc: Doc, cols: Col[], rows: string[][], opts: { bold?: boolean[]
 
 type RCol = { key: string; label: string; type?: string };
 type RSection = { title?: string; note?: string; columns: RCol[]; rows: Record<string, any>[]; totals?: Record<string, any>; empty?: string };
-export type PdfReport = { title: string; subtitle: string; sections: RSection[]; notes?: string[] };
+export type PdfReport = { id?: string; title: string; subtitle: string; sections: RSection[]; notes?: string[]; onePage?: boolean };
 
 const cellText = (v: any, type?: string) => {
   if (v == null || v === "") return "";
@@ -161,31 +162,48 @@ const cellText = (v: any, type?: string) => {
 };
 
 export async function renderReportPdf(r: PdfReport, footer?: string) {
-  const wide = r.sections.some((sct) => sct.columns.length > 7);
-  const doc = new PDFDocument({ size: "LETTER", layout: wide ? "landscape" : "portrait", margin: 36, info: { Title: plain(r.title) } });
+  // One sheet (Managers Report; archived copies predate the flag): smaller type and tighter rows,
+  // shrinking a step at a time until it all fits on one page.
+  if (!(r.onePage ?? r.id === "managers")) return drawReport(r, footer, 0).done;
+  const steps = [1, 0.92, 0.85, 0.78, 0.72, 0.66];
+  for (const scale of steps) {
+    const out = drawReport(r, footer, scale);
+    if (out.pages === 1 || scale === steps.at(-1)) return out.done;
+  }
+  throw new Error("unreachable");
+}
+
+/** scale 0 = normal layout; otherwise the compact one-page layout at that size. */
+function drawReport(r: PdfReport, footer: string | undefined, scale: number) {
+  const one = scale > 0;
+  const z = (normal: number, compact: number) => (one ? compact * scale : normal);
+  const wide = !one && r.sections.some((sct) => sct.columns.length > 7);
+  const M = one ? 28 : 36;
+  const doc = new PDFDocument({ size: "LETTER", layout: wide ? "landscape" : "portrait", margin: M, bufferPages: one, info: { Title: plain(r.title) } });
   const done = collect(doc);
-  const W = doc.page.width - 72;
-  doc.font("Helvetica-Bold").fontSize(15).fillColor("#111").text(plain(r.title));
-  doc.font("Helvetica").fontSize(9).fillColor("#555").text(plain(r.subtitle));
-  for (const n of r.notes ?? []) doc.moveDown(0.3).fontSize(8.5).fillColor("#7c2d12").text(plain(n), { width: W });
+  const W = doc.page.width - M * 2;
+  doc.font("Helvetica-Bold").fontSize(z(15, 13)).fillColor("#111").text(plain(r.title));
+  doc.font("Helvetica").fontSize(z(9, 9)).fillColor("#555").text(plain(r.subtitle));
+  for (const n of r.notes ?? []) doc.moveDown(one ? 0.15 : 0.3).fontSize(z(8.5, 7.5)).fillColor("#7c2d12").text(plain(n), { width: W });
   for (const sct of r.sections) {
-    ensure(doc, 50);
-    doc.moveDown(0.8);
-    if (sct.title) doc.font("Helvetica-Bold").fontSize(11).fillColor("#111").text(plain(sct.title), 36);
-    if (sct.note) doc.font("Helvetica").fontSize(8.5).fillColor("#555").text(plain(sct.note), 36, doc.y, { width: W });
+    if (!one) ensure(doc, 50);
+    doc.moveDown(one ? 0.35 : 0.8);
+    if (sct.title) doc.font("Helvetica-Bold").fontSize(z(11, 9.5)).fillColor("#111").text(plain(sct.title), M);
+    if (sct.note) doc.font("Helvetica").fontSize(z(8.5, 7.5)).fillColor("#555").text(plain(sct.note), M, doc.y, { width: W });
     doc.moveDown(0.2);
-    if (!sct.rows.length) { doc.font("Helvetica-Oblique").fontSize(9).fillColor("#555").text(plain(sct.empty ?? "Nothing to show."), 36); continue; }
+    if (!sct.rows.length) { doc.font("Helvetica-Oblique").fontSize(z(9, 7.5)).fillColor("#555").text(plain(sct.empty ?? "Nothing to show."), M); continue; }
     const cols = sct.columns;
-    const isNum = (c: RCol) => c.type === "money" || c.type === "int" || c.type === "pct";
+    const isNum = (c: RCol) => c.type === "money" || c.type === "int" || c.type === "pct" || c.type === "figure";
     const weight = cols.map((c) => (isNum(c) ? 1 : c.type === "bool" ? 0.6 : 1.6));
     const sum = weight.reduce((a, b) => a + b, 0);
     const pcols: Col[] = cols.map((c, i) => ({ label: c.label, w: (W * weight[i]!) / sum, right: isNum(c) }));
     const rows = sct.rows.map((row) => cols.map((c) => cellText(row[c.key], c.type)));
     const bold = rows.map(() => false);
     if (sct.totals) { rows.push(cols.map((c) => cellText(sct.totals![c.key], c.type))); bold.push(true); }
-    table(doc, pcols, rows, { bold, fontSize: cols.length > 10 ? 7 : 8.5 });
+    table(doc, pcols, rows, { bold, fontSize: one ? 7.5 * scale : cols.length > 10 ? 7 : 8.5, gap: one ? 1.2 * scale : 3 });
   }
-  if (footer) doc.moveDown(1).font("Helvetica").fontSize(8).fillColor("#777").text(plain(footer), 36);
+  if (footer) doc.moveDown(one ? 0.5 : 1).font("Helvetica").fontSize(8).fillColor("#777").text(plain(footer), M);
+  const pages = one ? doc.bufferedPageRange().count : 0;
   doc.end();
-  return done;
+  return { done, pages };
 }

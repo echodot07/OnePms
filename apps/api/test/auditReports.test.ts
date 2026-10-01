@@ -80,11 +80,32 @@ describe("night audit reports", () => {
     const d = await report("department-audit");
     const recap = section(d, /^Recap/);
     assert.equal(recap.rows.find((x: any) => x.code === "RM").net, 7500 + 6000 + 7500);
+    assert.equal(recap.totals.net, recap.rows.reduce((a: number, x: any) => a + x.net, 0));
+    // Jonas layout: business date, voucher, sorted by room number.
+    const visa = section(d, /^Visa - Credit$/);
+    assert.equal(visa.rows[0].date, "9/24/2026");
+    assert.equal(visa.rows[0].ledger, "Guest");
+    const roomLines = section(d, / - Debit$/).rows.map((x: any) => x.room);
+    assert.deepEqual(roomLines, [...roomLines].sort((a: string, b: string) => a.localeCompare(b, "en", { numeric: true })));
+
     const t = await report("department-audit-tax");
-    const rows = t.sections[0].rows;
-    assert.equal(rows.length, 3);
-    assert.equal(rows.find((x: any) => x.guest === "GuestC, C").tax_total, 0, "tax exempt guest pays no tax");
-    assert.equal(rows.find((x: any) => x.guest === "GuestA, A").tax_total, 1668);
+    const tRecap = section(t, /^Recap/);
+    const rmName = tRecap.rows.find((x: any) => x.code === "RM").name;
+    assert.ok(!tRecap.rows.some((x: any) => recap.rows.find((y: any) => y.code === x.code)?.type === "Debit" && x.tax === 0 && x.net !== 0 && /tax/i.test(x.name)), "tax departments are folded into the postings");
+    const rm = section(t, new RegExp(`^${rmName} - Debit$`));
+    assert.equal(rm.rows.length, 3);
+    assert.ok(rm.rows.every((x: any) => x.taxable), "room charges are taxable");
+    assert.deepEqual(rm.rows.map((x: any) => x.tax).sort((a: number, b: number) => a - b), [0, 1334, 1668], "tax exempt guest pays no tax; the $60 rate pays less");
+    for (const x of rm.rows) assert.equal(x.total, x.net + x.tax);
+    assert.equal(tRecap.totals.tax, 1334 + 1668);
+  });
+
+  it("Department Audit over a date range", async () => {
+    const d = await report("department-audit", `from=2026-09-20&to=${BD}`);
+    assert.match(d.subtitle, /9\/20\/2026 - 9\/24\/2026/);
+    assert.equal(section(d, /^Recap/).rows.find((x: any) => x.code === "RM").net, 7500 + 6000 + 7500);
+    const none = await report("department-audit", "from=2026-09-01&to=2026-09-10");
+    assert.equal(section(none, /^Recap/).rows.length, 0);
   });
 
   it("Transaction Totals shows the voided pet fee", async () => {
@@ -130,6 +151,10 @@ describe("night audit reports", () => {
   it("Managers Report and Tax Report", async () => {
     const m = await report("managers");
     assert.equal(section(m, /^Revenue/).rows[0].today, "$210.00");
+    const pdf = await call("GET", `/api/reports/audit/managers?date=${BD}&format=pdf`, undefined, owner);
+    assert.equal(String(pdf.body).match(/\/Type \/Page\b/g)?.length, 1, "Managers Report prints on one page");
+    const html = await call("GET", `/api/reports/audit/managers?date=${BD}&format=html`, undefined, owner);
+    assert.match(String(html.body), /<body class="one">/);
     const t = await report("tax", `from=${BD}&to=${BD}`);
     assert.equal(t.sections[0].totals.tax, 1668 + 1334, "A at $75 plus B at $60; C is exempt");
   });

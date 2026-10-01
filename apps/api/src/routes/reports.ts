@@ -20,6 +20,9 @@ import { writeAudit } from "../audit.js";
 const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
 const Format = z.enum(["json", "csv"]).default("json");
 const n = (v: unknown) => Number(v ?? 0);
+/** Plain names for non-card payment methods. */
+const BRAND_LABEL: Record<string, string> = { VISA: "Visa", MC: "Mastercard", MASTERCARD: "Mastercard", AMEX: "American Express", DISC: "Discover", DISCOVER: "Discover", JCB: "JCB", DINERS: "Diners Club" };
+const PAY_LABEL: Record<string, string> = { cash: "Cash", check: "Check", direct_bill: "Direct bill", bank_transfer: "Bank transfer", other: "Other", gift_card: "Gift card", city_ledger: "City ledger" };
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 10000) / 100 : 0);
 /** "$1,253.22" and "($20.00)", like the Jonas exports. */
 const money = (c: number) => { const t = `$${(Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; return c < 0 ? `(${t})` : t; };
@@ -68,7 +71,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   const range = (q: unknown) => {
     const r = z.object({ from: IsoDate, to: IsoDate, format: Format }).parse(q);
     if (r.to < r.from) throw new HttpError(400, "'To' is before 'From'");
-    if (nightsBetween(r.from, r.to).length > 366) throw new HttpError(400, "Pick up to one year at a time");
+    if (nightsBetween(r.from, r.to).length > 366) throw new HttpError(400, "Pick up to 4 quarters (one year) at a time");
     return r;
   };
 
@@ -255,7 +258,9 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const rows = rowsOf(await db.execute(sql`
       select p.business_date::text as date, p.created_at, p.type, p.method, p.purpose, p.card_brand, p.card_last4, p.amount_cents, p.status, p.auth_code,
         p.processor_reference, p.reason, u.display_name as clerk, r.confirmation_number as conf,
-        (select g.first_name || ' ' || g.last_name from guests g where g.id = r.primary_guest_id) as guest
+        (select g.first_name || ' ' || g.last_name from guests g where g.id = r.primary_guest_id) as guest,
+        f.folio_number, r.id as reservation_id,
+        (select rm.number from reservation_rooms rr join rooms rm on rm.id = rr.room_id where rr.reservation_id = r.id order by (rr.state = 'active') desc limit 1) as room
       from payment_transactions p
       left join users u on u.id = p.created_by
       left join folios f on f.id = p.folio_id
@@ -265,14 +270,45 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         date: r.date, time: new Date(r.created_at).toISOString(), type: r.type, method: r.method, purpose: r.purpose, card: r.card_brand ? `${r.card_brand} ${r.card_last4}` : "",
         amountCents: n(r.amount_cents), signedCents: r.status !== "approved" || r.type === "authorization" || (r.purpose === "deposit" && r.type === "void") ? 0 : (r.type === "refund" || r.type === "void" ? -n(r.amount_cents) : n(r.amount_cents)),
         status: r.status, authCode: r.auth_code, reference: r.processor_reference, reason: r.reason, clerk: r.clerk, confirmation: r.conf, guest: r.guest,
+        folio: r.folio_number ?? null, reservationId: r.reservation_id ?? null, room: r.room ?? null,
+        payType: r.method === "card" ? (BRAND_LABEL[String(r.card_brand).toUpperCase()] ?? (r.card_brand || "Card")) : PAY_LABEL[r.method as string] ?? String(r.method),
       }));
-    const summary = Object.entries(rows.reduce<Record<string, number>>((a, r) => { if (r.signedCents) { const k = r.method === "card" ? r.card.split(" ")[0]! : r.method; a[k] = (a[k] ?? 0) + r.signedCents; } return a; }, {}))
-      .map(([method, cents]) => ({ method, cents }));
-    if (q.format === "csv") {
-      return sendCsv(reply, await csvMeta(auth.propertyId, q.to, "Payments", `${q.from} to ${q.to}`), `payments-${q.from}-to-${q.to}`, rows.map((r) => ({ ...r, amount: money(r.amountCents), net: money(r.signedCents) })),
-        [["date", "Business date"], ["time", "Time (UTC)"], ["guest", "Guest"], ["confirmation", "Confirmation"], ["type", "Type"], ["purpose", "For"], ["method", "Method"], ["card", "Card"], ["amount", "Amount"], ["net", "Net"], ["status", "Status"], ["authCode", "Auth"], ["reference", "Reference"], ["reason", "Reason"], ["clerk", "Clerk"]]);
+    const counted = rows.filter((r) => r.signedCents !== 0);
+    // Money collected per payment type: how many, taken in, refunded, net.
+    const byType = new Map<string, { method: string; count: number; collectedCents: number; refundedCents: number; cents: number }>();
+    for (const r of counted) {
+      const t = byType.get(r.payType) ?? { method: r.payType, count: 0, collectedCents: 0, refundedCents: 0, cents: 0 };
+      t.count++; t.cents += r.signedCents;
+      if (r.signedCents > 0) t.collectedCents += r.signedCents; else t.refundedCents -= r.signedCents;
+      byType.set(r.payType, t);
     }
-    return { from: q.from, to: q.to, rows, summary, totalCents: summary.reduce((a, x) => a + x.cents, 0) };
+    const summary = [...byType.values()].sort((a, b) => b.cents - a.cents);
+    // And per guest folio: what each folio paid, with which types.
+    const byFolioMap = new Map<string, { folio: string | null; reservationId: string | null; guest: string | null; room: string | null; confirmation: string | null; count: number; cents: number; types: Record<string, number> }>();
+    for (const r of counted) {
+      const key = r.folio ?? r.reservationId ?? "none";
+      const f = byFolioMap.get(key) ?? { folio: r.folio, reservationId: r.reservationId, guest: r.guest, room: r.room, confirmation: r.confirmation, count: 0, cents: 0, types: {} as Record<string, number> };
+      const t = String(r.payType);
+      f.count++; f.cents += r.signedCents; f.types[t] = (f.types[t] ?? 0) + r.signedCents;
+      byFolioMap.set(key, f);
+    }
+    const byFolio = [...byFolioMap.values()].sort((a, b) => b.cents - a.cents);
+    const { view } = z.object({ view: z.enum(["all", "types", "folios"]).default("all") }).parse(req.query);
+    if (q.format === "csv") {
+      const meta = await csvMeta(auth.propertyId, q.to, "Payments Collected", `${q.from} to ${q.to}`);
+      if (view === "types") {
+        return sendCsv(reply, meta, `payments-by-type-${q.from}-to-${q.to}`, summary.map((t) => ({ ...t, collected: money(t.collectedCents), refunded: money(t.refundedCents), net: money(t.cents) })),
+          [["method", "Payment type"], ["count", "Payments"], ["collected", "Collected"], ["refunded", "Refunded"], ["net", "Net"]]);
+      }
+      if (view === "folios") {
+        return sendCsv(reply, meta, `payments-by-folio-${q.from}-to-${q.to}`, byFolio.map(({ types, ...f }) => ({ ...f, net: money(f.cents), how: Object.entries(types).map(([k, v]) => `${k} ${money(v)}`).join("; ") })),
+          [["folio", "Folio"], ["room", "Room"], ["guest", "Guest"], ["confirmation", "Confirmation"], ["count", "Payments"], ["how", "Paid with"], ["net", "Net"]]);
+      }
+      return sendCsv(reply, meta, `payments-${q.from}-to-${q.to}`, rows.map((r) => ({ ...r, amount: money(r.amountCents), net: money(r.signedCents) })),
+        [["date", "Business date"], ["time", "Time (UTC)"], ["folio", "Folio"], ["room", "Room"], ["guest", "Guest"], ["confirmation", "Confirmation"], ["type", "Type"], ["purpose", "For"], ["payType", "Paid with"], ["card", "Card"], ["amount", "Amount"], ["net", "Net"], ["status", "Status"], ["authCode", "Auth"], ["reference", "Reference"], ["reason", "Reason"], ["clerk", "Clerk"]]);
+    }
+    return { from: q.from, to: q.to, rows, summary, byFolio, totalCents: summary.reduce((a, x) => a + x.cents, 0),
+      collectedCents: summary.reduce((a, x) => a + x.collectedCents, 0), refundedCents: summary.reduce((a, x) => a + x.refundedCents, 0) };
   });
 
   // ---------------------------------------------------------------- Night audit reports (Jonas set)

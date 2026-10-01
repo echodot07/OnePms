@@ -4,6 +4,7 @@ import { api, dollars, longDate } from "../api";
 import { Loading, PageHead, useDialog, useLoad, useMe, useToast } from "../ui";
 import { AuditReports } from "./AuditReports";
 import { SmartTable } from "../smartTable";
+import { DateRange } from "../dateRange";
 
 const TABS = [
   { id: "manager", label: "Manager's report", perm: "report.view" },
@@ -11,7 +12,7 @@ const TABS = [
   { id: "night-audit", label: "Emailed report", perm: "report.financial" },
   { id: "revenue", label: "Revenue by day", perm: "report.financial" },
   { id: "tax", label: "Tax", perm: "report.financial" },
-  { id: "payments", label: "Payments", perm: "report.financial" },
+  { id: "payments", label: "Payments collected", perm: "report.financial" },
   { id: "ledger", label: "Guest ledger & deposits", perm: "report.financial" },
 ];
 
@@ -35,14 +36,7 @@ export function Reports({ tab }: { tab: string | undefined }) {
       <PageHead eyebrow="Management" title="Reports" sub="Figures come from posted folio entries, so they always match the guests' bills." />
       <div className="subnav">{tabs.map((t) => <a key={t.id} href={`#/reports/${t.id}`} className={`subnav-link ${t.id === active.id ? "active" : ""}`}>{t.label}</a>)}</div>
       {needsRange && (
-        <div className="filterbar">
-          <div className="field sm"><label>From</label><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
-          <div className="field sm"><label>To</label><input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-          <div className="action-row">
-            <button className="btn sm" onClick={() => { setFrom(me.businessDate.slice(0, 8) + "01"); setTo(me.businessDate); }}>This month</button>
-            <button className="btn sm" onClick={() => { const d = new Date(me.businessDate + "T00:00:00Z"); d.setUTCDate(0); const end = d.toISOString().slice(0, 10); setFrom(end.slice(0, 8) + "01"); setTo(end); }}>Last month</button>
-          </div>
-        </div>
+        <DateRange from={from} to={to} today={me.businessDate} onChange={(f, t) => { setFrom(f); setTo(t); }} />
       )}
       {active.id === "manager" && <Manager />}
       {active.id === "night-audit" && <NightAuditReport />}
@@ -198,20 +192,62 @@ function Tax({ from, to }: { from: string; to: string }) {
   );
 }
 
+const TYPE_TONE: Record<string, string> = { Cash: "green", Check: "teal", Visa: "blue", Mastercard: "orange", "American Express": "purple", Discover: "orange" };
+
+/** Money collected in a date range: totals per payment type, per guest folio, and every payment. */
 function PaymentsReport({ from, to }: { from: string; to: string }) {
   const { data: r, error } = useLoad<any>(`/reports/payments?from=${from}&to=${to}`);
+  const [view, setView] = useState<"types" | "folios" | "all">("types");
   if (!r) return <Loading error={error} />;
+  const q = `/reports/payments?from=${from}&to=${to}&view=${view}`;
+  const count = r.summary.reduce((a: number, x: any) => a + x.count, 0);
   return (
-    <div className="panel">
-      <div className="panel-head"><div><h2>Payments {from} → {to}</h2><span>{r.summary.map((x: any) => `${x.method} ${dollars(x.cents)}`).join(" · ") || "None"} · total {dollars(r.totalCents)}</span></div><Csv href={`/reports/payments?from=${from}&to=${to}`} /></div>
-      <SmartTable id="reports-2"><table className="data-table compact">
-        <thead><tr><th>Date</th><th>Guest</th><th>Type</th><th>For</th><th>Method</th><th style={{ textAlign: "right" }}>Net</th><th>Status</th><th>Clerk</th></tr></thead>
-        <tbody>{r.rows.map((x: any, i: number) => (
-          <tr key={i} className={x.status !== "approved" ? "row-muted" : ""}><td>{x.date}</td><td>{x.guest}</td><td>{x.type}</td><td>{x.purpose}</td><td>{x.card || x.method}</td>
-            <td style={{ textAlign: "right" }}>{dollars(x.signedCents)}</td><td>{x.status}</td><td><small className="muted">{x.clerk}</small></td></tr>
-        ))}</tbody>
-      </table></SmartTable>
-    </div>
+    <>
+      <div className="pay-kpis">
+        <div className="pay-kpi total"><small>Net collected</small><b>{dollars(r.totalCents)}</b><span>{count} payment{count === 1 ? "" : "s"} · {from} → {to}</span></div>
+        <div className="pay-kpi"><small>Taken in</small><b>{dollars(r.collectedCents)}</b></div>
+        <div className="pay-kpi"><small>Refunded</small><b className={r.refundedCents ? "text-due" : ""}>{r.refundedCents ? dollars(-r.refundedCents) : "$0.00"}</b></div>
+        {r.summary.map((t: any) => (
+          <div key={t.method} className={`pay-kpi tone-${TYPE_TONE[t.method] ?? "slate"}`}><small><i className="type-dot" />{t.method}</small><b>{dollars(t.cents)}</b><span>{t.count} payment{t.count === 1 ? "" : "s"}</span></div>
+        ))}
+      </div>
+      <div className="panel">
+        <div className="panel-head">
+          <div className="seg">{([["types", "By payment type"], ["folios", "By folio"], ["all", "Every payment"]] as const).map(([k, l]) => <button key={k} className={view === k ? "active" : ""} onClick={() => setView(k)}>{l}</button>)}</div>
+          <Csv href={q} />
+        </div>
+        {!count && view !== "all" ? <div className="empty-note">No payments in these dates.</div> : view === "types" ? (
+          <SmartTable id="reports-paytypes"><table className="data-table compact">
+            <thead><tr><th>Payment type</th><th className="num">Payments</th><th className="num">Taken in</th><th className="num">Refunded</th><th className="num">Net</th><th className="num">Share</th></tr></thead>
+            <tbody>{r.summary.map((t: any) => (
+              <tr key={t.method}><td><span className={`type-chip tone-${TYPE_TONE[t.method] ?? "slate"}`}><i className="type-dot" />{t.method}</span></td><td className="num">{t.count}</td>
+                <td className="num">{dollars(t.collectedCents)}</td><td className="num">{t.refundedCents ? dollars(-t.refundedCents) : "—"}</td><td className="num"><b>{dollars(t.cents)}</b></td>
+                <td className="num">{r.totalCents ? `${Math.round((t.cents / r.totalCents) * 100)}%` : "—"}</td></tr>
+            ))}</tbody>
+            <tfoot><tr><td><b>Total</b></td><td className="num"><b>{count}</b></td><td className="num"><b>{dollars(r.collectedCents)}</b></td><td className="num"><b>{r.refundedCents ? dollars(-r.refundedCents) : "—"}</b></td><td className="num"><b>{dollars(r.totalCents)}</b></td><td /></tr></tfoot>
+          </table></SmartTable>
+        ) : view === "folios" ? (
+          <SmartTable id="reports-payfolios" placeholder="Search guest, room, folio"><table className="data-table compact">
+            <thead><tr><th>Folio</th><th>Room</th><th>Guest</th><th>Paid with</th><th className="num">Payments</th><th className="num">Net</th></tr></thead>
+            <tbody>{r.byFolio.map((f: any, i: number) => (
+              <tr key={f.folio ?? f.reservationId ?? i} className={f.reservationId ? "clickable" : ""} onClick={() => { if (f.reservationId) window.location.hash = `#/reservations/${f.reservationId}`; }}>
+                <td>{f.folio ?? "—"}</td><td>{f.room ?? "—"}</td><td>{f.guest ?? "—"}{f.confirmation && <small className="muted" style={{ display: "block" }}>{f.confirmation}</small>}</td>
+                <td><span className="type-list">{Object.entries(f.types as Record<string, number>).map(([k, v]) => <span key={k} className={`type-chip tone-${TYPE_TONE[k] ?? "slate"}`}><i className="type-dot" />{k} {dollars(v)}</span>)}</span></td>
+                <td className="num">{f.count}</td><td className="num" data-sort={f.cents}><b>{dollars(f.cents)}</b></td></tr>
+            ))}</tbody>
+          </table></SmartTable>
+        ) : (
+          <SmartTable id="reports-2" placeholder="Search guest, room, folio, clerk"><table className="data-table compact">
+            <thead><tr><th>Date</th><th>Folio</th><th>Room</th><th>Guest</th><th>Type</th><th>Paid with</th><th className="num">Net</th><th>Status</th><th>Clerk</th></tr></thead>
+            <tbody>{r.rows.map((x: any, i: number) => (
+              <tr key={i} className={x.status !== "approved" ? "row-muted" : ""}><td data-sort={x.time}>{x.date}</td><td>{x.folio ?? "—"}</td><td>{x.room ?? "—"}</td><td>{x.guest}</td><td>{x.type}{x.purpose && <small className="muted" style={{ display: "block" }}>{x.purpose}</small>}</td>
+                <td>{x.payType}{x.card && <small className="muted" style={{ display: "block" }}>{x.card}</small>}</td>
+                <td className="num" data-sort={x.signedCents}>{dollars(x.signedCents)}</td><td>{x.status}</td><td><small className="muted">{x.clerk}</small></td></tr>
+            ))}</tbody>
+          </table></SmartTable>
+        )}
+      </div>
+    </>
   );
 }
 

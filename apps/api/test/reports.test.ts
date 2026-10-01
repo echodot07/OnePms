@@ -89,7 +89,31 @@ describe("revenue, payments and ledger", () => {
   it("payments list includes the deposit and the card payment", async () => {
     const r = (await call("GET", `/api/reports/payments?from=${BD}&to=${BD}`, undefined, owner)).body;
     assert.equal(r.totalCents, 15000);
-    assert.deepEqual(r.summary.map((x: any) => x.method).sort(), ["MC", "VISA"]);
+    assert.deepEqual(r.summary.map((x: any) => x.method).sort(), ["Mastercard", "Visa"]);
+  });
+
+  it("payments collected: totals per payment type and per folio, each as CSV", async () => {
+    const r = (await call("GET", `/api/reports/payments?from=${BD}&to=${BD}`, undefined, owner)).body;
+    for (const t of r.summary) {
+      assert.equal(t.cents, t.collectedCents - t.refundedCents);
+      assert.ok(t.count >= 1);
+    }
+    assert.equal(r.collectedCents - r.refundedCents, r.totalCents);
+    assert.equal(r.byFolio.reduce((a: number, f: any) => a + f.cents, 0), r.totalCents, "folio totals add up");
+    assert.ok(r.byFolio.every((f: any) => f.guest && Object.keys(f.types).length >= 1));
+    assert.ok(r.rows.some((x: any) => x.folio && x.room), "payments show folio and room");
+    const byType = await app.inject({ method: "GET", url: `/api/reports/payments?from=${BD}&to=${BD}&view=types&format=csv`, headers: { cookie: owner } });
+    assert.match(byType.body, /Payment type/);
+    assert.match(byType.body, /Visa/);
+    const byFolio = await app.inject({ method: "GET", url: `/api/reports/payments?from=${BD}&to=${BD}&view=folios&format=csv`, headers: { cookie: owner } });
+    assert.match(byFolio.body, /Paid with/);
+  });
+
+  it("a date range is at most 4 quarters", async () => {
+    assert.equal((await call("GET", "/api/reports/payments?from=2026-01-01&to=2026-12-31", undefined, owner)).status, 200);
+    const r = await call("GET", "/api/reports/payments?from=2025-10-01&to=2026-12-31", undefined, owner);
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /4 quarters/);
   });
 
   it("guest ledger: open balances and deposits held", async () => {
