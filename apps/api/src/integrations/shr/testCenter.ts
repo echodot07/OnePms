@@ -616,7 +616,7 @@ export async function deleteMockData(db: Db, propertyId: string, userId: string,
  * - settings back to defaults (off, DISABLED; hotel/chain code from the property), passwords removed
  * - real rate/availability changes still waiting for SHR are closed: SHR gets current numbers with Full ARI resync once connected
  * - the message log starts again from now (older rows are kept: delivery history is append-only by a database rule)
- * Real reservations, rates, room types and Jonas are never touched. One transaction; recorded in the change history.
+ * Real reservations, rates, room types and the current PMS are never touched. One transaction; recorded in the change history.
  */
 export async function resetShr(db: Db, conn: Connection, userId: string, ip: string) {
   if (conn.environment === "production" || conn.productionActivatedAt) throw new HttpError(409, "The interface has been in production; it can't be reset. Deactivate it first and talk to SHR.");

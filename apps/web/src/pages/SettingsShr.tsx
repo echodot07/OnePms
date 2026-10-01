@@ -20,7 +20,7 @@ const TABS = [
 const ENV_TEXT: Record<string, string> = {
   disabled: "Nothing is sent or accepted. Changes wait in the outbox.",
   mock: "Fake SHR inside OnePMS only. Nothing leaves OnePMS.",
-  shadow: "SHR messages are checked and mapped, but nothing is saved or sent. Jonas stays live.",
+  shadow: "SHR messages are checked and mapped, but nothing is saved or sent. Your current PMS stays live.",
   uat: "SHR's test (UAT) environment. Production hosts are blocked.",
   production: "Live with SHR. Switched on only with Activate production.",
 };
@@ -64,7 +64,7 @@ export function ShrPage() {
     <>
       <div className="info-box" style={{ marginBottom: 14 }}>
         <b>SHR Windsurfer · Generic HTNG</b> {info.data && <>{envPill(info.data.connection.environment)} {!info.data.connection.enabled && <span className="pill">Off</span>}</>}{" "}
-        OnePMS → SHR → Expedia, Booking.com and the brand site. <b>Jonas Chorum stays connected to SHR</b> until SHR approves the cutover; nothing here changes the Jonas / SHR production setup.
+        OnePMS → SHR → Expedia, Booking.com and the brand site. <b>Your current PMS stays connected to SHR</b> until SHR approves the cutover; nothing here changes your current PMS / SHR production setup.
       </div>
       <nav className="subnav" aria-label="SHR">
         {TABS.map((t) => <a key={t.id} className={`subnav-link ${tab === t.id ? "active" : ""}`} href={`#/settings/shr/${t.id}`}>{t.label}</a>)}
@@ -103,7 +103,7 @@ function ConnectionTab({ info }: { info: ReturnType<typeof useLoad<any>> }) {
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (f.environment !== data.connection.environment && data.connection.environment === "production") {
-      if (!(await dialog.confirm({ title: "Take SHR out of production?", message: "OnePMS stops being the live interface with SHR. Make sure Jonas (or the old interface) is live again first.", ok: "Leave production", danger: true }))) return;
+      if (!(await dialog.confirm({ title: "Take SHR out of production?", message: "OnePMS stops being the live interface with SHR. Make sure your previous PMS (or the old interface) is live again first.", ok: "Leave production", danger: true }))) return;
     }
     const r = await run("save", () => api("PUT", "/integrations/shr", {
       enabled: f.enabled, environment: f.environment, hotelCode: f.hotelCode, chainCode: f.chainCode || null, remotePropertyId: f.remotePropertyId || null,
@@ -201,7 +201,7 @@ function ConnectionTab({ info }: { info: ReturnType<typeof useLoad<any>> }) {
       </form>
 
       {can.owner && !prod && !data.connection.productionActivatedAt && (
-        <Panel title="Start over" sub="Reset the SHR setup for fresh testing. Real reservations, rates, room types and Jonas are never touched.">
+        <Panel title="Start over" sub="Reset the SHR setup for fresh testing. Real reservations, rates, room types and your current PMS are never touched.">
           <div className="form-section">
             <ul className="plain-list" style={{ marginTop: 0 }}>
               <li>Settings back to defaults (interface off), passwords removed</li>
@@ -670,15 +670,15 @@ function CertificationTab() {
 
       <Panel title="Cutover" sub={`Current environment: ${env.toUpperCase()}${data.uatCompletedAt ? ` · UAT complete ${when(data.uatCompletedAt)}` : ""}${data.productionActivatedAt ? ` · production since ${when(data.productionActivatedAt)}` : ""}`}>
         <div className="form-section">
-          <p>Order: <b>MOCK</b> tests → <b>SHADOW</b> (check real SHR messages, save nothing) → <b>UAT</b> with SHR → SHR approval → <b>PRODUCTION</b>. Jonas is never switched off by OnePMS.</p>
+          <p>Order: <b>MOCK</b> tests → <b>SHADOW</b> (check real SHR messages, save nothing) → <b>UAT</b> with SHR → SHR approval → <b>PRODUCTION</b>. Your current PMS is never switched off by OnePMS.</p>
           <div className="action-row">
             {owner && !data.uatCompletedAt && <button className="btn" disabled={data.uat.passed < data.uat.total || busy === "uat"} onClick={async () => {
               const typed = await dialog.ask({ title: "Mark UAT complete?", message: "Only when SHR has confirmed every UAT test passed.", input: { label: "Type UAT COMPLETE" }, ok: "Mark complete" });
               if (typed === "UAT COMPLETE") run("uat", () => api("POST", "/integrations/shr/uat-complete"), "UAT marked complete").then(reload);
             }}>Mark UAT complete</button>}
-            {owner && env !== "production" && <button className="btn primary" onClick={() => setAct({ endpoint: "", username: "", password: "", confirm: "", jonas: false })}>Activate production…</button>}
+            {owner && env !== "production" && <button className="btn primary" onClick={() => setAct({ endpoint: "", username: "", password: "", confirm: "", oldPms: false })}>Activate production…</button>}
             {owner && env === "production" && <button className="btn danger" onClick={async () => {
-              if (await dialog.confirm({ title: "Leave production?", message: "OnePMS stops being the live SHR interface. Make sure Jonas (or the old interface) is live again first.", ok: "Switch to SHADOW", danger: true })) run("off", () => api("POST", "/integrations/shr/deactivate", { environment: "shadow" }), "Now in SHADOW").then(() => { reload(); info.reload(); });
+              if (await dialog.confirm({ title: "Leave production?", message: "OnePMS stops being the live SHR interface. Make sure your previous PMS (or the old interface) is live again first.", ok: "Switch to SHADOW", danger: true })) run("off", () => api("POST", "/integrations/shr/deactivate", { environment: "shadow" }), "Now in SHADOW").then(() => { reload(); info.reload(); });
             }}>Take out of production</button>}
             {!owner && <span className="muted">Only the Owner can mark UAT complete or activate production.</span>}
           </div>
@@ -689,7 +689,7 @@ function CertificationTab() {
         {act && (
           <form className="sheet-form" onSubmit={async (e) => {
             e.preventDefault();
-            const r = await run("act", () => api("POST", "/integrations/shr/activate-production", { endpoint: act.endpoint, username: act.username, password: act.password, confirm: act.confirm, jonasConfirmed: act.jonas }), "SHR production activated");
+            const r = await run("act", () => api("POST", "/integrations/shr/activate-production", { endpoint: act.endpoint, username: act.username, password: act.password, confirm: act.confirm, oldPmsConfirmed: act.oldPms }), "SHR production activated");
             if (r) { setAct(null); reload(); info.reload(); }
           }}>
             <h2>Activate SHR production</h2>
@@ -697,10 +697,10 @@ function CertificationTab() {
             <Field label="Production endpoint (https)"><input value={act.endpoint} onChange={(e) => setAct({ ...act, endpoint: e.target.value })} required placeholder="https://" /></Field>
             <Field label="Production username"><input value={act.username} onChange={(e) => setAct({ ...act, username: e.target.value })} required autoComplete="off" /></Field>
             <Field label="Production password"><input type="password" value={act.password} onChange={(e) => setAct({ ...act, password: e.target.value })} required autoComplete="new-password" /></Field>
-            <label className="check" style={{ alignItems: "flex-start" }}><input type="checkbox" checked={act.jonas} onChange={(e) => setAct({ ...act, jonas: e.target.checked })} />
-              <span>Confirm Jonas/current PMS remains active until SHR approves production cutover. Confirm the old PMS interface has been disabled before OnePMS becomes authoritative.</span></label>
+            <label className="check" style={{ alignItems: "flex-start" }}><input type="checkbox" checked={act.oldPms} onChange={(e) => setAct({ ...act, oldPms: e.target.checked })} />
+              <span>Confirm your current PMS remains active until SHR approves production cutover. Confirm the old PMS interface has been disabled before OnePMS becomes authoritative.</span></label>
             <Field label="Type ACTIVATE SHR PRODUCTION"><input value={act.confirm} onChange={(e) => setAct({ ...act, confirm: e.target.value })} required /></Field>
-            <button className="btn danger block" disabled={busy === "act" || !act.jonas || act.confirm !== "ACTIVATE SHR PRODUCTION"}>Activate production</button>
+            <button className="btn danger block" disabled={busy === "act" || !act.oldPms || act.confirm !== "ACTIVATE SHR PRODUCTION"}>Activate production</button>
           </form>
         )}
       </Sheet>

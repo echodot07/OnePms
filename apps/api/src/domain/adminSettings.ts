@@ -82,7 +82,7 @@ export const ADMIN_SECTIONS = {
   },
   reportEmail: {
     label: "Reports in the night audit email",
-    usedBy: "After Close day, the email carries the reports ticked here (as PDF and/or CSV in the Jonas layout). \"summary\" is the managers report, forecast and department recap in the email itself.",
+    usedBy: "After Close day, the email carries the reports ticked here (as PDF and/or CSV in the classic layout). \"summary\" is the managers report, forecast and department recap in the email itself.",
     schema: z.object({ reports: z.array(z.string().max(40)).min(1).max(30), attachPdf: z.boolean(), attachCsv: z.boolean() }),
     defaults: { reports: ["summary"] as string[], attachPdf: false, attachCsv: true },
   },

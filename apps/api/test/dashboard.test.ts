@@ -94,7 +94,7 @@ describe("dashboard", () => {
     assert.equal(p.payNowCents, 0);
   });
 
-  it("reservation search: filters combine like Jonas", async () => {
+  it("reservation search: filters combine like a classic PMS", async () => {
     const find = async (qs: string) => {
       const r = await call("GET", `/api/reservation-search?${qs}`, undefined, owner);
       assert.equal(r.status, 200, JSON.stringify(r.body));

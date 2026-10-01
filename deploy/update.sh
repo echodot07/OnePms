@@ -8,6 +8,9 @@ cd /opt/onepms
 chown -R onepms:onepms /opt/onepms
 sudo -u onepms npm ci --no-audit --no-fund
 sudo -u onepms npm run build -w @onepms/web
+# Weekly proof that the newest backup restores (Sundays 04:45); result in /var/backups/onepms/last-restore-test.txt.
+install -m 755 deploy/test-restore.sh /usr/local/bin/onepms-test-restore
+echo "45 4 * * 0 root /usr/local/bin/onepms-test-restore >/dev/null 2>&1" > /etc/cron.d/onepms-test-restore
 systemctl restart onepms
 systemctl --no-pager --lines=20 status onepms || true
 PORT=$(grep -E "^PORT=" /etc/onepms.env | cut -d= -f2)

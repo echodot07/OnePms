@@ -64,6 +64,8 @@ echo "== Service and daily backup"
 cp "$(dirname "$0")/onepms.service" /etc/systemd/system/onepms.service
 install -m 755 "$(dirname "$0")/backup.sh" /usr/local/bin/onepms-backup
 echo "15 3 * * * postgres /usr/local/bin/onepms-backup" > /etc/cron.d/onepms-backup
+install -m 755 "$(dirname "$0")/test-restore.sh" /usr/local/bin/onepms-test-restore
+echo "45 4 * * 0 root /usr/local/bin/onepms-test-restore >/dev/null 2>&1" > /etc/cron.d/onepms-test-restore
 systemctl daemon-reload
 systemctl enable onepms
 

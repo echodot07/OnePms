@@ -5,7 +5,7 @@ import {
   Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, SlidersHorizontal, Sparkles, Sun, Upload, Users, UsersRound, Wrench, TrendingUp,
   LifeBuoy, Lock, PanelLeftClose, PanelLeftOpen, Wallet,
 } from "lucide-react";
-import { api, dollars, longDate, type Me } from "./api";
+import { api, dollars, longDate, SIGNED_OUT_EVENT, type Me } from "./api";
 import { Field, MeCtx, useLoad, useMe, useToast } from "./ui";
 import { ForcedPasswordChange, Login, Setup, Signup, SuperAdminSetup } from "./pages/Auth";
 import { PlatformConsole } from "./pages/Platform";
@@ -51,7 +51,7 @@ const NAV: NavItem[] = [
   { id: "audit", label: "Night Audit", ico: MoonStar, ready: true, perm: "night_audit.run" },
   { id: "reports", label: "Reports", ico: ChartColumn, group: "Management", ready: true, perm: "report.view" },
   { id: "settlement", label: "Settlement", ico: Landmark, ready: true, perm: "settlement.view" },
-  { id: "import", label: "Jonas Import", ico: Upload, ready: true, perm: "data.import" },
+  { id: "import", label: "PMS Import", ico: Upload, ready: true, perm: "data.import" },
   { id: "settings", label: "Administration", ico: SettingsIcon, ready: true },
   { id: "history", label: "Change History", ico: ScrollText, ready: true, perm: "audit_log.view" },
   { id: "support", label: "Support", ico: LifeBuoy, ready: true, group: "Help" },
@@ -72,6 +72,7 @@ export function App() {
   const [state, setState] = useState<"loading" | "setup" | "superadmin-setup" | "login" | "signup" | "in">(window.location.hash.startsWith("#/signup") ? "signup" : "loading");
   const [me, setMe] = useState<Me | null>(null);
   const [adminSetup, setAdminSetup] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // The phone's one-time capture page works without signing in.
   const capture = window.location.hash.match(/^#\/capture\/([\w-]{40,50})$/);
@@ -88,13 +89,19 @@ export function App() {
     }
   }, []);
   useEffect(() => { if (!capture && state !== "signup") load(); }, [load, capture]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The server ended this sign-in (no activity for a while, signed out from another device, or 12 hours passed).
+  useEffect(() => {
+    const out = () => { if (state !== "in") return; setMe(null); setState("login"); setNotice("You were signed out because OnePMS wasn't used for a while, or you signed out from another device. Sign in again to continue."); };
+    window.addEventListener(SIGNED_OUT_EVENT, out);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, out);
+  }, [state]);
 
   if (capture) return <PhoneCapture token={capture[1]!} />;
   if (state === "loading") return null;
   if (state === "signup") return <Signup onBack={() => { window.location.hash = "#/"; setState("login"); load(); }} />;
   if (state === "superadmin-setup") return <SuperAdminSetup onDone={load} />;
   if (state === "setup") return <Setup onDone={load} />;
-  if (state === "login" || !me) return <Login onDone={load} onSignup={() => { window.location.hash = "#/signup"; setState("signup"); }} onSuperAdminSetup={adminSetup ? () => setState("superadmin-setup") : undefined} />;
+  if (state === "login" || !me) return <Login notice={notice} onDone={() => { setNotice(null); load(); }} onSignup={() => { window.location.hash = "#/signup"; setState("signup"); }} onSuperAdminSetup={adminSetup ? () => setState("superadmin-setup") : undefined} />;
 
   const signOut = async () => { await api("POST", "/auth/logout", {}).catch(() => {}); setMe(null); setState("login"); };
   if (me.mustChangePassword) return <ForcedPasswordChange onDone={load} onSignOut={signOut} />;

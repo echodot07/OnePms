@@ -117,7 +117,7 @@ export function EmailTab() {
           <div className="chk-row" style={{ marginTop: 12 }}>
             <span className="muted">Attach reports as</span>
             <label className="check"><input type="checkbox" checked={f.reports.attachPdf} onChange={(e) => setF({ ...f, reports: { ...f.reports, attachPdf: e.target.checked } })} /> PDF (printed layout)</label>
-            <label className="check"><input type="checkbox" checked={f.reports.attachCsv} onChange={(e) => setF({ ...f, reports: { ...f.reports, attachCsv: e.target.checked } })} /> CSV (Jonas layout)</label>
+            <label className="check"><input type="checkbox" checked={f.reports.attachCsv} onChange={(e) => setF({ ...f, reports: { ...f.reports, attachCsv: e.target.checked } })} /> CSV (classic layout)</label>
           </div>
           <div className="action-row" style={{ marginTop: 10 }}>
             <button type="button" className="btn sm" onClick={() => setF({ ...f, reports: { ...f.reports, reports: data.reportChoices.map((c: any) => c.id) } })}>Pick all</button>

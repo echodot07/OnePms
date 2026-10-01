@@ -33,7 +33,7 @@ export const taxRules = pgTable(
   {
     id: id(),
     propertyId: uuid("property_id").notNull().references(() => properties.id),
-    code: text("code").notNull(), // Jonas tax code, e.g. 24000
+    code: text("code").notNull(), // previous-PMS tax code, e.g. 24000
     name: text("name").notNull(),
     postingMode: text("posting_mode").notNull().default("per_posting"),
     sortOrder: integer("sort_order").notNull().default(0),

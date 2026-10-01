@@ -72,7 +72,7 @@ export const folioRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       .map(async (p) => [p.id, await refundableCents(db, p.id)] as const)));
     const auths = await openAuthorizations(db, folio.id);
     const dep = await depositFor(db, id);
-    // Department per line, as on the Jonas folio: "Rooms-<room type> <rate plan>", the card brand or tender for payments, else the transaction code's name.
+    // Department per line, as on the classic PMS folio: "Rooms-<room type> <rate plan>", the card brand or tender for payments, else the transaction code's name.
     const codeNames = new Map((await db.select({ code: s.transactionCodes.code, name: s.transactionCodes.name }).from(s.transactionCodes)
       .where(eq(s.transactionCodes.propertyId, auth.propertyId))).map((c) => [c.code, c.name]));
     const [stay] = await db.select({ roomType: s.roomTypes.name, ratePlan: s.ratePlans.name }).from(s.reservationRooms)

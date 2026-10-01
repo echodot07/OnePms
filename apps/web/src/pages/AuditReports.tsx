@@ -1,5 +1,5 @@
 /**
- * Night Audit Reports: the Jonas list on the left, the report on the right.
+ * Night Audit Reports: the classic report list on the left, the report on the right.
  * Every report has the same controls (date or date range), Print and CSV.
  */
 import { useEffect, useState } from "react";

@@ -6,7 +6,7 @@ build/
 out/
 *.log
 .DS_Store
-# Never commit Jonas Chorum exports or any guest/payment data
+# Never commit PMS exports or any guest/payment data
 data/
 exports/
 apps/web/dist/

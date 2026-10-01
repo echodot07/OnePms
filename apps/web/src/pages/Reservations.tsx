@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { BedDouble, ChevronDown, ChevronRight, Columns3, FileSpreadsheet, Footprints, Info, Plus, RotateCw } from "lucide-react";
-import { api, dollars, downloadJonasCsv, jonasMoney } from "../api";
+import { api, dollars, downloadReportCsv, reportMoney } from "../api";
 import { Loading, Sheet, useLoad, useMe, useToast } from "../ui";
 import { ReservationEditor } from "./ReservationEditor";
 import { SmartTable } from "../smartTable";
@@ -91,7 +91,7 @@ function ReservationSearch({ query }: { query: string | null }) {
           <form className="rs-form" onSubmit={(e) => { e.preventDefault(); run(); }}>
             <div className="rs-grid">
               {cell("Confirmation", <div className="rs-pair">{txt("conf", "Conf #")}
-                <select value={f.confIn} onChange={set("confIn")} title="Which number"><option value="any">Any</option><option value="onepms">OnePMS</option><option value="jonas">Jonas</option><option value="shr">SHR</option></select></div>)}
+                <select value={f.confIn} onChange={set("confIn")} title="Which number"><option value="any">Any</option><option value="onepms">OnePMS</option><option value="previous">Previous PMS</option><option value="shr">SHR</option></select></div>)}
               {cell("Last Name", txt("lastName", "Last Name"))}
               {cell("First Name", txt("firstName", "First Name"))}
               {cell("Priority Level", sel("vip", (o?.vip ?? []).map((x: any) => ({ v: x.code, l: x.label }))))}
@@ -108,7 +108,7 @@ function ReservationSearch({ query }: { query: string | null }) {
                 { v: "live", l: "Reserved + In-House" }, { v: "not_cancelled", l: "All but cancelled / no-show" },
                 ...Object.entries(STATUS).filter(([k]) => k !== "tentative").map(([v, x]) => ({ v, l: x.label })),
               ], "Any"))}
-              {cell("Folio #", txt("folio", "Folio # (OnePMS or Jonas)"))}
+              {cell("Folio #", txt("folio", "Folio # (OnePMS or previous PMS)"))}
               {cell("Source / Profile", sel("source", (o?.source ?? []).map((x: any) => ({ v: x.code, l: x.label }))))}
               {cell("Company", txt("company", "Company name"))}
               {cell("Group Code", txt("groupCode", "Group Code"))}
@@ -160,7 +160,7 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
       cell: (r) => <>{r.roomNumber ?? <span className="pill orange">None</span>}<small className="muted" style={{ display: "block" }}>{r.roomTypeCode}</small></> },
     { key: "type", label: "Room Type", show: false, val: (r) => r.roomTypeCode ?? "" },
     { key: "status", label: "Status", show: true, val: (r) => STATUS[r.status]?.label ?? r.status, cell: (r) => <span className={`pill ${STATUS[r.status]?.cls ?? ""}`}>{STATUS[r.status]?.label ?? r.status}</span> },
-    { key: "folio", label: "Folio #", show: false, val: (r) => r.jonasFolio ?? r.folioNumber ?? "", cell: (r) => <>{r.folioNumber}{r.jonasFolio && <small className="muted" style={{ display: "block" }}>Jonas {r.jonasFolio}</small>}</> },
+    { key: "folio", label: "Folio #", show: false, val: (r) => r.previousFolio ?? r.folioNumber ?? "", cell: (r) => <>{r.folioNumber}{r.previousFolio && <small className="muted" style={{ display: "block" }}>Previous PMS {r.previousFolio}</small>}</> },
     { key: "rate", label: "Rate", show: true, val: (r) => r.ratePlanCode ?? "", cell: (r) => <>{r.ratePlanCode}{r.rateCents != null && <small className="muted" style={{ display: "block" }}>{dollars(r.rateCents)}</small>}{r.taxExempt && <small className="amt-credit" style={{ display: "block" }}>Tax exempt</small>}</> },
     { key: "bal", label: "Balance", show: true, right: true, val: (r) => r.balanceCents, cell: (r) => <span className={r.balanceCents > 0 ? "amt-due" : r.balanceCents < 0 ? "amt-credit" : ""}>{dollars(r.balanceCents)}</span> },
     { key: "source", label: "Source", show: true, wrap: true, val: (r) => sourceLabel(r.source) },
@@ -190,9 +190,9 @@ function Results({ data, error, reload, showCols, setShowCols, opts }: { data: a
     const safe = (v: unknown) => { const t = String(v ?? ""); const x = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
     const money = (c: Col, r: any) => (c.key === "bal" ? (r.balanceCents / 100).toFixed(2) : c.key === "rate" ? `${r.ratePlanCode ?? ""}${r.rateCents != null ? ` ${(r.rateCents / 100).toFixed(2)}` : ""}` : c.key === "pay" ? [r.paymentType, r.payDue && `due ${r.payDue}`].filter(Boolean).join(" ") : c.key === "stay" ? `${r.arrivalDate} to ${r.departureDate}` : c.key === "room" ? [r.roomNumber, r.roomTypeCode].filter(Boolean).join(" ") : c.key === "conf" ? [r.confirmationNumber, r.legacyConfirmation && `PMS ${r.legacyConfirmation}`, r.crsConfirmation && `SHR ${r.crsConfirmation}`].filter(Boolean).join(" / ") : c.val(r));
     void safe;
-    downloadJonasCsv(`reservations-${data?.businessDate ?? "export"}.csv`, {
+    downloadReportCsv(`reservations-${data?.businessDate ?? "export"}.csv`, {
       hotel: me.property.name, timezone: me.property.timezone, businessDate: data?.businessDate ?? me.businessDate, title: "Reservations",
-      columns: cols.map((c) => c.label), rows: rows.map((r: any) => cols.map((c) => (c.key === "bal" ? jonasMoney(r.balanceCents) : money(c, r)))),
+      columns: cols.map((c) => c.label), rows: rows.map((r: any) => cols.map((c) => (c.key === "bal" ? reportMoney(r.balanceCents) : money(c, r)))),
     });
   };
 

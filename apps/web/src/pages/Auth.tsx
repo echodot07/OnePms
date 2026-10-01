@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { Field, useToast } from "../ui";
 import { MfaCode } from "./Mfa";
+import { useCaptcha } from "../captcha";
 
 function AuthCard({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
@@ -18,27 +19,32 @@ function AuthCard({ title, sub, children }: { title: string; sub: string; childr
 
 type LoginReply = { ok?: boolean; mfaRequired?: boolean; method?: "email" | "authenticator"; challenge?: string; sentTo?: string; authenticator?: boolean };
 
-export function Login({ onDone, onSignup, onSuperAdminSetup }: { onDone: () => void; onSignup: () => void; onSuperAdminSetup?: (() => void) | undefined }) {
+export function Login({ onDone, onSignup, onSuperAdminSetup, notice }: { onDone: () => void; onSignup: () => void; onSuperAdminSetup?: (() => void) | undefined; notice?: string | null }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<LoginReply | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const [captchaBox, captchaToken, captchaOn, resetCaptcha] = useCaptcha();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const r = await api<LoginReply>("POST", "/auth/login", { email, password });
+      const r = await api<LoginReply>("POST", "/auth/login", { email, password, captchaToken });
       if (r.mfaRequired && r.challenge) { setStep(r); setPassword(""); }
       else onDone();
     } catch (err: any) {
       setError(err.message);
+      resetCaptcha();
     } finally {
       setBusy(false);
     }
   };
+
+  if (forgot) return <ForgotPassword email={email} onBack={() => setForgot(false)} />;
 
   if (step?.challenge) {
     return step.method === "email"
@@ -52,14 +58,70 @@ export function Login({ onDone, onSignup, onSuperAdminSetup }: { onDone: () => v
 
   return (
     <AuthCard title="Sign in" sub="Use your OnePMS account. A code will be emailed to you.">
+      {notice && <div className="info-box" role="status" style={{ marginBottom: 12 }}>{notice}</div>}
       <form onSubmit={submit} className="auth-form">
         <Field label="Email"><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
         <Field label="Password"><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
-        {error && <div className="form-error">{error}</div>}
-        <button className="btn primary block" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        {captchaBox}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button className="btn primary block" disabled={busy || (captchaOn && !captchaToken)}>{busy ? "Signing in…" : "Sign in"}</button>
+        <p style={{ textAlign: "center", margin: 0 }}><a href="#/" onClick={(e) => { e.preventDefault(); setForgot(true); }}>Forgot password?</a></p>
       </form>
       <p className="muted" style={{ marginTop: 16, textAlign: "center" }}>New hotel with an access code? <a href="#/signup" onClick={(e) => { e.preventDefault(); onSignup(); }}>Create your hotel account</a></p>
       {onSuperAdminSetup && <p className="muted" style={{ textAlign: "center" }}><a href="#/" onClick={(e) => { e.preventDefault(); onSuperAdminSetup(); }}>Create the OnePMS Super Admin (setup code)</a></p>}
+    </AuthCard>
+  );
+}
+
+/** "Forgot password": a 6-digit code is emailed; type it here with a new password. */
+function ForgotPassword({ email: start, onBack }: { email: string; onBack: () => void }) {
+  const [email, setEmail] = useState(start);
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [pw, setPw] = useState({ next: "", confirm: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [captchaBox, captchaToken, captchaOn, resetCaptcha] = useCaptcha();
+  const request = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try { await api("POST", "/auth/password-reset/request", { email, captchaToken }); setSent(true); }
+    catch (err: any) { setError(err.message); resetCaptcha(); } finally { setBusy(false); }
+  };
+  const confirm = async (e: FormEvent) => {
+    e.preventDefault();
+    if (pw.next !== pw.confirm) return setError("Passwords don't match.");
+    setBusy(true); setError(null);
+    try { await api("POST", "/auth/password-reset/confirm", { email, code, password: pw.next }); setDone(true); }
+    catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  };
+  if (done) return (
+    <AuthCard title="Password changed" sub="Every device was signed out. Sign in with your new password; we'll email you a sign-in code as usual.">
+      <button className="btn primary block" onClick={onBack}>Go to sign in</button>
+    </AuthCard>
+  );
+  if (!sent) return (
+    <AuthCard title="Forgot your password?" sub="Enter your account email. If it has a OnePMS account, we'll email a 6-digit code to reset your password.">
+      <form onSubmit={request} className="auth-form">
+        <Field label="Email"><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
+        {captchaBox}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button className="btn primary block" disabled={busy || (captchaOn && !captchaToken)}>{busy ? "Sending…" : "Email me a code"}</button>
+      </form>
+      <p className="muted" style={{ marginTop: 16, textAlign: "center" }}><a href="#/" onClick={(e) => { e.preventDefault(); onBack(); }}>Back to sign in</a></p>
+    </AuthCard>
+  );
+  return (
+    <AuthCard title="Check your email" sub={`If ${email} has a OnePMS account, a 6-digit code is on its way. It expires in 30 minutes.`}>
+      <form onSubmit={confirm} className="auth-form">
+        <Field label="6-digit code from the email"><input className="code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="123456" required autoFocus /></Field>
+        <Field label="New password" hint="At least 12 characters. A short sentence works well."><input type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required minLength={12} autoComplete="new-password" /></Field>
+        <Field label="Confirm new password"><input type="password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required minLength={12} autoComplete="new-password" /></Field>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button className="btn primary block" disabled={busy || code.length !== 6}>{busy ? "Saving…" : "Set new password"}</button>
+      </form>
+      <p className="hint">Not there? Check spam or junk. <a href="#/" onClick={(e) => { e.preventDefault(); setSent(false); setCode(""); resetCaptcha(); }}>Send a new code</a></p>
     </AuthCard>
   );
 }
@@ -109,6 +171,8 @@ export function Signup({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [terms, setTerms] = useState(false);
+  const [captchaBox, captchaToken, captchaOn, resetCaptcha] = useCaptcha();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -116,9 +180,9 @@ export function Signup({ onBack }: { onBack: () => void }) {
     setBusy(true); setError(null);
     try {
       const { confirm: _c, ...body } = f;
-      await api("POST", "/signup", { ...body, city: body.city || undefined, region: body.region || undefined });
+      await api("POST", "/signup", { ...body, city: body.city || undefined, region: body.region || undefined, acceptTerms: terms, captchaToken });
       setDone(f.email);
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+    } catch (err: any) { setError(err.message); resetCaptcha(); } finally { setBusy(false); }
   };
   if (done) return (
     <AuthCard title="✅ Your hotel account is ready" sub={`Sign in with ${done}. We'll email you a code each time you sign in.`}>
@@ -137,8 +201,11 @@ export function Signup({ onBack }: { onBack: () => void }) {
         <Field label="Email" hint="Sign-in codes are sent here."><input type="email" value={f.email} onChange={set("email")} required autoComplete="username" /></Field>
         <Field label="Password" hint="At least 12 characters. A short sentence works well."><input type="password" value={f.password} onChange={set("password")} required minLength={12} autoComplete="new-password" /></Field>
         <Field label="Confirm password"><input type="password" value={f.confirm} onChange={set("confirm")} required autoComplete="new-password" /></Field>
-        {error && <div className="form-error">{error}</div>}
-        <button className="btn primary block" disabled={busy}>{busy ? "Creating…" : "Create hotel account"}</button>
+        <label className="check" style={{ alignItems: "flex-start" }}><input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} required />
+          <span>I'm 18 or older, I'm allowed to sign up for this hotel, and I agree to the <a href="/terms" target="_blank" rel="noreferrer">Terms of service</a>, <a href="/refunds" target="_blank" rel="noreferrer">Refund policy</a> and <a href="/privacy" target="_blank" rel="noreferrer">Privacy policy</a>.</span></label>
+        {captchaBox}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button className="btn primary block" disabled={busy || !terms || (captchaOn && !captchaToken)}>{busy ? "Creating…" : "Create hotel account"}</button>
       </form>
       <p className="muted" style={{ marginTop: 16, textAlign: "center" }}><a href="#/" onClick={(e) => { e.preventDefault(); onBack(); }}>Back to sign in</a></p>
     </AuthCard>

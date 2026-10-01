@@ -51,7 +51,7 @@ export const PERMISSIONS: [code: string, description: string, requiresApproval?:
   ["settings.tax", "Edit tax rules", true],
   ["settings.users", "Manage staff accounts and roles"],
   ["audit_log.view", "View the change history"],
-  ["data.import", "Import data from Jonas Chorum", true],
+  ["data.import", "Import data from a previous PMS", true],
   ["guest.id_scan", "Scan guest IDs and approve the details"],
   ["guest.id_view", "See ID images and full ID numbers"],
   ["key.issue", "Make, update and cancel room keys"],
@@ -174,7 +174,7 @@ export const GL_ACCOUNTS: [code: string, name: string, type: string][] = [
   ["1010", "Cash on hand", "asset"], ["1020", "Card clearing (Shift4)", "asset"], ["1030", "Checks to deposit", "asset"],
   ["1200", "Guest ledger", "asset"], ["2100", "Lodging taxes payable", "liability"], ["2200", "Security deposits held", "liability"],
   ["4000", "Room revenue", "revenue"], ["4100", "Other revenue (fees)", "revenue"],
-  ["3900", "Conversion clearing (Jonas opening balances)", "equity"],
+  ["3900", "Conversion clearing (previous PMS opening balances)", "equity"],
 ];
 
 /**
@@ -194,7 +194,7 @@ export const TRANSACTION_CODES: { code: string; name: string; credit: string; ca
   { code: "PMT-CARD", name: "Card payment", credit: "1020", category: "payment" },
   { code: "PMT-CHECK", name: "Check payment", credit: "1030", category: "payment" },
   { code: "DEP-APPLY", name: "Deposit applied", credit: "2200", category: "deposit" },
-  { code: "OPEN-BAL", name: "Opening balance from Jonas", credit: "3900", category: "conversion" },
+  { code: "OPEN-BAL", name: "Opening balance from previous PMS", credit: "3900", category: "conversion" },
   // Moves what a guest owes to another folio: guest ledger on both sides, so it nets to zero.
   { code: "XFER", name: "Folio transfer", credit: "1200", category: "transfer" },
 ];
@@ -216,7 +216,7 @@ export const STATIONS: [code: string, name: string, location: string][] = [
 ];
 
 /**
- * From Jonas Chorum tax setup (screenshot 2026-09-25). Total 22.238%.
+ * From the hotel's previous PMS tax setup (screenshot 2026-09-25). Total 22.238%.
  * Long stay: nights 1–30 taxed, night 31+ tax-free, no refund of nights
  * 1–30 (owner, 2026-09-25).
  */
@@ -228,7 +228,7 @@ export const TAX_RULES = [
 ].map((t) => ({ ...t, exemptAfterNights: 30 }));
 
 /**
- * Room list from Jonas (owner, 2026-09-25): 72 rooms. 216 was missing from
+ * Room list from the previous PMS (owner, 2026-09-25): 72 rooms. 216 was missing from
  * the list but exists; typed QBSK like 205–220 until the owner says otherwise.
  */
 export const ROOMS: Record<string, string[]> = {

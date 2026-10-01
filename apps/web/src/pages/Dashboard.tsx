@@ -14,7 +14,7 @@ const HK: Record<string, { label: string; cls: string }> = {
 const open = (id: string) => { window.location.hash = `#/reservations/${id}`; };
 const matches = (q: string, x: any) => !q || `${x.lastName} ${x.firstName} ${x.roomNumber ?? ""}`.toLowerCase().includes(q.toLowerCase());
 
-/** Front-desk home, laid out like the Jonas dashboard. */
+/** Front-desk home, laid out like the classic PMS dashboard. */
 export function Dashboard() {
   const { me, can } = useMe();
   const [date, setDate] = useState(me.businessDate);

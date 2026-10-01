@@ -125,7 +125,7 @@ a.link-box:hover { background: var(--surface-soft); }
 .step-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .step-items a { font-size: .82rem; background: var(--danger-light); color: var(--danger); border-radius: 8px; padding: 4px 8px; text-decoration: none; font-weight: 700; }
 
-/* ============ Reservation screen (Jonas-style layout) ============ */
+/* ============ Reservation screen (classic layout) ============ */
 .res-screen { display: grid; gap: 12px; }
 .res-toolbar { display: flex; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .tb-group { display: grid; grid-template-rows: 1fr auto; border-right: 1px solid var(--line); }
@@ -248,7 +248,7 @@ select.need { background: var(--warning-light); border-color: var(--border-stron
 .kpi.clickable { cursor: pointer; }
 .kpi.clickable:hover { box-shadow: var(--shadow); }
 
-/* ---------------------------------------------------------------- Dashboard (Jonas layout) */
+/* ---------------------------------------------------------------- Dashboard (classic layout) */
 .dash-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface-soft); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
 .dash-bar h1 { font-size: 1.35rem; margin: 0 6px 0 0; }
 .dash-bar input[type=date] { height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
@@ -370,7 +370,7 @@ a.dash-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0,
   .rx-actions { width: 100%; }
   .rx-actions .btn { flex: 1; }
 }
-/* ---------------------------------------------------------------- Folio toolbar (Jonas layout) */
+/* ---------------------------------------------------------------- Folio toolbar (classic layout) */
 .folio-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 14px; background: var(--surface-soft); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .folio-toolbar .btn.sm { height: 34px; }
 .folio-range { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: .88rem; margin-left: 6px; }

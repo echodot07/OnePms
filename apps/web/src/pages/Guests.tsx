@@ -136,7 +136,7 @@ function GuestFlags({ g }: { g: any }) {
     {g.inHouse && <span className="pill green">In house</span>}
     {g.vipCode && <span className="pill violet">{g.vipCode}</span>}
     {g.isDoNotRent && <span className="pill red">Do not rent</span>}
-    {g.source === "jonas_import" && <span className="pill">From Jonas</span>}
+    {g.source === "jonas_import" && <span className="pill">Imported</span>}
   </div>;
 }
 
@@ -199,7 +199,7 @@ function GuestProfile({ id }: { id: string | null }) {
   return (
     <>
       <PageHead eyebrow={id ? "Guest profile" : "New guest"} title={id ? `${data.guest.firstName} ${data.guest.lastName}` : "New guest"}
-        sub={id ? [data.guest.inHouse ? "In house now" : null, data.guest.source === "jonas_import" ? "Imported from Jonas" : null].filter(Boolean).join(" · ") || undefined : undefined}
+        sub={id ? [data.guest.inHouse ? "In house now" : null, data.guest.source === "jonas_import" ? "Imported from previous PMS" : null].filter(Boolean).join(" · ") || undefined : undefined}
         actions={<>
           <a className="btn" href="#/guests">← All guests</a>
           {id && can("guest.id_scan") && <button className="btn" onClick={() => setScanOpen(true)}><IdCard size={16} /> Scan ID</button>}

@@ -16,7 +16,7 @@ import { SmartTable } from "../smartTable";
 
 type Tab = { id: string; label: string; perm?: string; group: string; note?: string };
 
-/** Administration, grouped like the Jonas Chorum administration menu. */
+/** Administration, grouped like the classic PMS administration menu. */
 const TABS: Tab[] = [
   { id: "hotel", label: "Hotel information", perm: "settings.property", group: "Property" },
   { id: "defaults", label: "Default settings", perm: "settings.property", group: "Property" },
@@ -144,7 +144,7 @@ function HotelTab() {
     const ok = await save("PATCH", "/property", {
       name: f.name, timezone: f.timezone, addressLine1: f.addressLine1 || null, city: f.city || null, region: f.region || null,
       postalCode: f.postalCode || null, checkInTime: f.checkInTime, checkOutTime: f.checkOutTime, nightAuditTime: f.nightAuditTime,
-      mfaRequired: f.mfaRequired, autoCloseEnabled: f.autoCloseEnabled, autoNoShow: f.autoNoShow, stayoverServiceDays: Number(f.stayoverServiceDays), overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
+      mfaRequired: f.mfaRequired, idleSignOutMinutes: Number(f.idleSignOutMinutes), autoCloseEnabled: f.autoCloseEnabled, autoNoShow: f.autoNoShow, stayoverServiceDays: Number(f.stayoverServiceDays), overbookingEnabled: f.overbookingEnabled, defaultOverbookLimit: f.overbookingEnabled ? Number(f.defaultOverbookLimit) : 0,
       securityDepositCents: cents, depositReturnPolicy: f.depositReturnPolicy, shrHotelCode: f.shrHotelCode || null,
     }, "Hotel settings saved");
     if (ok) { reload(); reloadMe(); }
@@ -206,6 +206,14 @@ function HotelTab() {
             <Switch label="Require two-factor" on={f.mfaRequired} onChange={(v) => setF({ ...f, mfaRequired: v })} />
             <div><b>Require two-factor sign-in for all staff {f.mfaRequired ? "(on)" : "(off)"}</b>
               <small>Staff without it must set it up at their next sign-in. Turn yours on first in My account.</small></div>
+          </div>
+          <div className="form-grid" style={{ marginTop: 14 }}>
+            <Field label="Sign out after no activity" hint="Minutes without typing or clicking before a computer is signed out. 0 = off (everyone is still signed out after 12 hours).">
+              <select value={String(f.idleSignOutMinutes)} onChange={set("idleSignOutMinutes")}>
+                {[0, 15, 30, 60, 120, 240, 480, 720].map((m) => <option key={m} value={m}>{m === 0 ? "Off" : m < 60 ? `${m} minutes` : `${m / 60} hour${m === 60 ? "" : "s"}`}</option>)}
+                {![0, 15, 30, 60, 120, 240, 480, 720].includes(Number(f.idleSignOutMinutes)) && <option value={f.idleSignOutMinutes}>{f.idleSignOutMinutes} minutes</option>}
+              </select>
+            </Field>
           </div>
         </div>
       </Panel>
@@ -719,6 +727,38 @@ function permCategories(groups: Record<string, any[]>) {
 }
 
 // ================================================================ Account
+/** Where this person is signed in now; sign out everywhere else (lost phone, shared PC). */
+function DevicesPanel() {
+  const { data, error, reload } = useLoad<any[]>("/auth/sessions");
+  const { save, busy } = useSave();
+  const dialog = useDialog();
+  const device = (ua: string | null) => {
+    if (!ua) return "Unknown device";
+    const os = /iPhone|iPad/.test(ua) ? "iPhone / iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Device";
+    const br = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Browser";
+    return `${br} on ${os}`;
+  };
+  const when = (d: string | null) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
+  const others = (data ?? []).filter((x) => !x.current).length;
+  return (
+    <Panel title="Signed-in devices" sub="Every computer or phone signed in to your account right now."
+      actions={<button className="btn sm" disabled={busy || !others} onClick={async () => {
+        if (await dialog.confirm({ title: "Sign out other devices?", message: `${others} other device${others === 1 ? "" : "s"} will be signed out. This one stays signed in.`, ok: "Sign them out", danger: true })) {
+          if (await save("POST", "/auth/sessions/sign-out-others", {}, "Other devices signed out")) reload();
+        }
+      }}>Sign out all other devices</button>}>
+      {!data ? <Loading error={error} /> : (
+        <table className="data-table compact">
+          <thead><tr><th>Device</th><th>Address</th><th>Signed in</th><th>Last used</th></tr></thead>
+          <tbody>{data.map((x) => (
+            <tr key={x.id}><td>{device(x.userAgent)} {x.current && <span className="pill green">This device</span>}</td><td>{x.ipAddress ?? "—"}</td><td>{when(x.createdAt)}</td><td>{when(x.lastSeenAt)}</td></tr>
+          ))}</tbody>
+        </table>
+      )}
+    </Panel>
+  );
+}
+
 function AccountTab() {
   const [f, setF] = useState({ current: "", next: "", confirm: "" });
   const [err, setErr] = useState<string | null>(null);
@@ -762,6 +802,7 @@ function AccountTab() {
         <div style={{ marginTop: 14 }}><button className="btn primary" disabled={busy}>Change password</button></div>
       </form>
     </Panel>
+    <DevicesPanel />
     </>
   );
 }

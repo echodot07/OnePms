@@ -140,14 +140,14 @@ describe("automatic close day", async () => {
   });
 });
 
-describe("Jonas import: parsing", () => {
+describe("PMS import: parsing", () => {
   it("reads quoted CSV with commas, quotes and line breaks", () => {
     const { headers, rows } = parseCsv('﻿Conf #,Guest Name,Notes\r\n123,"Doe, Jane","Said ""hi""\nthen left"\r\n');
     assert.deepEqual(headers, ["Conf #", "Guest Name", "Notes"]);
     assert.equal(rows[0]!["Guest Name"], "Doe, Jane");
     assert.equal(rows[0]!.Notes, 'Said "hi"\nthen left');
   });
-  it("understands Jonas dates, money and statuses", () => {
+  it("understands previous-PMS dates, money and statuses", () => {
     assert.equal(parseDate("Friday 9/25/2026"), "2026-09-25");
     assert.equal(parseDate("10/2/26"), "2026-10-02");
     assert.equal(parseDate("2/30/2026"), null);
@@ -165,7 +165,7 @@ describe("Jonas import: parsing", () => {
     assert.equal(m.roomType, "Room Type");
     assert.equal(m.room, "Room");
   });
-  it("reads Jonas's two-line confirmation, name case and codes", () => {
+  it("reads the previous PMS's two-line confirmation, name case and codes", () => {
     assert.deepEqual(splitConfirmation("PMS 30684\nMSICI L7HZ8LM77R/1"), { confirmation: "30684", crs: "L7HZ8LM77R" });
     assert.deepEqual(splitConfirmation("J1001"), { confirmation: "J1001", crs: null });
     assert.equal(fixNameCase("JHONATHAN cleoplis"), "Jhonathan Cleoplis");
@@ -188,7 +188,7 @@ describe("Jonas import: parsing", () => {
     assert.equal(m.taxExempt, "Exempt");
   });
 
-  it("reads Jonas's printed Guest Name List saved as CSV (text-box column names)", () => {
+  it("reads the previous PMS's printed Guest Name List saved as CSV (text-box column names)", () => {
     const csv = [
       "HotelName,textBox3,arrDateCaptionTextBox,guestNameCaptionTextBox,adultsCaptionTextBox,ratePlanCaptionTextBox,guestStatusCaptionTextBox,roomTypeCaptionTextBox,roomCaptionTextBox,confirmationCaptionTextBox,depDateCaptionTextBox,arrDateDataTextBox,depDateDataTextBox,guestNameDataTextBox,adultsDataTextBox,ratePlanDataTextBox,guestStatusDataTextBox,roomTypeDataTextBox,roomDataTextBox,confirmationDataTextBox,textBox21,txtAutotag,TxtdataAutoTagNumber",
       'Test Hotel,Total Stays,Arrive,Guest Name,Ad/CO/CU,Current Rate Code,Status,Rm Type,Room #,Conf #,Depart,9/25/2026,10/5/2026,"DOE, JANE",2 / 1 / 0,MBAR,In-House,QBSK,206,50002,314-555-0100,License Plate #,ABC123',
@@ -210,9 +210,9 @@ describe("Jonas import: parsing", () => {
   });
 });
 
-describe("Jonas import: in-house list export", async () => {
+describe("PMS import: in-house list export", async () => {
   const { call, owner, pg } = await testHotel(BD);
-  // Same layout as Jonas's in-house report (made-up guests).
+  // Same layout as the previous PMS's in-house report (made-up guests).
   const csv = [
     "Confirmation,Last Name,First Name,Priority,Arrival,Departure,Pay Due,Hold,Pay By,Room,Room Type,Status,Folio #,Corp. Id,Corporate Profile,Group Code,Rate,License Plate #,Exempt",
     '"PMS 50001\nMSICI TESTAAAA01/1",SMITH,JOHN,,8/1/2026,10/20/2026,10/20/2026,CC,MSTR,302,DQBSK,In-House,50009,00001,Walk in ,,MBAR,ABC123,TRUE',
@@ -222,7 +222,7 @@ describe("Jonas import: in-house list export", async () => {
   ].join("\r\n");
   let id = "";
 
-  it("suggests columns and Jonas code matches", async () => {
+  it("suggests columns and previous-PMS code matches", async () => {
     const r = await call("POST", "/api/imports", { entity: "reservations", fileName: "inhouse.csv", content: csv }, owner);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     id = r.body.id;
@@ -244,7 +244,7 @@ describe("Jonas import: in-house list export", async () => {
     const rows = (await call("GET", `/api/imports/${id}`, undefined, owner)).body;
     const note = (n: number) => rows.rows.find((x: any) => x.rowNumber === n).errors.join(" | ");
     assert.match(note(2), /Price: MONTHLY \$50\.00/);
-    assert.match(note(3), /Jonas says tax-exempt, but tonight is night 7/);
+    assert.match(note(3), /Previous PMS says tax-exempt, but tonight is night 7/);
     assert.match(note(4), /Extra guest on 50001/);
     assert.match(note(5), /WEEKLY has no price for QBSK/);
     assert.equal(rows.batch.sourceTotals.warnings.length, 2);
@@ -264,14 +264,14 @@ describe("Jonas import: in-house list export", async () => {
     const occ = await pg.query(`select g.first_name, g.last_name, o.role from reservation_occupants o join guests g on g.id = o.guest_id where o.reservation_id = $1 order by o.role desc`, [res.id]);
     assert.deepEqual(occ.rows.map((x: any) => `${x.first_name} ${x.last_name} ${x.role}`), ["John Smith primary", "Rita Roe occupant"]);
     const nights = await pg.query(`select n.amount_cents from reservation_nightly_rates n join reservation_rooms rr on rr.id = n.reservation_room_id where rr.reservation_id = $1`, [res.id]);
-    assert.equal(nights.rows.length, 19, "Oct 1–19 only; Jonas already charged the earlier nights");
+    assert.equal(nights.rows.length, 19, "Oct 1–19 only; the previous PMS already charged the earlier nights");
     assert.ok(nights.rows.every((n: any) => n.amount_cents === 5000));
     const { rows: [ota] } = await pg.query(`select channel, source_code from reservations where legacy_confirmation = '50002'`);
     assert.deepEqual(ota, { channel: "expedia", source_code: "EXPEDIA" });
   });
 });
 
-describe("Jonas import: end to end", async () => {
+describe("PMS import: end to end", async () => {
   const { call, owner, pg } = await testHotel(BD);
   const csv = [
     "Conf #,Last Name,First Name,Email,Arrival,Departure,Room Type,Room,Status,Adults,Rate,Balance",

@@ -24,11 +24,11 @@ const n = (v: unknown) => Number(v ?? 0);
 const BRAND_LABEL: Record<string, string> = { VISA: "Visa", MC: "Mastercard", MASTERCARD: "Mastercard", AMEX: "American Express", DISC: "Discover", DISCOVER: "Discover", JCB: "JCB", DINERS: "Diners Club" };
 const PAY_LABEL: Record<string, string> = { cash: "Cash", check: "Check", direct_bill: "Direct bill", bank_transfer: "Bank transfer", other: "Other", gift_card: "Gift card", city_ledger: "City ledger" };
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 10000) / 100 : 0);
-/** "$1,253.22" and "($20.00)", like the Jonas exports. */
+/** "$1,253.22" and "($20.00)", like the classic PMS exports. */
 const money = (c: number) => { const t = `$${(Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; return c < 0 ? `(${t})` : t; };
 
 type Row = Record<string, string | number | null>;
-/** Download a list as CSV in the Jonas layout (hotel, business date and printed date on every row). */
+/** Download a list as CSV in the classic layout (hotel, business date and printed date on every row). */
 function sendCsv(reply: FastifyReply, meta: CsvMeta & { title: string; subtitle: string }, name: string, rows: Row[], columns: [key: string, label: string][]) {
   reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}.csv"`);
   return reply.send(listCsv(meta.title, meta.subtitle, rows, columns, meta));
@@ -311,7 +311,7 @@ export const reportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       collectedCents: summary.reduce((a, x) => a + x.collectedCents, 0), refundedCents: summary.reduce((a, x) => a + x.refundedCents, 0) };
   });
 
-  // ---------------------------------------------------------------- Night audit reports (Jonas set)
+  // ---------------------------------------------------------------- Night audit reports (classic set)
   app.get("/reports/audit", { preHandler: can("report.financial") }, async () =>
     AUDIT_REPORTS.map((r) => ({ id: r.id, title: r.title, description: r.description, period: r.period })));
 

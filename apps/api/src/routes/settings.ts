@@ -22,6 +22,8 @@ const PropertyPatch = z.object({
   nightAuditTime: Time,
   overbookingEnabled: z.boolean(),
   mfaRequired: z.boolean(),
+  /** Sign staff out after this many minutes without activity (0 = off; the 12-hour limit always applies). */
+  idleSignOutMinutes: z.number().int().refine((n) => n === 0 || (n >= 5 && n <= 720), "Pick 0 (off) or 5 to 720 minutes"),
   stayoverServiceDays: z.number().int().min(1).max(30),
   autoCloseEnabled: z.boolean(),
   autoNoShow: z.boolean(),

@@ -63,7 +63,7 @@ describe("a day at the hotel", () => {
 });
 
 describe("night audit reports", () => {
-  it("lists all 20, in Jonas order", async () => {
+  it("lists all 20, in classic order", async () => {
     const list = (await call("GET", "/api/reports/audit", undefined, owner)).body;
     assert.equal(list.length, 20);
     assert.equal(list[0].title, "Daily Activity");
@@ -81,7 +81,7 @@ describe("night audit reports", () => {
     const recap = section(d, /^Recap/);
     assert.equal(recap.rows.find((x: any) => x.code === "RM").net, 7500 + 6000 + 7500);
     assert.equal(recap.totals.net, recap.rows.reduce((a: number, x: any) => a + x.net, 0));
-    // Jonas layout: business date, voucher, sorted by room number.
+    // classic layout: business date, voucher, sorted by room number.
     const visa = section(d, /^Visa - Credit$/);
     assert.equal(visa.rows[0].date, "9/24/2026");
     assert.equal(visa.rows[0].ledger, "Guest");
@@ -141,7 +141,7 @@ describe("night audit reports", () => {
     const r = await report("tax-exempt", `from=${BD}&to=${BD}`);
     const rows = r.sections[0].rows;
     assert.match(rows[0].reason, /Manager: Government/);
-    assert.ok(rows.length > 1, "one line per tax code, like Jonas");
+    assert.ok(rows.length > 1, "one line per tax code, like a classic PMS");
     assert.equal(rows.reduce((a: number, x: any) => a + x.exempt, 0), 1668);
     assert.equal(r.sections[0].totals.exempt, 1668);
     assert.equal(r.sections[1].title, "Tax Code Summary");

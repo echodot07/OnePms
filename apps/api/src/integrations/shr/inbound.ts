@@ -218,7 +218,7 @@ export async function routeShrMessage(deps: InboundDeps, c: { conn: Connection; 
     const mapping = { mapped, problems };
     if (problems.length) return fail(problems, { ...ids, mapping });
     if (conn.environment === "shadow") {
-      return { status: "succeeded", httpStatus: 200, ...ids, mapping, dbResult: { shadow: true, note: `SHADOW: would ${r.operation} ${r.externalId}; nothing saved (Jonas is still live)` },
+      return { status: "succeeded", httpStatus: 200, ...ids, mapping, dbResult: { shadow: true, note: `SHADOW: would ${r.operation} ${r.externalId}; nothing saved (your current PMS is still live)` },
         body: buildReservationAck({ rsName, echoToken: echo, ok: true, externalId: r.externalId, confirmationNumber: null, warnings: mapped?.warnings ?? [] }) };
     }
     try {

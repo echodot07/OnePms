@@ -554,7 +554,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
 
   /**
    * Rates & Taxes tab: every night with its rate code, amount, tax and
-   * flags, grouped into periods of identical nights (like Jonas).
+   * flags, grouped into periods of identical nights (like a classic PMS).
    * Nights already charged are locked.
    */
   app.get("/reservations/:id/rate-periods", { preHandler: can("reservation.view") }, async (req) => {

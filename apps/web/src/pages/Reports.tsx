@@ -49,7 +49,7 @@ export function Reports({ tab }: { tab: string | undefined }) {
   );
 }
 
-/** The report emailed after Close day (Jonas Managers Report + Department Audit), for any closed day. */
+/** The report emailed after Close day (classic Managers Report + Department Audit), for any closed day. */
 function NightAuditReport() {
   const { me, can } = useMe();
   const toast = useToast();

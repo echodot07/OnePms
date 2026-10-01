@@ -198,7 +198,7 @@ describe("picking which reports go in the email", () => {
     assert.deepEqual(got.settings.auditReportRecipients, ["a@example.com", "b@example.com", "c@example.com"]);
   });
 
-  it("sends only the picked reports, as PDF and Jonas-layout CSV, to every address", async () => {
+  it("sends only the picked reports, as PDF and classic-layout CSV, to every address", async () => {
     const before = outbox.length;
     const r = await call("POST", `/api/night-audit/${BD}/email`, {}, owner);
     assert.equal(r.status, 200, JSON.stringify(r.body));

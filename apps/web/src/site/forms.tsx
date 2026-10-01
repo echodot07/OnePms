@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, CircleAlert } from "lucide-react";
 import { A, useSite } from "./main";
+import { useCaptcha } from "../captcha";
 
 type Kind = "contact" | "privacy";
 const TOPICS = {
@@ -10,15 +11,16 @@ const TOPICS = {
 
 function RequestForm({ kind }: { kind: Kind }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [reference, setReference] = useState("");
+  const [captchaBox, captchaToken, captchaOn, resetCaptcha] = useCaptcha();
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); setBusy(true); setError("");
     const form = e.currentTarget, data = Object.fromEntries(new FormData(form));
     try {
-      const response = await fetch("/api/public/requests", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...data, kind, consent: data.consent === "on" }) });
+      const response = await fetch("/api/public/requests", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...data, kind, consent: data.consent === "on", captchaToken }) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || result.error || "We could not send your request.");
       setReference(result.reference); form.reset();
-    } catch (err) { setError(err instanceof Error ? err.message : "We could not send your request."); }
+    } catch (err) { setError(err instanceof Error ? err.message : "We could not send your request."); resetCaptcha(); }
     finally { setBusy(false); }
   };
   if (reference) return <div className="form-ok" role="status"><CheckCircle2 size={20} aria-hidden="true" /> <strong>Request received.</strong> Keep reference <strong>{reference}</strong>. We’ll reply by email.</div>;
@@ -31,8 +33,9 @@ function RequestForm({ kind }: { kind: Kind }) {
     <div className="field hp" aria-hidden="true"><label htmlFor="website">Website</label><input id="website" name="website" tabIndex={-1} autoComplete="off" /></div>
     <div className="field"><label htmlFor="message">Details</label><textarea id="message" name="message" minLength={5} maxLength={4000} required /></div>
     <label className="check"><input name="consent" type="checkbox" required /><span>I agree that OnePMS may use these details to answer my request. See the <A to="/privacy">Privacy policy</A>.</span></label>
+    {captchaBox}
     {error && <div className="form-error" role="alert"><CircleAlert size={18} aria-hidden="true" /> {error}</div>}
-    <button className="btn primary" type="submit" disabled={busy}>{busy ? "Sending…" : "Send request"}</button>
+    <button className="btn primary" type="submit" disabled={busy || (captchaOn && !captchaToken)}>{busy ? "Sending…" : "Send request"}</button>
   </form>;
 }
 

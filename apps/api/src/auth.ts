@@ -67,6 +67,29 @@ declare module "fastify" {
   }
 }
 
+/** Super Admin sign-ins end after an hour without activity (they can change every hotel). */
+export const SUPER_ADMIN_IDLE_MINUTES = 60;
+
+/**
+ * Idle sign-out. The browser sends x-onepms-idle-ms (time since the person
+ * last typed, clicked or touched), so background refreshes (bell, dashboard)
+ * don't keep a forgotten front-desk PC signed in. Requests without the header
+ * (scripts, phones' capture pages) count as activity. 0 minutes = off.
+ */
+async function stillActive(db: Db, req: FastifyRequest, session: typeof s.sessions.$inferSelect, idleMinutes: number) {
+  const now = Date.now();
+  const last = session.lastSeenAt?.getTime() ?? session.createdAt.getTime();
+  if (idleMinutes > 0 && now - last > idleMinutes * 60_000) {
+    await db.update(s.sessions).set({ revokedAt: new Date() }).where(and(eq(s.sessions.id, session.id), isNull(s.sessions.revokedAt)));
+    return false;
+  }
+  const idleMs = Math.min(Math.max(Number(req.headers["x-onepms-idle-ms"]) || 0, 0), 24 * 3600_000);
+  const seen = now - idleMs;
+  // Write at most once a minute.
+  if (seen - last > 60_000) await db.update(s.sessions).set({ lastSeenAt: new Date(seen) }).where(eq(s.sessions.id, session.id));
+  return true;
+}
+
 /** Loads the signed-in user (if any) from the session cookie. */
 export async function loadAuth(db: Db, req: FastifyRequest): Promise<AuthContext | undefined> {
   const token = req.cookies[SESSION_COOKIE];
@@ -78,11 +101,12 @@ export async function loadAuth(db: Db, req: FastifyRequest): Promise<AuthContext
     .where(and(eq(s.sessions.tokenHash, sha256(token)), isNull(s.sessions.revokedAt), gt(s.sessions.expiresAt, new Date())));
   if (!row || !row.user.isActive) return;
   if (row.user.isSuperAdmin) {
+    if (!(await stillActive(db, req, row.session, SUPER_ADMIN_IDLE_MINUTES))) return;
     return { sessionId: row.session.id, user: row.user, propertyId: "", roleName: "Super Admin", permissions: new Set<string>(), mfaSetupRequired: false, superAdmin: true };
   }
 
   const [m] = await db
-    .select({ propertyId: s.memberships.propertyId, roleId: s.roles.id, roleName: s.roles.name, mfaRequired: s.properties.mfaRequired })
+    .select({ propertyId: s.memberships.propertyId, roleId: s.roles.id, roleName: s.roles.name, mfaRequired: s.properties.mfaRequired, idleMinutes: s.properties.idleSignOutMinutes })
     .from(s.memberships)
     .innerJoin(s.roles, eq(s.roles.id, s.memberships.roleId))
     .innerJoin(s.properties, eq(s.properties.id, s.memberships.propertyId))
@@ -90,6 +114,7 @@ export async function loadAuth(db: Db, req: FastifyRequest): Promise<AuthContext
     // A suspended hotel account can't be used, whatever sessions exist.
     .where(and(eq(s.memberships.userId, row.user.id), eq(s.memberships.isActive, true), eq(s.organizations.status, "active")));
   if (!m) return;
+  if (!(await stillActive(db, req, row.session, m.idleMinutes))) return;
 
   const perms = await db
     .select({ code: s.rolePermissions.permissionCode })
@@ -142,19 +167,33 @@ export const can = (code: string) => async (req: FastifyRequest, _reply: Fastify
   if (!auth.permissions.has(code)) throw new HttpError(403, `You don't have permission for this (${code})`);
 };
 
-/** Simple lockout: 5 failed sign-ins per email+IP → 15 minute wait. */
+/**
+ * Lockout after failed sign-ins (15 minutes):
+ * - 5 for the same email from the same address,
+ * - 20 for the same email from any address (password guessing spread over many machines),
+ * - 30 from the same address for any emails (one machine trying many accounts).
+ * Keys look like "email|ip"; the per-email and per-address counts are kept alongside.
+ */
 const failures = new Map<string, { count: number; until: number }>();
+const LIMITS: [prefix: string, max: number][] = [["", 5], ["user:", 20], ["ip:", 30]];
+const parts = (key: string) => { const i = key.lastIndexOf("|"); return i < 0 ? [key] : [key, `user:${key.slice(0, i)}`, `ip:${key.slice(i + 1)}`]; };
 export function checkLockout(key: string) {
-  const f = failures.get(key);
-  if (f && f.count >= 5 && f.until > Date.now()) {
-    throw new HttpError(429, "Too many failed attempts. Try again in 15 minutes.");
+  const now = Date.now();
+  for (const k of parts(key)) {
+    const f = failures.get(k);
+    const max = LIMITS.find(([p]) => p && k.startsWith(p))?.[1] ?? 5;
+    if (f && f.count >= max && f.until > now) throw new HttpError(429, "Too many failed attempts. Try again in 15 minutes.");
   }
 }
 export function recordFailure(key: string) {
-  const f = failures.get(key);
-  const fresh = !f || f.until < Date.now();
-  failures.set(key, { count: fresh ? 1 : f.count + 1, until: Date.now() + 15 * 60_000 });
+  const now = Date.now();
+  for (const k of parts(key)) {
+    const f = failures.get(k);
+    const fresh = !f || f.until < now;
+    failures.set(k, { count: fresh ? 1 : f.count + 1, until: now + 15 * 60_000 });
+  }
+  if (failures.size > 20_000) for (const [k, v] of failures) if (v.until < now) failures.delete(k);
 }
 export function clearFailures(key: string) {
-  failures.delete(key);
+  failures.delete(key); // a correct password clears this email+address only; account-wide counts still age out
 }

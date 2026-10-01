@@ -51,14 +51,14 @@ describe("seed data", () => {
     assert.equal(p.deposit_return_policy, "after_checkout");
   });
 
-  it("loads the 4 Jonas tax codes totalling 22.238%", async () => {
+  it("loads the 4 tax codes totalling 22.238%", async () => {
     const rows = (await pg.query<any>(`select code, rate_percent from tax_rules order by sort_order`)).rows;
     assert.deepEqual(rows.map((r) => r.code), TAX_RULES.map((t) => t.code));
     const total = rows.reduce((sum, r) => sum + Number(r.rate_percent), 0);
     assert.equal(total.toFixed(3), "22.238");
   });
 
-  it("loads the Jonas room list: 72 rooms by type", async () => {
+  it("loads the hotel's room list: 72 rooms by type", async () => {
     const rows = (await pg.query<any>(
       `select rt.code, count(*)::int n from rooms r join room_types rt on rt.id = r.room_type_id group by rt.code`,
     )).rows;

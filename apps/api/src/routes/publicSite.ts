@@ -16,6 +16,7 @@ import type { Db } from "@onepms/db";
 import type { Ctx } from "../app.js";
 import { HttpError, requireSuperAdmin } from "../auth.js";
 import { writeAudit } from "../audit.js";
+import { requireCaptcha } from "../captcha.js";
 import { esc, mail, send, superAdminEmails } from "../domain/billing.js";
 
 /** Addresses served by the public website (site.html). "/" is decided in app.ts (visitor or signed in). */
@@ -107,8 +108,10 @@ export const publicSiteRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =>
       message: z.string().trim().min(5, "Tell us a little more").max(4000),
       website: z.string().max(200).optional().default(""),
       consent: z.literal(true, "Please agree so we can use your details to answer you"),
+      captchaToken: z.string().max(4096).optional(),
     }).parse(req.body);
     const topics: readonly string[] = b.kind === "contact" ? CONTACT_TOPICS : PRIVACY_TOPICS;
+    await requireCaptcha(ctx.captcha, b.captchaToken, req.ip);
     if (!topics.includes(b.topic)) throw new HttpError(400, "Pick what your message is about.");
     // Bots fill in every field; people never see this one. Pretend it worked.
     if (b.website) return { ok: true, reference: "R-" + Math.random().toString(36).slice(2, 8).toUpperCase() };

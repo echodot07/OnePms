@@ -132,7 +132,7 @@ export const idempotencyKeys = pgTable(
   (t) => [uniqueIndex("idempotency_keys_pk").on(t.propertyId, t.key)],
 );
 
-// ---------------------------------------------------------------- Jonas Chorum migration
+// ---------------------------------------------------------------- Previous-PMS migration
 
 export const importBatches = pgTable("import_batches", {
   id: id(),
@@ -166,7 +166,7 @@ export const importStagingRows = pgTable(
     importBatchId: uuid("import_batch_id").notNull().references(() => importBatches.id),
     rowNumber: integer("row_number").notNull(),
     raw: jsonb("raw").notNull(),
-    sourceKey: text("source_key"), // Jonas record id
+    sourceKey: text("source_key"), // previous-PMS record id
     targetTable: text("target_table"),
     targetId: uuid("target_id"),
     status: text("status").notNull().default("staged"), // staged | mapped | imported | error | skipped
@@ -177,3 +177,39 @@ export const importStagingRows = pgTable(
     index("import_staging_rows_source_idx").on(t.sourceKey),
   ],
 );
+
+/**
+ * "Forgot password": a 6-digit code emailed to the account (typed into
+ * OnePMS, so there is no link a fake site could copy). Only its SHA-256 is
+ * stored; it expires after 30 minutes, works once, and allows 5 tries.
+ */
+export const passwordResets = pgTable("password_resets", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: tstz("expires_at").notNull(),
+  usedAt: tstz("used_at"),
+  /** Wrong codes typed; after 5 the code stops working. */
+  attempts: integer("attempts").notNull().default(0),
+  ipAddress: text("ip_address"),
+  createdAt: createdAt(),
+}, (t) => [index("password_resets_user_idx").on(t.userId, t.createdAt)]);
+
+/**
+ * Server errors, grouped (same error + place = one row with a count), for
+ * Super Admin → Errors. Built in instead of an outside service, so no hotel
+ * or guest data leaves the server. Never holds request bodies.
+ */
+export const errorEvents = pgTable("error_events", {
+  id: id(),
+  fingerprint: text("fingerprint").notNull().unique(),
+  message: text("message").notNull(),
+  method: text("method"),
+  route: text("route"),
+  stack: text("stack"),
+  count: integer("count").notNull().default(1),
+  firstSeenAt: createdAt(),
+  lastSeenAt: tstz("last_seen_at").notNull().defaultNow(),
+  /** Set when the Super Admin marks it fixed; a new occurrence clears it. */
+  resolvedAt: tstz("resolved_at"),
+}, (t) => [index("error_events_last_idx").on(t.lastSeenAt)]);

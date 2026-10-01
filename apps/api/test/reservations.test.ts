@@ -95,7 +95,7 @@ describe("length-of-stay rates", () => {
   });
 });
 
-describe("reservation details (Jonas fields)", () => {
+describe("reservation details (previous-PMS fields)", () => {
   it("saves guest, billing, vehicle and other names; keeps only ID last 4", async () => {
     const r = await book({
       guest: { firstName: "Jo", lastName: "Doe", phone: "314-555-0100", phoneType: "MOBILE", address: "1 Main St", city: "Hazelwood", region: "MO", postalCode: "63042", idType: "DL", idNumber: "D123-456-789", vipCode: "VIP", emailOptOut: true, optOutReason: "REQUEST" },

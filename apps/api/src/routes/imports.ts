@@ -1,7 +1,7 @@
 /**
- * Jonas Chorum import, in 3 steps:
+ * Previous-PMS import, in 3 steps:
  *  1. upload a CSV → the original file is kept unchanged, every row is staged
- *  2. check → columns and Jonas codes matched, every row validated, nothing
+ *  2. check → columns and previous-PMS codes matched, every row validated, nothing
  *     created yet
  *  3. import → valid rows become OnePMS guests / reservations, one row at a
  *     time; re-running never creates duplicates
@@ -26,7 +26,7 @@ import { getOrCreateFolio, post } from "../domain/folio.js";
 
 const Id = z.object({ id: z.uuid() });
 const MAX_ROWS = 50_000;
-/** Jonas value → OnePMS code, per coded column ("" = no match / pick by length of stay). */
+/** previous-PMS value → OnePMS code, per coded column ("" = no match / pick by length of stay). */
 type ValueMap = Record<string, Record<string, string>>;
 type Plans = Awaited<ReturnType<typeof ratePlansWithPrices>>;
 type RoomType = typeof s.roomTypes.$inferSelect;
@@ -66,7 +66,7 @@ export const importRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     return out;
   };
 
-  /** Every distinct Jonas value in the coded columns, with the OnePMS code it maps to. */
+  /** Every distinct previous-PMS value in the coded columns, with the OnePMS code it maps to. */
   const codeTable = async (propertyId: string, batchId: string, mapping: Record<string, string>, chosen: ValueMap) => {
     const coded = Object.entries(CODED).filter(([k]) => mapping[k]);
     if (!coded.length) return [];
@@ -120,7 +120,7 @@ export const importRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const b = z.object({ entity: z.enum(["guests", "reservations"]), fileName: z.string().trim().min(1).max(200), content: z.string().min(1) }).parse(req.body);
     const csv = parseCsv(b.content);
     const { headers, rows } = readableReportColumns(csv.headers, csv.rows);
-    if (!headers.length || !rows.length) throw new HttpError(400, "That file has no rows. Export it from Jonas as CSV with a header row.");
+    if (!headers.length || !rows.length) throw new HttpError(400, "That file has no rows. Export it from your previous PMS as CSV with a header row.");
     if (rows.length > MAX_ROWS) throw new HttpError(400, `Up to ${MAX_ROWS} rows per file. Split the export.`);
     const sha = createHash("sha256").update(b.content).digest("hex");
 
@@ -230,8 +230,8 @@ export const importRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
         }).where(eq(s.importStagingRows.id, r.id));
       }
       const warnings: string[] = [];
-      if (entity === "reservations" && inHouse && !mapping.balance) warnings.push(`No balance column: ${inHouse} in-house guests will start at $0.00 in OnePMS. Add "Balance" to the Jonas report and upload again, or post opening balances by hand.`);
-      if (entity === "reservations" && !mapping.rate) warnings.push("No nightly price column: nights from today on are priced from OnePMS rate codes (see \"Price\" on each row). Compare them with Jonas before importing.");
+      if (entity === "reservations" && inHouse && !mapping.balance) warnings.push(`No balance column: ${inHouse} in-house guests will start at $0.00 in OnePMS. Add "Balance" to the report and upload again, or post opening balances by hand.`);
+      if (entity === "reservations" && !mapping.rate) warnings.push("No nightly price column: nights from today on are priced from OnePMS rate codes (see \"Price\" on each row). Compare them with your previous PMS before importing.");
       await tx.update(s.importBatches).set({ mapping, options, status: "validated", sourceTotals: { rows: rows.length, balanceCentsToImport: balance, warnings } }).where(eq(s.importBatches.id, id));
     });
     return { counts: await counts(id), balanceCentsToImport: balance };
@@ -267,7 +267,7 @@ export const importRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       } catch (e: any) {
         failed++;
         const code = e?.cause?.code ?? e?.code;
-        const msg = code === "23P01" ? `room ${v.room} is already booked for those nights` : code === "23505" ? "already exists (same Jonas or SHR confirmation)" : e?.message ?? String(e);
+        const msg = code === "23P01" ? `room ${v.room} is already booked for those nights` : code === "23505" ? "already exists (same previous-PMS or SHR confirmation)" : e?.message ?? String(e);
         await db.update(s.importStagingRows).set({ status: "error", errors: [msg] }).where(eq(s.importStagingRows.id, r.id));
       }
     }
@@ -280,7 +280,7 @@ export const importRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
 
 /**
  * The OnePMS rate code for an imported stay: the one the owner matched the
- * Jonas code to, else the length-of-stay rule. Without a price column the
+ * previous-PMS code to, else the length-of-stay rule. Without a price column the
  * chosen code must have a price, so guests are never charged a fallback rate.
  */
 function choosePlan(plans: Plans, v: any, type: RoomType, nights: number, valueMap: ValueMap) {
@@ -297,7 +297,7 @@ function choosePlan(plans: Plans, v: any, type: RoomType, nights: number, valueM
     const tier = plans.find((p) => p.isActive && p.autoSelect && nights >= p.minNights && (p.maxNights == null || nights <= p.maxNights)) ?? pick.plan;
     return {
       plan: null, locked: false,
-      problem: `${tier.code} has no price for ${type.code} yet (${nights}-night stay). Set it in Settings → Rates${v.rateCode ? `, or match Jonas code ${v.rateCode} to a priced rate code` : ""}.`,
+      problem: `${tier.code} has no price for ${type.code} yet (${nights}-night stay). Set it in Settings → Rates${v.rateCode ? `, or match code ${v.rateCode} to a priced rate code` : ""}.`,
     };
   }
   return { plan: pick.plan, locked: v.rateCents != null, problem: null };
@@ -331,19 +331,19 @@ async function importReservation(tx: Db, auth: AuthContext, v: any, bd: string, 
   const pick = choosePlan(await ratePlansWithPrices(tx, auth.propertyId), v, type, nights.length, valueMap);
   if (pick.problem) throw new Error(pick.problem);
   const plan = pick.plan!;
-  // Nights Jonas already charged (in-house guests) aren't priced again here.
+  // Nights the previous PMS already charged (in-house guests) aren't priced again here.
   const future = inHouse ? nights.filter((d) => d >= bd) : nights;
   const priced = v.rateCents != null ? future.map((date) => ({ date, rateCents: v.rateCents })) : await nightlyRates(tx, auth.propertyId, type.id, future, plan.id);
 
-  // Jonas codes the owner matched; anything unmatched is kept as a comment.
+  // previous-PMS codes the owner matched; anything unmatched is kept as a comment.
   const code = (field: string) => (v[field] ? valueMap[field]?.[v[field]] || null : null);
   const sourceCode = code("source"), paymentType = code("paymentType"), guaranteeType = code("holdType");
   const unmatched = [
-    v.source && !sourceCode ? `Jonas source: ${v.source}` : null,
-    v.paymentType && !paymentType ? `Jonas pay by: ${v.paymentType}` : null,
-    v.holdType && !guaranteeType ? `Jonas hold: ${v.holdType}` : null,
-    v.rateCode && !valueMap.rateCode?.[v.rateCode] ? `Jonas rate code: ${v.rateCode}` : null,
-    v.market ? `Jonas market: ${v.market}` : null,
+    v.source && !sourceCode ? `Previous PMS source: ${v.source}` : null,
+    v.paymentType && !paymentType ? `Previous PMS pay by: ${v.paymentType}` : null,
+    v.holdType && !guaranteeType ? `Previous PMS hold: ${v.holdType}` : null,
+    v.rateCode && !valueMap.rateCode?.[v.rateCode] ? `Previous PMS rate code: ${v.rateCode}` : null,
+    v.market ? `Previous PMS market: ${v.market}` : null,
   ];
 
   await adjustInventory(tx, auth.propertyId, type.id, inHouse ? maxDate(bd, v.arrival) : v.arrival, v.departure, 1);
@@ -362,7 +362,7 @@ async function importReservation(tx: Db, auth: AuthContext, v: any, bd: string, 
   await tx.insert(s.reservationOccupants).values({ reservationId: res!.id, guestId, role: "primary" });
   await tx.insert(s.reservationEvents).values({
     reservationId: res!.id, eventType: "imported", toStatus: v.status,
-    details: { from: "Jonas Chorum", confirmation: v.confirmation, crsConfirmation: v.crsConfirmation, jonasFolio: v.jonasFolio, jonasRateCode: v.rateCode, jonasTaxExempt: v.jonasExempt, batchId, row: rowNumber },
+    details: { from: "Previous PMS", confirmation: v.confirmation, crsConfirmation: v.crsConfirmation, jonasFolio: v.jonasFolio, jonasRateCode: v.rateCode, jonasTaxExempt: v.jonasExempt, batchId, row: rowNumber },
     actorUserId: auth.user.id,
   });
 
@@ -370,7 +370,7 @@ async function importReservation(tx: Db, auth: AuthContext, v: any, bd: string, 
     const folio = await getOrCreateFolio(tx, auth.propertyId, res!.id);
     await post(tx, {
       propertyId: auth.propertyId, folioId: folio.id, kind: "adjustment", transactionCode: "OPEN-BAL",
-      description: `Opening balance from Jonas (conf ${v.confirmation})`, amountCents: v.balanceCents, businessDate: bd,
+      description: `Opening balance from previous PMS (conf ${v.confirmation})`, amountCents: v.balanceCents, businessDate: bd,
       postingKey: `import:${batchId}:${rowNumber}`, postedBy: auth.user.id, postedBySystem: "jonas_import",
     });
   }
@@ -391,7 +391,7 @@ async function importSharer(tx: Db, auth: AuthContext, v: any, batchId: string, 
   await tx.insert(s.reservationOccupants).values({ reservationId: res.id, guestId, role: "occupant" });
   await tx.update(s.reservations).set({ adults, version: sql`${s.reservations.version} + 1`, updatedAt: new Date() }).where(eq(s.reservations.id, res.id));
   await tx.insert(s.reservationEvents).values({
-    reservationId: res.id, eventType: "occupant_added", details: { from: "Jonas Chorum", confirmation: v.confirmation, guest: `${v.guest.firstName} ${v.guest.lastName}`, batchId, row: rowNumber },
+    reservationId: res.id, eventType: "occupant_added", details: { from: "Previous PMS", confirmation: v.confirmation, guest: `${v.guest.firstName} ${v.guest.lastName}`, batchId, row: rowNumber },
     actorUserId: auth.user.id,
   });
   return res.id;

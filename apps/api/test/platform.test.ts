@@ -106,7 +106,7 @@ describe("OnePMS platform", () => {
   });
 
   it("sign-up needs a valid code; the code works once; one hotel per account", async () => {
-    const form = { hotelName: "Budget Inn Dallas", timezone: "America/Chicago", city: "Dallas", region: "TX", displayName: "Pat Owner", email: "pat@budgetinn.example", password: "budget inn long password" };
+    const form = { acceptTerms: true, hotelName: "Budget Inn Dallas", timezone: "America/Chicago", city: "Dallas", region: "TX", displayName: "Pat Owner", email: "pat@budgetinn.example", password: "budget inn long password" };
     assert.equal((await call("POST", "/api/signup", { ...form, accessCode: "AAAA-BBBB-CCCC-DDDD" })).status, 403);
     const r = await call("POST", "/api/signup", { ...form, accessCode: code.toLowerCase().replace(/-/g, " ") });
     assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -123,7 +123,7 @@ describe("OnePMS platform", () => {
 
   it("an email-locked or expired code is refused", async () => {
     const locked = (await call("POST", "/api/platform/access-codes", { label: "Locked", email: "only@hotel.example" }, admin)).body;
-    const form = { hotelName: "Other Hotel", timezone: "America/Chicago", displayName: "X", email: "someone@else.example", password: "another long password" };
+    const form = { acceptTerms: true, hotelName: "Other Hotel", timezone: "America/Chicago", displayName: "X", email: "someone@else.example", password: "another long password" };
     assert.equal((await call("POST", "/api/signup", { ...form, accessCode: locked.code })).status, 403);
     const exp = (await call("POST", "/api/platform/access-codes", { label: "Expired" }, admin)).body;
     await pg.query("update platform_access_codes set expires_at = now() - interval '1 day' where id = $1", [exp.id]);

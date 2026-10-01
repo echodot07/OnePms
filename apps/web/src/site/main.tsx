@@ -66,7 +66,7 @@ function Header() {
   const [dark, setDark] = useState(document.documentElement.classList.contains("dark"));
   const site = useSite();
   const toggle = () => { const d = !dark; setDark(d); document.documentElement.classList.toggle("dark", d); store.set("onepms.theme", d ? "dark" : "light"); };
-  const nav: [string, string][] = [["/#demo", "Live demo"], ["/#features", "Features"], ["/#why", "Why us"], ["/#pricing", "Pricing"], ["/legal", "Terms & privacy"]];
+  const nav: [string, string][] = [["/#demo", "Live demo"], ["/#features", "Features"], ["/#why", "Why us"], ["/#pricing", "Pricing"], ["/privacy", "Terms & privacy"]];
   return (
     <header className="site-header">
       <div className="wrap">
@@ -137,7 +137,7 @@ function Footer({ onCookies }: { onCookies: () => void }) {
         </div>
         <div className="footer-bottom">
           <span>© {year} {owner}. All rights reserved.</span>
-          <span>{site.brandName} isn't affiliated with or endorsed by Shift4, SHR, Expedia, Booking.com or Jonas Chorum. Their names belong to their owners.</span>
+          <span>{site.brandName} isn't affiliated with or endorsed by Shift4, SHR, Expedia or Booking.com. Their names belong to their owners.</span>
         </div>
       </div>
     </footer>

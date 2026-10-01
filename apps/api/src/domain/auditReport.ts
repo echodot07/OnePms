@@ -1,6 +1,6 @@
 /**
  * Night Audit Report (what the hotel gets by email after Close day), laid
- * out like the Jonas "Managers Report" + "Department Audit Report":
+ * out like the classic "Managers Report" + "Department Audit Report":
  *  1. Managers report: revenue, payments, room inventory, guest activity and
  *     statistics for Today / Period to date / Year to date, and the same
  *     three for last year.
@@ -178,7 +178,7 @@ const byRoom = (a: Sortable, b: Sortable) => {
   return (a.room ?? "").localeCompare(b.room ?? "", "en", { numeric: true }) || a.sort.localeCompare(b.sort);
 };
 
-/** Every posting of the business dates date..to, grouped like the Jonas Department Audit, sorted by room number. */
+/** Every posting of the business dates date..to, grouped like the classic Department Audit, sorted by room number. */
 export async function departmentAudit(db: Db, pid: string, date: string, timezone: string, to = date) {
   const from = date;
   const time = (t: Date | string) => new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })

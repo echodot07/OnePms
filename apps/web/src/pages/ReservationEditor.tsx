@@ -1,5 +1,5 @@
 /**
- * Full reservation screen, laid out like the Jonas Chorum reservation page:
+ * Full reservation screen, laid out like a classic PMS reservation page:
  * toolbar, summary bar, stay details, guest info, billing, profiles, other names.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -410,7 +410,7 @@ export function ReservationEditor({ id, walkIn }: { id: string | null; walkIn: b
             {r?.isTest && <span className="test-badge" title="Made by the SHR Mock Test Center. Not a real booking; left out of reports.">Test reservation</span>}
             {r?.externalReservationId && <span>SHR <b>{r.externalReservationId}</b></span>}
             {r?.otaConfirmation && <span>Channel <b>{r.otaConfirmation}</b></span>}
-            {r?.legacyConfirmation && <span>Jonas <b>{r.legacyConfirmation}</b></span>}
+            {r?.legacyConfirmation && <span>Previous PMS <b>{r.legacyConfirmation}</b></span>}
             {active?.roomNumber && <span>Room <b>{active.roomNumber}</b></span>}
             {f.taxExempt && <span className="pill green">Tax exempt</span>}
             {dirty && <span className="pill orange">Unsaved changes</span>}

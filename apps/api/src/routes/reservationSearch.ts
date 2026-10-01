@@ -1,5 +1,5 @@
 /**
- * Reservation Search (Jonas-style): every filter is optional and they all
+ * Reservation Search (classic): every filter is optional and they all
  * combine. The dashboard tiles open this with filters filled in.
  */
 import type { FastifyPluginAsync } from "fastify";
@@ -15,7 +15,7 @@ const T = z.string().trim().max(100).optional();
 const STATUSES = ["confirmed", "checked_in", "checked_out", "cancelled", "no_show"] as const;
 
 export const Query = z.object({
-  conf: T, confIn: z.enum(["any", "onepms", "jonas", "shr"]).default("any"),
+  conf: T, confIn: z.enum(["any", "onepms", "previous", "shr"]).default("any"),
   lastName: T, firstName: T, guests: z.enum(["all", "primary"]).default("all"),
   vip: T, arrivalFrom: D, arrivalTo: D, departureFrom: D, departureTo: D, payDueBy: D,
   holdType: T, paymentType: T, room: T, roomTypeId: z.uuid().optional(),
@@ -70,8 +70,8 @@ export const reservationSearchRoutes = (ctx: Ctx): FastifyPluginAsync => async (
     const w: (SQL | undefined)[] = [eq(r.propertyId, auth.propertyId), sql`${r.integrationEnvironment} is distinct from 'mock_removed'`];
     if (q.conf) {
       const c = like(q.conf);
-      const by = { onepms: [ilike(r.confirmationNumber, c)], jonas: [ilike(r.legacyConfirmation, c)], shr: [ilike(r.crsConfirmation, c)] };
-      w.push(or(...(q.confIn === "any" ? [...by.onepms, ...by.jonas, ...by.shr] : by[q.confIn])));
+      const by = { onepms: [ilike(r.confirmationNumber, c)], previous: [ilike(r.legacyConfirmation, c)], shr: [ilike(r.crsConfirmation, c)] };
+      w.push(or(...(q.confIn === "any" ? [...by.onepms, ...by.previous, ...by.shr] : by[q.confIn])));
     }
     const nameCond = (col: "lastName" | "firstName", v: string) => q.guests === "primary"
       ? ilike(g[col], like(v))
@@ -112,7 +112,7 @@ export const reservationSearchRoutes = (ctx: Ctx): FastifyPluginAsync => async (
       arrivalDate: r.arrivalDate, departureDate: r.departureDate, payDue: r.nextPaymentDue, holdType: r.guaranteeType, paymentType: r.paymentType,
       roomNumber: s.rooms.number, roomTypeCode: s.roomTypes.code, ratePlanCode: s.ratePlans.code,
       rateCents: sql<number | null>`(select n.amount_cents from reservation_nightly_rates n where n.reservation_room_id = ${s.reservationRooms.id} and n.stay_date = ${tonight})`,
-      folioNumber: folioSql, jonasFolio: jonasFolioSql, balanceCents: balanceSql,
+      folioNumber: folioSql, previousFolio: jonasFolioSql, balanceCents: balanceSql,
       source: r.sourceCode, company: r.corporateName, groupCode: s.groupBlocks.code, licensePlate: r.licensePlate, taxExempt: exemptSql, taxExemptManual: r.taxExempt,
       adults: r.adults, children: r.children,
       sharers: sql<string | null>`(select string_agg(og.first_name || ' ' || og.last_name, ', ') from reservation_occupants o join guests og on og.id = o.guest_id where o.reservation_id = ${r.id} and o.role <> 'primary')`,

@@ -657,7 +657,7 @@ html.dark .brandmark, html.dark .avatar { color: #fff; }
 .balance-now.owes b, .balance-now.owes small, .balance-after.owes b, .balance-after.owes small { color: var(--danger, #dc2626); }
 .balance-after { font-size: 13px; color: var(--text-secondary); padding: 0 14px; }
 
-/* Post payment (Jonas-style tender buttons) and the payment calculator table */
+/* Post payment (classic tender buttons) and the payment calculator table */
 .pay-grid { display: grid; grid-template-columns: 1fr 240px; gap: 20px; align-items: start; }
 @media (max-width: 720px) { .pay-grid { grid-template-columns: 1fr; } }
 .tender-group { margin-bottom: 12px; }
@@ -774,7 +774,7 @@ input.is-invalid, select.is-invalid, textarea.is-invalid { border-color: var(--d
 .field.bad input, .field.bad select { border-color: var(--danger); }
 .field-problem { color: var(--danger); font-size: 12px; font-weight: 500; }
 
-/* Folio ledger (Jonas layout): expand, ••• actions, running balance, zebra rows, selected row. */
+/* Folio ledger (classic layout): expand, ••• actions, running balance, zebra rows, selected row. */
 .folio-ledger th.num, .folio-ledger td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .folio-ledger .fl-exp { width: 36px; padding-right: 0; }
 .folio-ledger .fl-act { width: 64px; text-align: center; }

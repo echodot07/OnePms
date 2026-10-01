@@ -38,7 +38,10 @@ import { shift4SandboxRoutes } from "./routes/shift4Sandbox.js";
 import { platformRoutes } from "./routes/platform.js";
 import { billingRoutes } from "./routes/billing.js";
 import { supportRoutes } from "./routes/support.js";
-import { publicSiteRoutes, SITE_PATHS } from "./routes/publicSite.js";
+import { publicSiteRoutes, SITE_PATHS, siteSettings } from "./routes/publicSite.js";
+import { monitoringRoutes } from "./routes/monitoring.js";
+import { captchaSiteKey, turnstileVerify, TURNSTILE_HOST, type CaptchaVerify } from "./captcha.js";
+import { recordServerError } from "./errorLog.js";
 import { groupRoutes } from "./routes/groups.js";
 import { websiteRoutes } from "./routes/website.js";
 import { revenueRoutes } from "./routes/revenue.js";
@@ -61,6 +64,8 @@ export interface AppOptions {
   shift4Transport?: Transport;
   /** Tests only: stands in for HTTPS to the Shift4 Developer Sandbox (api.shift4.com). */
   shift4SandboxTransport?: Transport;
+  /** Bot check (Cloudflare Turnstile). Default: on when TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY are set. Tests pass their own. */
+  captcha?: { enabled: boolean; verify: CaptchaVerify };
   /** Nearby hotel prices (SerpApi); tests pass a fake. */
   marketFetch?: import("./domain/market.js").MarketFetch;
   /** 32-byte key that encrypts two-factor secrets. Tests get a random one. */
@@ -80,6 +85,7 @@ export interface AppOptions {
 }
 
 export async function buildApp(opts: AppOptions) {
+  const captcha = opts.captcha ?? { enabled: !!captchaSiteKey(), verify: turnstileVerify };
   const base = { logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: true };
   // HTTPS copy for phones on the hotel Wi-Fi (camera needs HTTPS); same routes and database.
   const plain = () => Fastify(base);
@@ -92,7 +98,9 @@ export async function buildApp(opts: AppOptions) {
     // The public booking page (/h/…) also loads Shift4.js, which draws the card fields in Shift4's own frames.
     const shift4 = req.url.startsWith("/h/") ? " https://js.dev.shift4.com" : "";
     const shift4Api = req.url.startsWith("/h/") ? " https://api.shift4.com https://js.dev.shift4.com" : "";
-    reply.header("content-security-policy", `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'${shift4}; frame-src 'self'${shift4}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'${shift4Api}; font-src 'self'; worker-src 'self'; manifest-src 'self'`);
+    // Cloudflare Turnstile (bot check) draws itself from challenges.cloudflare.com when it's switched on.
+    const bot = captcha.enabled ? ` ${TURNSTILE_HOST}` : "";
+    reply.header("content-security-policy", `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'${shift4}${bot}; frame-src 'self'${shift4}${bot}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'${shift4Api}; font-src 'self'; worker-src 'self'; manifest-src 'self'`);
     // HTTPS only from now on (production, behind Cloudflare's certificate). Not on the hotel-Wi-Fi copy, which uses its own certificate.
     if (opts.secureCookies) reply.header("strict-transport-security", "max-age=31536000; includeSubDomains");
     reply.header("x-content-type-options", "nosniff");
@@ -132,7 +140,7 @@ export async function buildApp(opts: AppOptions) {
     }
   });
 
-  app.setErrorHandler((err: any, req, reply) => {
+  app.setErrorHandler(async (err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ ...(err.details ?? {}), error: err.message });
     if (err instanceof ZodError) {
       const i = err.issues[0];
@@ -144,6 +152,7 @@ export async function buildApp(opts: AppOptions) {
     if (pg === "23514" || pg === "23P01") return reply.status(409).send({ error: "Not allowed by a safety rule." });
     if (err?.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.message });
     req.log.error(err);
+    await recordServerError(opts.db, ctx.platformMailer, req.log, err, req);
     return reply.status(500).send({ error: "Something went wrong. It has been logged." });
   });
 
@@ -156,6 +165,7 @@ export async function buildApp(opts: AppOptions) {
     emailLoginCode: opts.emailLoginCode ?? true,
     platformMailer: opts.platformMailer !== undefined ? opts.platformMailer : platformMailerFromEnv(opts.mail ?? smtpSender),
     devPrintCodes: !!opts.devPrintCodes,
+    captcha,
   };
   contexts.set(app, ctx);
   await app.register(authRoutes(ctx), { prefix: "/api" });
@@ -195,6 +205,19 @@ export async function buildApp(opts: AppOptions) {
   await app.register(channelManagerRoutes(ctx), { prefix: "/api" });
 
   app.get("/api/health", async () => ({ ok: true }));
+  await app.register(monitoringRoutes(ctx), { prefix: "/api" });
+
+  /** How security researchers report a problem (RFC 9116). */
+  app.get("/.well-known/security.txt", async (req, reply) => {
+    const site = await siteSettings(opts.db);
+    const base = (process.env.ONEPMS_PUBLIC_URL ?? "").replace(/\/+$/, "") || `${req.protocol}://${req.hostname}`;
+    const expires = new Date(Date.now() + 365 * 86_400_000).toISOString();
+    reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=86400");
+    return [
+      ...(site.contactEmail ? [`Contact: mailto:${site.contactEmail}`] : []),
+      `Contact: ${base}/contact`, `Expires: ${expires}`, "Preferred-Languages: en", `Policy: ${base}/security`, `Canonical: ${base}/.well-known/security.txt`, "",
+    ].join("\n");
+  });
 
   // Authenticated browser writes are same-origin only. Machine integrations
   // have no session cookie and use their own webhook/WS-Security controls.
@@ -247,4 +270,6 @@ export type Ctx = {
   platformMailer: PlatformMailer | null;
   /** No platform mail server on a development computer: print sign-in codes in the server window instead. */
   devPrintCodes: boolean;
+  /** Bot check on sign-in, sign-up, forgot password and website forms (off when not set up). */
+  captcha: { enabled: boolean; verify: CaptchaVerify };
 };

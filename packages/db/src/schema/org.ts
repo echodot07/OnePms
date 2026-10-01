@@ -73,6 +73,8 @@ export const properties = pgTable(
     stayoverServiceDays: integer("stayover_service_days").notNull().default(7),
     /** Owner switch: every staff member must use two-factor sign-in. */
     mfaRequired: boolean("mfa_required").notNull().default(false),
+    /** Owner setting: sign staff out after this many minutes without using OnePMS (0 = only the 12-hour limit). */
+    idleSignOutMinutes: integer("idle_sign_out_minutes").notNull().default(120),
     defaultOverbookLimit: integer("default_overbook_limit").notNull().default(0),
     securityDepositCents: bigint("security_deposit_cents", { mode: "number" })
       .notNull()
@@ -147,6 +149,8 @@ export const sessions = pgTable(
     userAgent: text("user_agent"),
     expiresAt: tstz("expires_at").notNull(),
     revokedAt: tstz("revoked_at"),
+    /** Last time the person actually used OnePMS (typing, clicking). Background refreshes don't count. */
+    lastSeenAt: tstz("last_seen_at").defaultNow(),
     /** Settlement was opened with the password again at this time (it locks again after the hotel's idle limit). */
     settlementUnlockedAt: tstz("settlement_unlocked_at"),
     createdAt: createdAt(),

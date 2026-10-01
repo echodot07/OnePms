@@ -90,7 +90,7 @@ async function sendOne(deps: QueueDeps, conn: Connection, queued: Msg, now: Date
   await finish({ requestXml, payloadHash: payloadHash(xml), operation: build.bodyName, correlationId: m.correlationId ?? m.id, mappingResult: { summary: build.summary, items: build.items } });
 
   if (env === "shadow") {
-    await finish({ status: "succeeded", processedAt: new Date(), dbResult: { shadow: true, note: "Built and logged, not sent: SHADOW mode (Jonas is still live)" } });
+    await finish({ status: "succeeded", processedAt: new Date(), dbResult: { shadow: true, note: "Built and logged, not sent: SHADOW mode (your current PMS is still live)" } });
     return { id: m.id, status: "succeeded", note: "shadow: not sent" };
   }
 

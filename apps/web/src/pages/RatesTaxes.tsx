@@ -1,10 +1,10 @@
 /**
- * Rates & Taxes tab (Jonas layout): an Auto-Fill row, then one line per
+ * Rates & Taxes tab (classic layout): an Auto-Fill row, then one line per
  * period of identical nights. Nights already charged are locked.
  */
 import { useState } from "react";
 import { BadgePercent, FileSpreadsheet } from "lucide-react";
-import { api, dollars, downloadJonasCsv, jonasMoney } from "../api";
+import { api, dollars, downloadReportCsv, reportMoney } from "../api";
 import { Loading, useLoad, useMe, useToast } from "../ui";
 import { SmartTable } from "../smartTable";
 
@@ -41,10 +41,10 @@ export function RatesTaxes({ id, onChanged, onTaxExempt }: { id: string; onChang
   const allOn = (k: "complimentary" | "confidential") => editable.length > 0 && editable.every((p: any) => p[k]);
   const setAll = (k: "complimentary" | "confidential", v: boolean) => editable.length && change({ startDate: editable[0].startDate, endDate: editable.at(-1).endDate, [k]: v }, v ? `Marked ${k}` : `${k} removed`);
 
-  const exportCsv = () => downloadJonasCsv(`rates-${id.slice(0, 8)}.csv`, {
+  const exportCsv = () => downloadReportCsv(`rates-${id.slice(0, 8)}.csv`, {
     hotel: me.property.name, timezone: me.property.timezone, businessDate: me.businessDate, title: "Rates and Taxes",
     columns: ["Start Date", "End Date", "Nights", "Rate Code", "Rate Amount", "Tax per night", "Complimentary", "Confidential", "Override", "Tax Exempt", "Room"],
-    rows: data.periods.map((p: any) => [p.startDate, p.endDate, p.nights, p.ratePlanCode, jonasMoney(p.amountCents), jonasMoney(p.taxCents), p.complimentary ? "Y" : "N", p.confidential ? "Y" : "N", p.override ? "Y" : "N", p.exemptReason ?? "", p.room ?? ""]),
+    rows: data.periods.map((p: any) => [p.startDate, p.endDate, p.nights, p.ratePlanCode, reportMoney(p.amountCents), reportMoney(p.taxCents), p.complimentary ? "Y" : "N", p.confidential ? "Y" : "N", p.override ? "Y" : "N", p.exemptReason ?? "", p.room ?? ""]),
   });
 
   return (

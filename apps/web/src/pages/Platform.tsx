@@ -1,6 +1,6 @@
 /**
  * OnePMS Super Admin console (the platform operator, not a hotel):
- * Hotels · Billing · Access codes · Activity.
+ * Hotels · Billing · Support · Website · Access codes · Activity.
  * - Billing: hotels pay by cash, Cash App, Venmo or Zelle; you confirm payments here and the paid-through date moves forward.
  * - Access codes are the only way a hotel can sign up; each is shown once.
  * - Revoking a used code suspends that hotel. Suspended hotels can't sign in.
@@ -13,6 +13,7 @@ import { Field, Loading, Sheet, useDialog, useLoad, useToast } from "../ui";
 import { METHOD, PAY_STATUS } from "./Billing";
 import { SmartTable } from "../smartTable";
 import { SupportThread } from "./Support";
+import { ErrorsAdmin, WebsiteAdmin } from "./PlatformWebsite";
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const day = (d: string | null | undefined) => (d ? new Date(d.length === 10 ? d + "T12:00:00" : d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
@@ -36,7 +37,9 @@ function ShownOnce({ title, value, note }: { title: string; value: string; note:
 }
 
 export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
-  const [tab, setTab] = useState<"hotels" | "billing" | "support" | "codes" | "activity">("hotels");
+  const [tab, setTab] = useState<"hotels" | "billing" | "support" | "website" | "codes" | "errors" | "activity">("hotels");
+  const errs = useLoad<{ open: number }>("/platform/errors");
+  const site = useLoad<{ open: number }>("/platform/requests");
   const open = useLoad<{ open: number }>("/platform/support?status=open");
   const pendingPay = useLoad<any[]>("/platform/payments?status=pending");
   return (
@@ -47,12 +50,14 @@ export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => vo
       </header>
       <main style={{ maxWidth: 1280, margin: "0 auto", padding: "24px 16px" }}>
         <nav className="subnav" aria-label="Super Admin">
-          {([["hotels", "Hotels"], ["billing", "Billing"], ["support", "Support"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}{id === "support" && !!open.data?.open && <span className="count-badge">{open.data.open}</span>}{id === "billing" && !!pendingPay.data?.length && <span className="count-badge" title="Payments waiting for you to confirm">{pendingPay.data.length}</span>}</a>)}
+          {([["hotels", "Hotels"], ["billing", "Billing"], ["support", "Support"], ["website", "Website"], ["codes", "Access codes"], ["errors", "Errors"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}{id === "support" && !!open.data?.open && <span className="count-badge">{open.data.open}</span>}{id === "website" && !!site.data?.open && <span className="count-badge" title="Website messages waiting">{site.data.open}</span>}{id === "errors" && !!errs.data?.open && <span className="count-badge" title="Server errors not fixed yet">{errs.data.open}</span>}{id === "billing" && !!pendingPay.data?.length && <span className="count-badge" title="Payments waiting for you to confirm">{pendingPay.data.length}</span>}</a>)}
         </nav>
         {tab === "hotels" && <Hotels />}
         {tab === "billing" && <BillingAdmin />}
         {tab === "support" && <SupportAdmin onChanged={open.reload} />}
+        {tab === "website" && <WebsiteAdmin onChanged={site.reload} />}
         {tab === "codes" && <AccessCodes />}
+        {tab === "errors" && <ErrorsAdmin onChanged={errs.reload} />}
         {tab === "activity" && <Activity />}
       </main>
     </div>

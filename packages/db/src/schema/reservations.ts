@@ -92,7 +92,7 @@ export const reservations = pgTable(
     arrivalDate: date("arrival_date", { mode: "string" }).notNull(),
     departureDate: date("departure_date", { mode: "string" }).notNull(),
     adults: integer("adults").notNull().default(1),
-    /** "Child over" in Jonas terms (counts toward occupancy). */
+    /** "Child over" in classic PMS terms (counts toward occupancy). */
     children: integer("children").notNull().default(0),
     childrenUnder: integer("children_under").notNull().default(0),
     channel: channelCode("channel").notNull().default("direct"),
@@ -137,7 +137,7 @@ export const reservations = pgTable(
     isTest: boolean("is_test").notNull().default(false),
     /** Interface environment that created it (mock | shadow | uat | production); null = made in OnePMS. */
     integrationEnvironment: text("integration_environment"),
-    /** Confirmation number from Jonas Chorum, for imported reservations. */
+    /** Confirmation number from the previous PMS, for imported reservations. */
     legacyConfirmation: text("legacy_confirmation"),
     specialRequests: text("special_requests"),
     cancelledAt: tstz("cancelled_at"),

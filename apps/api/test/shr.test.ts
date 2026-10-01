@@ -376,7 +376,7 @@ describe("SHR inbound endpoint (real pipeline)", () => {
   it("production: not through Save, Owner only, typed confirmation, and every requirement met", async () => {
     assert.equal((await call("PUT", "/api/integrations/shr", { ...SETTINGS, environment: "production" }, owner)).status, 400);
     await assert.rejects(pg.query(`update integration_connections set environment = 'production'`), /integration_connections_prod_chk/);
-    const body = { confirm: "ACTIVATE SHR PRODUCTION", jonasConfirmed: true, endpoint: "https://crs.example.com/htng", username: "prod", password: "prod-pass" };
+    const body = { confirm: "ACTIVATE SHR PRODUCTION", oldPmsConfirmed: true, endpoint: "https://crs.example.com/htng", username: "prod", password: "prod-pass" };
     assert.equal((await call("POST", "/api/integrations/shr/activate-production", body, manager)).status, 403);
     assert.equal((await call("POST", "/api/integrations/shr/activate-production", { ...body, confirm: "yes" }, owner)).status, 400);
     const r = await call("POST", "/api/integrations/shr/activate-production", body, owner);

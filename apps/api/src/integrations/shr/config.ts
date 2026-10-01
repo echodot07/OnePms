@@ -8,8 +8,8 @@
  *   UAT        SHR's test environment. Known production hosts are refused.
  *   PRODUCTION live. Only after the Owner activates it (typed confirmation).
  *
- * Jonas Chorum stays connected to SHR until SHR approves the cutover;
- * nothing here changes the Jonas / SHR production setup.
+ * The hotel's current PMS stays connected to SHR until SHR approves the cutover;
+ * nothing here changes the current PMS / SHR production setup.
  */
 import { and, eq } from "drizzle-orm";
 import * as s from "@onepms/db";

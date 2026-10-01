@@ -137,9 +137,9 @@ export async function crsStatus(db: Db, propertyId: string) {
   const live = real && setUp && answered && (c?.consecutiveFailures ?? 0) < 3;
   const why = !setUp ? "Enter the endpoint, username and password SHR gave you, then Test Connection." : !c?.lastSuccessAt ? "Not tested yet: press Test Connection." : "SHR isn't answering; changes are kept and retried.";
   const note = env === "production" ? (live ? "Live: reservations and ARI are exchanged with SHR." : `Production: ${why}`)
-    : env === "uat" ? (live ? "Connected to SHR's UAT (test) environment. Jonas stays live." : `SHR UAT not connected. ${why}`)
+    : env === "uat" ? (live ? "Connected to SHR's UAT (test) environment. Your current PMS stays live." : `SHR UAT not connected. ${why}`)
     : env === "mock" ? "Mock mode: only fake SHR messages. Real changes wait until SHR is connected."
-    : env === "shadow" ? "Shadow mode: SHR messages are checked, nothing is saved or sent. Jonas stays live."
+    : env === "shadow" ? "Shadow mode: SHR messages are checked, nothing is saved or sent. Your current PMS stays live."
     : "Not connected yet. Changes are kept and sent once SHR provides the interface and credentials.";
   return { crs: "SHR Windsurfer", connected: live, environment: env, status: live ? "online" as const : "offline" as const, waiting: waiting.length, note };
 }

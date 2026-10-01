@@ -9,7 +9,7 @@ const BRANDS = [["VISA", "Visa"], ["MC", "Mastercard"], ["AMEX", "Amex"], ["DISC
 const KIND_LABEL: Record<string, string> = { room: "Room", tax: "Tax", incidental: "Charge", payment: "Payment", refund: "Refund", reversal: "Reversal", adjustment: "Adjustment", fee: "Fee", transfer_in: "Transfer in", transfer_out: "Transfer out" };
 const toCents = (v: string) => Math.round(Number(v) * 100);
 
-/** 2026-08-05 → 8/5/2026 (as on the Jonas folio). */
+/** 2026-08-05 → 8/5/2026 (as on the classic PMS folio). */
 const usDate = (d: string) => { const [y, m, day] = d.split("-"); return `${Number(m)}/${Number(day)}/${y}`; };
 /** How the line got there. */
 const postingType = (e: any) => e.postedBySystem === "night_audit" ? "Night audit" : e.postedBySystem === "shift4" ? "Card terminal"

@@ -14,7 +14,9 @@ import { normalizeAccessCode } from "./platform.js";
 import { ensureChannelRatePlans } from "../domain/channels.js";
 import { AUTO_SUSPEND } from "../domain/billing.js";
 import { writeAudit } from "../audit.js";
-import { timingSafeEqual } from "node:crypto";
+import { randomInt, timingSafeEqual } from "node:crypto";
+import { requireCaptcha } from "../captcha.js";
+import { renderEmail } from "../emailTheme.js";
 
 const Email = z.string().trim().toLowerCase().pipe(z.email());
 
@@ -64,7 +66,10 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       accessCode: z.string().trim().min(8).max(40), hotelName: z.string().trim().min(2).max(80), timezone: z.string().trim().min(3).max(60),
       city: z.string().trim().max(60).optional(), region: z.string().trim().max(40).optional(),
       displayName: z.string().trim().min(1).max(80), email: Email, password: z.string(),
+      captchaToken: z.string().max(4096).optional(),
+      acceptTerms: z.literal(true, "Please agree to the Terms of service and Privacy policy"),
     }).parse(req.body);
+    await requireCaptcha(ctx.captcha, b.captchaToken, req.ip);
     try { new Intl.DateTimeFormat("en-US", { timeZone: b.timezone }); } catch { throw new HttpError(400, "Pick a valid time zone."); }
     const problem = passwordProblem(b.password);
     if (problem) throw new HttpError(400, problem);
@@ -89,7 +94,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       const [u] = await tx.insert(s.users).values({ email: b.email, displayName: b.displayName, passwordHash: await hashPassword(b.password) }).returning();
       await tx.insert(s.memberships).values({ userId: u!.id, propertyId: hotel.propertyId, roleId: hotel.ownerRoleId });
       await tx.update(s.accessCodes).set({ organizationId: hotel.organizationId }).where(eq(s.accessCodes.id, code.id));
-      await writeAudit(tx, { propertyId: hotel.propertyId, actorUserId: u!.id, action: "platform.hotel_signed_up", subjectType: "organization", subjectId: hotel.organizationId, after: { hotelName: b.hotelName, email: b.email, accessCode: `…${code.codeHint}` }, ipAddress: req.ip });
+      await writeAudit(tx, { propertyId: hotel.propertyId, actorUserId: u!.id, action: "platform.hotel_signed_up", subjectType: "organization", subjectId: hotel.organizationId, after: { hotelName: b.hotelName, email: b.email, accessCode: `…${code.codeHint}`, acceptedTermsAt: new Date().toISOString() }, ipAddress: req.ip });
       return u!;
     });
     return { ok: true, hotelCode, email: user.email, next: "sign_in" };
@@ -128,9 +133,10 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   });
 
   app.post("/auth/login", async (req, reply) => {
-    const body = z.object({ email: Email, password: z.string() }).parse(req.body);
+    const body = z.object({ email: Email, password: z.string(), captchaToken: z.string().max(4096).optional() }).parse(req.body);
     const key = `${body.email}|${req.ip}`;
     checkLockout(key);
+    await requireCaptcha(ctx.captcha, body.captchaToken, req.ip);
     const [user] = await db.select().from(s.users).where(eq(s.users.email, body.email));
     const ok = user?.isActive && (await verifyPassword(body.password, user.passwordHash));
     if (!user || !ok) {
@@ -279,6 +285,98 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       await writeAudit(tx, { propertyId: auth.propertyId || null, actorUserId: auth.user.id, action: "auth.password_changed", subjectType: "user", subjectId: auth.user.id, ipAddress: req.ip });
     });
     return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- Forgot password
+  /**
+   * Step 1: a 6-digit code is emailed (30 minutes, one use, 5 tries). The
+   * answer is the same whether or not the email has an account, so nobody can
+   * find out who uses OnePMS. At most 3 codes per email per hour.
+   */
+  const resetHits = new Map<string, number[]>();
+  const resetLimit = (key: string, max: number) => {
+    const now = Date.now();
+    const list = (resetHits.get(key) ?? []).filter((x) => now - x < 3600_000);
+    if (list.length >= max) return false;
+    list.push(now); resetHits.set(key, list);
+    return true;
+  };
+  app.post("/auth/password-reset/request", async (req) => {
+    const b = z.object({ email: Email, captchaToken: z.string().max(4096).optional() }).parse(req.body);
+    await requireCaptcha(ctx.captcha, b.captchaToken, req.ip);
+    if (!resetLimit(`ip:${req.ip}`, 10)) throw new HttpError(429, "Too many tries. Wait an hour and try again.");
+    const answer = { ok: true, message: "If that email has a OnePMS account, a 6-digit code is on its way. It expires in 30 minutes." };
+    if (!resetLimit(`email:${b.email}`, 3)) return answer;
+    const [user] = await db.select().from(s.users).where(eq(s.users.email, b.email));
+    if (!user?.isActive || !user.passwordHash) return answer;
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    await db.transaction(async (tx) => {
+      // Only the newest code works.
+      await tx.update(s.passwordResets).set({ usedAt: new Date() }).where(and(eq(s.passwordResets.userId, user.id), isNull(s.passwordResets.usedAt)));
+      await tx.insert(s.passwordResets).values({ userId: user.id, tokenHash: sha256(`${user.id}:${code}`), expiresAt: new Date(Date.now() + 30 * 60_000), ipAddress: req.ip });
+      await writeAudit(tx, { propertyId: null, actorUserId: user.id, action: "auth.password_reset_requested", subjectType: "user", subjectId: user.id, ipAddress: req.ip });
+    });
+    if (!ctx.platformMailer) {
+      if (ctx.devPrintCodes) req.log.warn(`\n  [dev] OnePMS password reset code for ${user.email}: ${code}\n`);
+      else req.log.error("password reset: no platform mail sender (RESEND_API_KEY) configured");
+      return answer;
+    }
+    const body = renderEmail({
+      preheader: `Your password reset code is ${code}. It expires in 30 minutes.`,
+      badge: { text: "Password reset", tone: "blue" },
+      title: "Reset your OnePMS password",
+      html: [`Hi ${user.displayName.replace(/[&<>"]/g, "")}, enter this code on the OnePMS "Forgot password" screen, then choose a new password.`],
+      hero: { label: "Your code", value: code, sub: "Expires in 30 minutes · works once", code: true },
+      note: "<b>Didn't ask for this?</b> You can ignore this email: your password stays the same. OnePMS will never ask you for this code by phone or email.",
+      footer: "OnePMS · Sign-in security",
+    });
+    try { await ctx.platformMailer.send({ to: [user.email], subject: `${code} is your OnePMS password reset code`, ...body }, `reset-${sha256(user.id + code).slice(0, 32)}`); }
+    catch (e: any) { req.log.error({ err: e }, "password reset email failed"); }
+    return answer;
+  });
+
+  /** Step 2: code + new password. Signs out every device; the next sign-in still needs the emailed sign-in code. */
+  app.post("/auth/password-reset/confirm", async (req) => {
+    const b = z.object({ email: Email, code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code"), password: z.string() }).parse(req.body);
+    const problem = passwordProblem(b.password);
+    if (problem) throw new HttpError(400, problem);
+    const bad = new HttpError(400, "That code is wrong or has expired. Ask for a new one.");
+    const [user] = await db.select().from(s.users).where(eq(s.users.email, b.email));
+    if (!user?.isActive) throw bad;
+    const [reset] = await db.select().from(s.passwordResets)
+      .where(and(eq(s.passwordResets.userId, user.id), isNull(s.passwordResets.usedAt), sql`${s.passwordResets.expiresAt} > now()`))
+      .orderBy(sql`${s.passwordResets.createdAt} desc`).limit(1);
+    if (!reset || reset.attempts >= 5) throw bad;
+    const given = Buffer.from(sha256(`${user.id}:${b.code}`)), want = Buffer.from(reset.tokenHash);
+    if (given.length !== want.length || !timingSafeEqual(given, want)) {
+      await db.update(s.passwordResets).set({ attempts: sql`${s.passwordResets.attempts} + 1` }).where(eq(s.passwordResets.id, reset.id));
+      throw bad;
+    }
+    await db.transaction(async (tx) => {
+      const [claimed] = await tx.update(s.passwordResets).set({ usedAt: new Date() }).where(and(eq(s.passwordResets.id, reset.id), isNull(s.passwordResets.usedAt))).returning();
+      if (!claimed) throw bad;
+      await tx.update(s.users).set({ passwordHash: await hashPassword(b.password), mustChangePassword: false, updatedAt: new Date() }).where(eq(s.users.id, user.id));
+      await tx.update(s.sessions).set({ revokedAt: new Date() }).where(and(eq(s.sessions.userId, user.id), isNull(s.sessions.revokedAt)));
+      await writeAudit(tx, { propertyId: null, actorUserId: user.id, action: "auth.password_reset", subjectType: "user", subjectId: user.id, ipAddress: req.ip });
+    });
+    clearFailures(`${b.email}|${req.ip}`);
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- Signed-in devices
+  app.get("/auth/sessions", async (req) => {
+    const auth = requireUser(req);
+    const rows = await db.select({ id: s.sessions.id, ipAddress: s.sessions.ipAddress, userAgent: s.sessions.userAgent, createdAt: s.sessions.createdAt, lastSeenAt: s.sessions.lastSeenAt, expiresAt: s.sessions.expiresAt })
+      .from(s.sessions).where(and(eq(s.sessions.userId, auth.user.id), isNull(s.sessions.revokedAt), sql`${s.sessions.expiresAt} > now()`))
+      .orderBy(sql`${s.sessions.lastSeenAt} desc nulls last`);
+    return rows.map((r) => ({ ...r, current: r.id === auth.sessionId }));
+  });
+  app.post("/auth/sessions/sign-out-others", async (req) => {
+    const auth = requireUser(req);
+    const done = await db.update(s.sessions).set({ revokedAt: new Date() })
+      .where(and(eq(s.sessions.userId, auth.user.id), isNull(s.sessions.revokedAt), sql`${s.sessions.id} <> ${auth.sessionId}`)).returning({ id: s.sessions.id });
+    await writeAudit(db, { propertyId: auth.propertyId || null, actorUserId: auth.user.id, action: "auth.signed_out_other_devices", subjectType: "user", subjectId: auth.user.id, after: { devices: done.length }, ipAddress: req.ip });
+    return { ok: true, signedOut: done.length };
   });
 
   app.get("/me", async (req) => {

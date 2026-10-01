@@ -129,7 +129,7 @@ const FEATURES: { ico: typeof Check; title: string; text: string; status: Status
   { ico: FileSignature, title: "ID scan & e-signatures", text: "Scan a driver's license barcode or send a photo link to the guest's phone. Signed registration cards are saved as PDFs.", status: "Live" },
   { ico: ChartColumn, title: "Revenue & nearby prices", text: "See what nearby hotels charge each night next to your own rates, plus revenue, tax and payment reports.", status: "Live" },
   { ico: ShieldCheck, title: "Roles, 2FA & full history", text: "An emailed code on every sign-in, an optional authenticator app, staff roles, and a tamper-evident history of every change.", status: "Live" },
-  { ico: Upload, title: "Move over from Jonas", text: "Import guests and reservations from a Jonas Chorum export, including opening balances, and run both systems side by side.", status: "Live" },
+  { ico: Upload, title: "Move over from your old PMS", text: "Import guests and reservations from your current PMS's CSV export, including opening balances, and run both systems side by side.", status: "Live" },
 ];
 const STATUS_PILL: Record<Status, string> = { Live: "green", "Test mode": "amber", "In certification": "blue" };
 
@@ -239,7 +239,7 @@ function Faq() {
   const site = useSite();
   const qa: [string, string][] = [
     ["Is my guests' card data safe?", "OnePMS never stores full card numbers or security codes. Shift4 turns each card into a token, and OnePMS keeps only that token with the card brand and last 4 digits. Card payments are in Shift4 certification and run in test mode until it's finished."],
-    ["Can I keep Jonas Chorum while I try OnePMS?", "Yes. Import your guests and reservations from a Jonas export and run both side by side. Switch only when you're confident."],
+    ["Can I keep my current PMS while I try OnePMS?", "Yes. Import your guests and reservations from your current PMS's export and run both side by side. Switch only when you're confident."],
     ["Does it work on a tablet or phone?", "Yes. Every screen works on a phone or tablet, and you can install OnePMS like an app (Add to Home Screen) so it opens full-screen."],
     ["What if the internet goes down?", "OnePMS is online software, so it needs the internet. Print the arrivals list and a room rack from Reports as a backup. We back up the database every day."],
     ["Who owns the hotel's data?", "You do. We use it only to run OnePMS for you, never sell it, and give you a copy when you ask. See the Privacy policy."],

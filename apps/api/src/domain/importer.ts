@@ -1,5 +1,5 @@
 /**
- * Jonas Chorum import: CSV parsing, column matching, and row checks.
+ * Previous-PMS import: CSV parsing, column matching, and row checks.
  * Nothing here writes to the database; see routes/imports.ts for that.
  */
 
@@ -39,7 +39,7 @@ export function parseCsv(text: string): { headers: string[]; rows: Record<string
 }
 
 /**
- * Jonas's printed reports (Guest Name List, In-House…) saved as CSV name their
+ * the previous PMS's printed reports (Guest Name List, In-House…) saved as CSV name their
  * columns after the report's text boxes ("guestNameDataTextBox") and repeat
  * each title ("Guest Name") in its own "…CaptionTextBox" column on every row.
  * Here each data column gets its printed title, and label-only columns are
@@ -122,7 +122,7 @@ const yes = (v: string) => /^(y|yes|true|1|x)$/i.test(v.trim());
 const yesNo = (v: string) => (/^(y|yes|true|1|x)$/i.test(v.trim()) ? true : /^(n|no|false|0)$/i.test(v.trim()) ? false : null);
 
 /**
- * Jonas puts its own number and the SHR number in one cell:
+ * The previous PMS puts its own number and the SHR number in one cell:
  * "PMS 30684\nMSICI L7HZ8LM77R/1" → 30684 + L7HZ8LM77R.
  */
 export function splitConfirmation(v: string): { confirmation: string; crs: string | null } {
@@ -143,10 +143,10 @@ export function fixNameCase(v: string) {
   }).join(" ");
 }
 
-/** Columns holding Jonas codes that the owner matches to OnePMS codes. */
+/** Columns holding previous-PMS codes that the owner matches to OnePMS codes. */
 export const CODED: Record<string, string> = { rateCode: "rate_plan", source: "source", paymentType: "payment_type", holdType: "hold_type" };
 
-/** Suggests the OnePMS code for a Jonas value (owner can change it). */
+/** Suggests the OnePMS code for a previous-PMS value (owner can change it). */
 export function suggestValue(raw: string, options: { code: string; name: string }[]) {
   const n = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const alias: Record<string, string> = { mstr: "mc", mastercard: "mc", amx: "amex", discover: "disc" };
@@ -156,7 +156,7 @@ export function suggestValue(raw: string, options: { code: string; name: string 
     ?? options.find((o) => k.length >= 4 && n(o.name).startsWith(k))?.code ?? "";
 }
 
-/** Jonas status text → OnePMS status (only upcoming and in-house get imported). */
+/** Previous-PMS status text → OnePMS status (only upcoming and in-house get imported). */
 export function mapStatus(v: string): "confirmed" | "checked_in" | "checked_out" | "cancelled" | "no_show" | null {
   const s = v.toLowerCase().replace(/[^a-z ]/g, " ");
   if (!s.trim()) return "confirmed";
@@ -176,7 +176,7 @@ type Field = { key: string; label: string; required?: boolean; synonyms: string[
 
 export const FIELDS: Record<Entity, Field[]> = {
   guests: [
-    { key: "externalId", label: "Jonas guest / profile ID", synonyms: ["guest id", "profile id", "profile #", "guest #", "id"] },
+    { key: "externalId", label: "Previous PMS guest / profile ID", synonyms: ["guest id", "profile id", "profile #", "guest #", "id"] },
     { key: "lastName", label: "Last name", required: true, synonyms: ["last name", "last", "surname", "guest last name"] },
     { key: "firstName", label: "First name", required: true, synonyms: ["first name", "first", "given name", "guest first name"] },
     { key: "fullName", label: "Full name (\"Last, First\")", synonyms: ["guest name", "name", "guest"] },
@@ -193,7 +193,7 @@ export const FIELDS: Record<Entity, Field[]> = {
     { key: "doNotRentReason", label: "Do-not-rent reason", synonyms: ["dnr reason", "do not rent reason"] },
   ],
   reservations: [
-    { key: "confirmation", label: "Jonas confirmation #", required: true, synonyms: ["confirmation", "confirmation #", "confirmation number", "conf", "conf #", "conf no", "reservation #", "res #", "reservation number"] },
+    { key: "confirmation", label: "Previous PMS confirmation #", required: true, synonyms: ["confirmation", "confirmation #", "confirmation number", "conf", "conf #", "conf no", "reservation #", "res #", "reservation number"] },
     { key: "crsConfirmation", label: "SHR confirmation # (if in its own column)", synonyms: ["crs confirmation", "crs #", "crs conf", "shr confirmation", "shr #"] },
     { key: "lastName", label: "Guest last name", required: true, synonyms: ["last name", "last", "guest last name"] },
     { key: "firstName", label: "Guest first name", required: true, synonyms: ["first name", "first", "guest first name"] },
@@ -215,7 +215,7 @@ export const FIELDS: Record<Entity, Field[]> = {
     { key: "holdType", label: "Hold type", synonyms: ["hold", "hold type", "guarantee", "guarantee type"] },
     { key: "paymentType", label: "Pay by", synonyms: ["pay by", "payment type", "payment method", "method of payment"] },
     { key: "payDue", label: "Next payment due", synonyms: ["pay due", "payment due", "next payment due"] },
-    { key: "jonasFolio", label: "Jonas folio #", synonyms: ["folio #", "folio", "folio number", "folio no"] },
+    { key: "jonasFolio", label: "Previous PMS folio #", synonyms: ["folio #", "folio", "folio number", "folio no"] },
     { key: "comments", label: "Comments", synonyms: ["comments", "notes", "remarks", "special requests"] },
     { key: "licensePlate", label: "License plate", synonyms: ["license plate", "license plate #", "plate", "license"] },
     { key: "taxExempt", label: "Tax exempt (compared only)", synonyms: ["exempt", "tax exempt"] },
@@ -239,7 +239,7 @@ export function suggestMapping(entity: Entity, headers: string[], sample: Record
   }
   // A "Name" column only matters when first/last aren't separate.
   if (out.firstName && out.lastName) delete out.fullName;
-  // Jonas's "Rate" column can hold codes (MBAR) instead of amounts.
+  // the previous PMS's "Rate" column can hold codes (MBAR) instead of amounts.
   if (out.rate && !out.rateCode) {
     const vals = sample.map((r) => (r[out.rate!] ?? "").trim()).filter(Boolean);
     if (vals.length && vals.filter((v) => parseMoney(v) == null).length > vals.length / 2) { out.rateCode = out.rate; delete out.rate; }
@@ -250,7 +250,7 @@ export function suggestMapping(entity: Entity, headers: string[], sample: Record
 export interface CheckOptions {
   dateOrder: "MDY" | "DMY" | "YMD"; roomTypeCodes: Set<string>; roomNumbers: Set<string>; businessDate: string;
   fixNameCase?: boolean;
-  /** Long-stay tax exemption starts after this many nights (for comparing Jonas's Exempt column). */
+  /** Long-stay tax exemption starts after this many nights (for comparing the previous PMS's Exempt column). */
   exemptAfterNights?: number | null;
 }
 
@@ -276,7 +276,7 @@ export function checkRow(entity: Entity, raw: Record<string, string>, mapping: R
     address: get("address") || null, city: get("city") || null, region: get("region") || null,
     postalCode: get("postalCode") || null, country: (get("country") || "US").slice(0, 2).toUpperCase(),
     companyName: get("companyName") || null, notes: get("notes") || null,
-    isDoNotRent: yes(get("doNotRent")), doNotRentReason: get("doNotRentReason") || (yes(get("doNotRent")) ? "Imported from Jonas" : null),
+    isDoNotRent: yes(get("doNotRent")), doNotRentReason: get("doNotRentReason") || (yes(get("doNotRent")) ? "Imported from previous PMS" : null),
     externalRef: get("externalId") || null,
   };
   if (entity === "guests") return { errors, notes, value: { guest }, skip: null as string | null };
@@ -297,7 +297,7 @@ export function checkRow(entity: Entity, raw: Record<string, string>, mapping: R
   const status = mapStatus(get("status"));
   if (!status) errors.push(`status "${get("status")}" not understood`);
   const num = (k: string, def: number) => { const v = get(k); if (!v) return def; const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 12) { errors.push(`${k} "${v}" isn't a number`); return def; } return n; };
-  // Jonas prints guests as "Ad / CO / CU" ("2 / 1 / 0") or children as "CO/CU" ("1/0").
+  // The previous PMS prints guests as "Ad / CO / CU" ("2 / 1 / 0") or children as "CO/CU" ("1/0").
   const parts = (k: string) => { const m = get(k).match(/^(\d+)\s*\/\s*(\d+)(?:\s*\/\s*(\d+))?$/); return m ? [+m[1]!, +m[2]!, +(m[3] ?? 0)] : null; };
   const adultParts = parts("adults"), childParts = mapping.children !== mapping.adults ? parts("children") : null;
   const adults = Math.max(1, adultParts ? Math.min(12, adultParts[0]!) : num("adults", 1));
@@ -308,10 +308,10 @@ export function checkRow(entity: Entity, raw: Record<string, string>, mapping: R
   if (get("balance") && balanceCents == null) errors.push(`balance "${get("balance")}" isn't an amount`);
 
   let skip: string | null = null;
-  if (status && status !== "confirmed" && status !== "checked_in") skip = `${status.replace("_", " ")} (history is kept in Jonas)`;
+  if (status && status !== "confirmed" && status !== "checked_in") skip = `${status.replace("_", " ")} (history is kept in your previous PMS)`;
   if (!skip && status === "confirmed" && arrival && arrival < o.businessDate) {
     if (departure && departure <= o.businessDate) skip = "past stay";
-    else errors.push(`arrival ${arrival} is before today's business date (check in or mark in Jonas first)`);
+    else errors.push(`arrival ${arrival} is before today's business date (check in or mark it in your previous PMS first)`);
   }
   if (!skip && status === "checked_in") {
     if (!room) errors.push("in-house guest needs a room number");
@@ -320,15 +320,15 @@ export function checkRow(entity: Entity, raw: Record<string, string>, mapping: R
   const payDue = get("payDue") ? parseDate(get("payDue"), o.dateOrder) : null;
   if (get("payDue") && !payDue) notes.push(`pay-due "${get("payDue")}" isn't a date, left empty`);
 
-  // Jonas's Exempt flag vs. OnePMS's rule (tax-free from night N+1), for tonight.
+  // the previous PMS's Exempt flag vs. OnePMS's rule (tax-free from night N+1), for tonight.
   const jonasExempt = yesNo(get("taxExempt"));
   if (jonasExempt != null && o.exemptAfterNights && arrival && status === "checked_in" && !skip) {
     const nightTonight = Math.round((Date.parse(o.businessDate) - Date.parse(arrival)) / 86_400_000) + 1;
     const ours = nightTonight > o.exemptAfterNights;
     if (ours !== jonasExempt) {
       notes.push(jonasExempt
-        ? `Jonas says tax-exempt, but tonight is night ${nightTonight}: OnePMS charges tax until night ${o.exemptAfterNights + 1}`
-        : `Jonas charges tax, but tonight is night ${nightTonight}: OnePMS will not (tax-free after ${o.exemptAfterNights} nights)`);
+        ? `Previous PMS says tax-exempt, but tonight is night ${nightTonight}: OnePMS charges tax until night ${o.exemptAfterNights + 1}`
+        : `Previous PMS charges tax, but tonight is night ${nightTonight}: OnePMS will not (tax-free after ${o.exemptAfterNights} nights)`);
     }
   }
   return {

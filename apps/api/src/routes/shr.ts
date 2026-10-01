@@ -538,7 +538,7 @@ export const shrRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireAuth(req);
     if (!isOwner(auth)) throw new HttpError(403, "Only the Owner can activate SHR production");
     const b = z.object({
-      confirm: z.string(), jonasConfirmed: z.literal(true, { message: "confirm the Jonas / old interface statement" }),
+      confirm: z.string(), oldPmsConfirmed: z.literal(true, { message: "confirm the current PMS / old interface statement" }),
       endpoint: z.url(), username: z.string().trim().min(1).max(120), password: z.string().min(1).max(300),
     }).parse(req.body);
     if (b.confirm !== "ACTIVATE SHR PRODUCTION") throw new HttpError(400, "Type ACTIVATE SHR PRODUCTION to confirm");
@@ -551,7 +551,7 @@ export const shrRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       enabled: true, environment: "production", endpoint: b.endpoint, username: b.username, passwordEnc: ctx.secrets.seal(b.password),
       productionActivatedAt: new Date(), productionActivatedBy: auth.user.id, consecutiveFailures: 0, updatedBy: auth.user.id, updatedAt: new Date(),
     }).where(eq(s.integrationConnections.id, c.id)).returning();
-    await audit(auth, req, "integration.shr_production_activated", { endpointHost: hostOf(b.endpoint), username: b.username, jonasConfirmed: true }, { environment: c.environment });
+    await audit(auth, req, "integration.shr_production_activated", { endpointHost: hostOf(b.endpoint), username: b.username, oldPmsConfirmed: true }, { environment: c.environment });
     await db.insert(s.notifications).values({ propertyId: auth.propertyId, audiencePermission: "integration.view", severity: "warning", title: "SHR production interface activated", body: `By ${auth.user.displayName}. OnePMS now exchanges live reservations and ARI with SHR.`, linkPath: "#/settings/shr/connection" });
     return { connection: publicConnection(row!) };
   });

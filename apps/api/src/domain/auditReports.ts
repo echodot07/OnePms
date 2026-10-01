@@ -1,5 +1,5 @@
 /**
- * Night Audit Reports, the same set as Jonas (Daily Activity, Department
+ * Night Audit Reports, the same set as a classic PMS (Daily Activity, Department
  * Audit, Room Rate Audit, Open Authorizations …). Every report returns
  * titled sections of rows, so one screen, one CSV export and one print
  * layout serve them all. Money is in cents.
@@ -118,7 +118,7 @@ const dailyActivity: Def = {
   },
 };
 
-/** Jonas Department Audit columns. */
+/** classic Department Audit columns. */
 const deptCols: Col[] = [
   { key: "date", label: "Business Date" }, { key: "folio", label: "Folio #" }, { key: "room", label: "Room# / Acct#" }, { key: "time", label: "Post Date Time" },
   { key: "voucher", label: "Voucher" }, { key: "reference", label: "Reference" },
@@ -133,7 +133,7 @@ const recapCols: Col[] = [
 ];
 /** "9/10/2026 - 9/30/2026", or the long date for one day. */
 const span = (p: Params) => (p.from === p.to ? long(p.from) : `${short(p.from)} - ${short(p.to)}`);
-const JONAS_HEAD = "Department: All, Shift: All, Agent: All, Sort By: Room Number";
+const REPORT_HEAD = "Department: All, Shift: All, Agent: All, Sort By: Room Number";
 
 const departmentAuditReport: Def = {
   id: "department-audit", title: "Department Audit", period: "range",
@@ -141,7 +141,7 @@ const departmentAuditReport: Def = {
   async run(db, pid, p) {
     const da = await departmentAudit(db, pid, p.from, p.timezone, p.to);
     return {
-      subtitle: `${JONAS_HEAD} · ${span(p)}`,
+      subtitle: `${REPORT_HEAD} · ${span(p)}`,
       sections: [
         ...da.departments.map((d) => ({ title: `${d.name} - ${d.type}`, columns: deptCols, rows: d.lines as unknown as Record<string, unknown>[],
           totals: { date: "Totals", gross: d.totals.gross, void: d.totals.void, adjust: d.totals.adjust, net: d.totals.net } })),
@@ -164,7 +164,7 @@ const departmentAuditTax: Def = {
     ];
     const recap = depts.map((d) => ({ code: d.code, type: d.type, name: d.name, postings: d.totals.postings + d.totals.corrections + d.totals.adjustments, net: d.totals.net, tax: d.totals.tax, total: d.totals.total }));
     return {
-      subtitle: `${JONAS_HEAD} · ${span(p)}`,
+      subtitle: `${REPORT_HEAD} · ${span(p)}`,
       notes: ["Tax is shown on the posting it was charged for (room night, fee), so tax departments are not listed on their own."],
       sections: [
         ...depts.map((d) => ({ title: `${d.name} - ${d.type}`, columns: cols, rows: d.lines as unknown as Record<string, unknown>[],
@@ -745,7 +745,7 @@ const openAuth: Def = {
   },
 };
 
-/** In Jonas order. */
+/** In classic order. */
 export const AUDIT_REPORTS: Def[] = [
   dailyActivity, departmentAuditReport, departmentAuditTax, transactionTotals, ledgerBalance, depositsDue, roomRateAudit, roomRateVariance, taxExempt,
   managersReport, creditLimit, voided, noHost, balancePayment, taxReport, expiringRates, systemOverrides, cardCapture, authRelease, openAuth,
@@ -770,16 +770,16 @@ export function cellText(v: unknown, type: ColType = "text") {
   return String(v);
 }
 
-/** Hotel, dates and time zone that go on every exported row (Jonas layout). */
+/** Hotel, dates and time zone that go on every exported row (classic layout). */
 export type CsvMeta = { hotel: string; businessDate: string; timezone: string; printedAt?: Date };
 
-/** Section heading on each row, e.g. "Acct Department:" like the Jonas exports. */
+/** Section heading on each row, e.g. "Acct Department:" like the classic PMS exports. */
 const SECTION_CAPTION: Record<string, string> = {
   "department-audit": "Acct Department:", "department-audit-tax": "Acct Department:", "ledger-balance": "Ledger:", "transaction-totals": "Transaction Type:", managers: "Section:", deposits: "Deposits:",
 };
 
 /**
- * CSV laid out like the Jonas exports the hotel is used to: one flat row per
+ * CSV laid out like the classic PMS exports the hotel is used to: one flat row per
  * line, and every row repeats the hotel name, "Business Date:", the long
  * business date, "Printed Date:" and when it was printed, then the report and
  * section, the column captions, the values and the section totals. Money is
@@ -817,7 +817,7 @@ export function reportCsv(r: ReportOut, meta?: CsvMeta) {
   return "\uFEFF" + lines.join("\r\n");
 }
 
-/** Simple lists (Reports page) exported the same Jonas way. */
+/** Simple lists (Reports page) exported the same classic way. */
 export function listCsv(title: string, subtitle: string, rows: Record<string, unknown>[], columns: [key: string, label: string][], meta?: CsvMeta) {
   return reportCsv({ id: "list", title, subtitle, sections: [{ columns: columns.map(([key, label]) => ({ key, label })), rows }] }, meta);
 }

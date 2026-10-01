@@ -16,7 +16,7 @@ function ImportHome() {
 
   const upload = async (file: File) => {
     if (file.size > 20 * 1024 * 1024) return toast("That file is over 20 MB. Split it into smaller exports.", "error");
-    if (/\.(xlsx?|xlsm|pdf)$/i.test(file.name)) return toast("That's an Excel or PDF file. In Jonas choose CSV when you export (or open it in Excel → Save As → CSV) and upload that.", "error");
+    if (/\.(xlsx?|xlsm|pdf)$/i.test(file.name)) return toast("That's an Excel or PDF file. In your previous PMS choose CSV when you export (or open it in Excel → Save As → CSV) and upload that.", "error");
     setBusy(true);
     try {
       const content = await file.text();
@@ -28,11 +28,11 @@ function ImportHome() {
 
   return (
     <>
-      <PageHead eyebrow="Management" title="Import from Jonas Chorum" sub="Upload a CSV export, match its columns, check it, then import. The original file is kept unchanged." />
+      <PageHead eyebrow="Management" title="Import from your previous PMS" sub="Upload a CSV export, match its columns, check it, then import. The original file is kept unchanged." />
       <div className="info-box" style={{ marginBottom: 16 }}>
-        <b>How to export from Jonas:</b> run the Guest Name List, In-House or reservation list report (arrivals + in-house, from today on), choose <b>CSV</b>, and save it. Jonas's report layout is recognized: its column titles are read from the report.
-        Only <b>upcoming</b> and <b>in-house</b> reservations are imported; past stays stay in Jonas. In-house guests bring their current balance as an opening balance.
-        <br /><b>Keep Jonas running</b> until you have compared both systems.
+        <b>How to export from your previous PMS:</b> run its guest list, in-house or reservation list report (arrivals + in-house, from today on), choose <b>CSV</b>, and save it. Common report layouts are recognized: the column titles are read from the report.
+        Only <b>upcoming</b> and <b>in-house</b> reservations are imported; past stays stay in your previous PMS. In-house guests bring their current balance as an opening balance.
+        <br /><b>Keep your previous PMS running</b> until you have compared both systems.
       </div>
       <div className="panel" style={{ marginBottom: 18 }}>
         <div className="panel-head"><h2>New import</h2></div>
@@ -125,7 +125,7 @@ function ImportBatch({ id }: { id: string }) {
 
       {!done && (
         <div className="panel" style={{ marginBottom: 16 }}>
-          <div className="panel-head"><div><h2>1. Match the columns</h2><span>Left: OnePMS. Right: the column in your Jonas file.</span></div>
+          <div className="panel-head"><div><h2>1. Match the columns</h2><span>Left: OnePMS. Right: the column in your file.</span></div>
             <div className="action-row">
               <label className="check" style={{ margin: 0 }} title="Only all-capitals or all-lowercase words are changed"><input type="checkbox" checked={fix} onChange={(e) => setFixCase(e.target.checked)} /> Fix name capitals (JOHN smith → John Smith)</label>
               <select className="select-sm" value={order} onChange={(e) => setDateOrder(e.target.value)} title="How dates are written in the file">
@@ -149,7 +149,7 @@ function ImportBatch({ id }: { id: string }) {
 
       {!done && codes.length > 0 && (
         <div className="panel" style={{ marginBottom: 16 }}>
-          <div className="panel-head"><div><h2>Match Jonas codes</h2><span>Each code found in the file, and what it becomes in OnePMS. Run Check again after changing.</span></div></div>
+          <div className="panel-head"><div><h2>Match codes</h2><span>Each code found in the file, and what it becomes in OnePMS. Run Check again after changing.</span></div></div>
           <div className="form-section"><div className="form-grid cols-4">
             {codes.flatMap((t) => t.values.map((v) => (
               <Field key={`${t.field}:${v.raw}`} label={`${t.label}: ${v.raw} (${v.count})`}>
@@ -170,7 +170,7 @@ function ImportBatch({ id }: { id: string }) {
       {!done && b.status === "validated" && (
         <div className="panel" style={{ marginBottom: 16 }}>
           <div className="panel-head">
-            <div><h2>3. Import</h2><span>{c.mapped ?? 0} rows are ready. Rows with problems are left out; fix them in Jonas and upload again.</span></div>
+            <div><h2>3. Import</h2><span>{c.mapped ?? 0} rows are ready. Rows with problems are left out; fix them in your previous PMS and upload again.</span></div>
             <button className="btn primary" disabled={busy || !c.mapped} onClick={commit}>{busy ? "Importing…" : `Import ${c.mapped ?? 0} rows`}</button>
           </div>
         </div>

@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "audit:prod": "npm audit --omit=dev",
     "test": "npm run test --workspaces --if-present",
     "db:seed": "npm run seed -w @onepms/db",
     "db:generate": "npm run generate -w @onepms/db",

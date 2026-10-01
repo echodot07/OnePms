@@ -5,14 +5,15 @@ import type { MailSender } from "../src/integrations/email.js";
 import type { PlatformMailer } from "../src/loginCode.js";
 import type { Transport } from "../src/integrations/shift4/client.js";
 import type { MarketFetch } from "../src/domain/market.js";
+import type { CaptchaVerify } from "../src/captcha.js";
 
 export const OWNER_PW = "correct horse battery";
 
 /** Fresh in-memory hotel with an owner signed in. */
-export async function testHotel(businessDate?: string, opts: { mail?: MailSender; checkInPaymentRule?: boolean; shift4Transport?: Transport; shift4SandboxTransport?: Transport; emailLoginCode?: boolean; platformMailer?: PlatformMailer; marketFetch?: MarketFetch } = {}) {
+export async function testHotel(businessDate?: string, opts: { mail?: MailSender; checkInPaymentRule?: boolean; shift4Transport?: Transport; shift4SandboxTransport?: Transport; emailLoginCode?: boolean; platformMailer?: PlatformMailer; marketFetch?: MarketFetch; captcha?: { enabled: boolean; verify: CaptchaVerify } } = {}) {
   const db = (await connectPglite()) as unknown as Db;
   await seed(db);
-  const app = await buildApp({ db, setupCode: "SETUP123", emailLoginCode: !!opts.emailLoginCode, platformMailer: opts.platformMailer ?? null, ...(opts.mail ? { mail: opts.mail } : {}), ...(opts.marketFetch ? { marketFetch: opts.marketFetch } : {}), ...(opts.shift4Transport ? { shift4Transport: opts.shift4Transport } : {}), ...(opts.shift4SandboxTransport ? { shift4SandboxTransport: opts.shift4SandboxTransport } : {}) });
+  const app = await buildApp({ db, setupCode: "SETUP123", emailLoginCode: !!opts.emailLoginCode, captcha: opts.captcha ?? { enabled: false, verify: async () => false }, platformMailer: opts.platformMailer ?? null, ...(opts.mail ? { mail: opts.mail } : {}), ...(opts.marketFetch ? { marketFetch: opts.marketFetch } : {}), ...(opts.shift4Transport ? { shift4Transport: opts.shift4Transport } : {}), ...(opts.shift4SandboxTransport ? { shift4SandboxTransport: opts.shift4SandboxTransport } : {}) });
   const pg = (db as any).$client;
   // Most tests check guests in without paying first; the payment rule has its own tests.
   if (!opts.checkInPaymentRule) {
