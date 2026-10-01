@@ -1,0 +1,60 @@
+import type { ReactNode } from "react";
+import { A, useSite } from "./main";
+
+export type LegalPageDef = { path: string; title: string; summary: string; body: (site: ReturnType<typeof useSite>) => ReactNode };
+
+const contact = (email: string, fallback = "the contact form") => email ? <a href={`mailto:${email}`}>{email}</a> : <A to="/contact">{fallback}</A>;
+
+export const LEGAL_PAGES: LegalPageDef[] = [
+  { path: "/privacy", title: "Privacy policy", summary: "What OnePMS collects, why we use it, and the choices you have.", body: (s) => <>
+    <h2>Information we collect</h2><p>We collect account and hotel details you provide, records created while you use the PMS, security and audit events, support messages, and limited technical data needed to keep the service secure. Hotels may enter guest and reservation information into OnePMS as part of operating their property.</p>
+    <h2>Why we use it</h2><p>We use information to provide and secure the service, process reservations and hotel operations, answer requests, meet legal obligations, and improve reliability. We do not sell personal information or use it for targeted advertising.</p>
+    <h2>Sharing and processors</h2><p>Information is shared only with vendors needed to operate the service, such as hosting, email, payment, and connected reservation providers; with the hotel that controls the relevant guest record; or when required by law. Shift4 handles card details in its own secure fields. OnePMS stores tokens and safe display details, not full card numbers or security codes.</p>
+    <h2>Retention and security</h2><p>We keep information only as long as needed for the service, legal, accounting, fraud-prevention, and dispute purposes. We use access controls, encryption in transit, two-factor authentication, secure password hashing, audit logs, backups, and monitoring. No system can promise absolute security.</p>
+    <h2>Your choices</h2><p>You may ask to access, correct, export, or delete personal information, or opt out of marketing. Some records may need to be retained by the hotel or by law. Submit a <A to="/privacy-request">privacy request</A>. We aim to respond within 30 days after verifying identity.</p>
+    <h2>Children</h2><p>OnePMS is a business service and is not directed to children. Hotels should collect information about minors only when needed for a stay and with authorization required by applicable law.</p>
+    <h2>Contact</h2><p>Questions may be sent to {contact(s.privacyEmail || s.contactEmail)}.</p>
+  </> },
+  { path: "/terms", title: "Terms of service", summary: "The rules for using OnePMS.", body: (s) => <>
+    <h2>Using the service</h2><p>You must be authorized by a hotel account, provide accurate information, protect your sign-in credentials, and use OnePMS only for lawful hotel operations. You are responsible for staff permissions and for information entered into your account.</p>
+    <h2>Prohibited use</h2><p>Do not break the law, probe or bypass security, upload malware, interfere with other customers, scrape the service, impersonate others, or use OnePMS to harass, discriminate, or process information without a lawful reason.</p>
+    <h2>Availability and changes</h2><p>We work to keep OnePMS available and backed up, but maintenance, providers, networks, and emergencies may interrupt it. Features marked test mode, certification, next, or planned are not promised delivery dates. We may improve or discontinue features while protecting paid access already owed.</p>
+    <h2>Payment and cancellation</h2><p>Your exact price and billing period are shown before you subscribe. There are no hidden OnePMS fees. You may stop renewal at any time; service continues through the paid period. See the <A to="/refunds">refund and cancellation policy</A>.</p>
+    <h2>Hotel data and intellectual property</h2><p>The hotel keeps ownership of its data. You give us permission to process it only to provide and secure OnePMS. OnePMS software, branding, and documentation remain ours or our licensors'. Contact us about copyright or trademark concerns.</p>
+    <h2>Warranty and liability</h2><p>The service is provided as available, to the extent the law permits. OnePMS is an operations tool, not legal, tax, or accounting advice. Liability is limited to the amount the customer paid for the service during the previous 12 months, except where a limitation is not lawful.</p>
+    <h2>Law and contact</h2><p>{s.governingState ? `${s.governingState} law governs these terms, without regard to conflict-of-law rules.` : "The governing-law provision will be provided in your order terms."} Contact {contact(s.contactEmail)} before filing a dispute so we can try to resolve it.</p>
+  </> },
+  { path: "/refunds", title: "Refund & cancellation policy", summary: "How renewals, cancellations, and refunds work.", body: (s) => <>
+    <h2>Before purchase</h2><p>We show the complete recurring price and billing period before an account is created. Taxes or processor fees, if any, are itemized. OnePMS does not add hidden checkout fees.</p>
+    <h2>Cancel</h2><p>There is no long-term contract unless your written order says otherwise. Stop renewal by contacting us before the next due date. Access remains available through the paid period, and no further payment is due.</p>
+    <h2>Refunds</h2><p>{s.refundFirstDays > 0 ? `A new hotel may request a full refund within ${s.refundFirstDays} days after its first payment.` : "Payments are normally non-refundable once the paid service period begins, except when required by law or agreed in writing."} Duplicate payments and billing errors are refunded after verification.</p>
+    <h2>Disputes and data</h2><p>Contact {contact(s.contactEmail)} with the invoice and reason for the request. We will provide a receipt or confirmation. Before access ends, request an export of data you need to keep.</p>
+  </> },
+  { path: "/cookies", title: "Cookie policy", summary: "A clear list of browser storage used by OnePMS.", body: () => <>
+    <h2>What we use</h2><table><thead><tr><th>Item</th><th>Purpose</th><th>Type</th></tr></thead><tbody><tr><td>Session cookie</td><td>Keeps signed-in users authenticated and expires automatically.</td><td>Essential</td></tr><tr><td>Theme choice</td><td>Remembers light or dark mode on this device.</td><td>Essential local storage</td></tr><tr><td>Cookie choice</td><td>Records the preference and date selected in the cookie banner.</td><td>Essential local storage</td></tr></tbody></table>
+    <h2>No tracking today</h2><p>We do not currently load advertising or analytics trackers. Analytics and marketing preferences default off. If that changes, non-essential technology will not load until the required consent is given.</p><h2>Change your choice</h2><p>Use “Cookie settings” in the footer at any time. You can also clear site data in your browser; doing so may sign you out.</p>
+  </> },
+  { path: "/data", title: "Data collection & retention", summary: "A practical inventory of data handled by the service.", body: () => <>
+    <h2>Account data</h2><p>Name, work contact details, role, hotel, password hash, two-factor settings, active sessions, and account-security events. Passwords and one-time codes are never stored in readable form.</p>
+    <h2>Hotel operations</h2><p>Reservations, guest details, room assignments, rates, folios, payment references, housekeeping, maintenance, reports, messages, and change history. The hotel decides what it enters and is generally the controller of guest data.</p>
+    <h2>Payments and integrations</h2><p>OnePMS keeps processor tokens, brand, last four digits, amounts, and transaction references. It does not keep raw card numbers or security codes. Connected systems exchange only the information needed for reservations, rates, availability, and payments.</p>
+    <h2>Retention</h2><p>Operational and accounting records follow the hotel's configured or legally required retention period. Security logs are retained for investigation and compliance. Requests and support records are retained while open and for a limited recordkeeping period afterward. Backups age out on a controlled schedule.</p>
+    <h2>Deletion and export</h2><p>Account holders may export available records and request deletion through the <A to="/privacy-request">privacy request form</A>. We explain any record we cannot delete because of law, fraud prevention, an active dispute, or the hotel's instructions.</p>
+  </> },
+  { path: "/acceptable-use", title: "Acceptable use policy", summary: "Safety and conduct rules for accounts and uploaded content.", body: () => <>
+    <h2>Keep the service safe</h2><p>Do not attempt unauthorized access, evade rate limits, distribute malicious code, expose credentials, reverse engineer protected components, or disrupt OnePMS or its providers.</p><h2>Use data lawfully</h2><p>Do not upload content you lack permission to use, collect unnecessary sensitive data, send spam, harass or threaten anyone, discriminate unlawfully, or use the service for fraud or illegal activity.</p><h2>Reports and enforcement</h2><p>Report suspected abuse through <A to="/contact">Contact us</A>. We investigate proportionately, may restrict dangerous activity, preserve relevant audit records, and provide an appeal path for account restrictions. Immediate action may be required to protect people, hotels, or the service.</p>
+  </> },
+  { path: "/security", title: "Security", summary: "How OnePMS protects hotel and guest information.", body: () => <>
+    <h2>Account protection</h2><ul><li>Secure password hashing and an emailed code on every sign-in</li><li>Optional authenticator-app two-factor authentication</li><li>Role-based permissions, session expiration, device sign-out, and audit history</li><li>Rate limiting and request validation on sensitive endpoints</li></ul>
+    <h2>Application and infrastructure</h2><ul><li>HTTPS in deployment, secure cookies, CSRF controls, content security policy, HSTS, and frame protections</li><li>Parameterized database access, output encoding, upload type and size checks, and secret scanning</li><li>Dependency review, error monitoring, encrypted secrets, database backups, and recovery procedures</li></ul>
+    <h2>Payments and integrations</h2><p>Shift4 captures card data directly; OnePMS stores only tokens and safe display information. Integration logs redact passwords, tokens, and sensitive card fields. Test, certification, and production environments are separated.</p><h2>Report a problem</h2><p>Use <A to="/contact">Contact us</A> and choose Legal / copyright. Do not publicly disclose a vulnerability before we have had a reasonable chance to investigate and protect customers.</p>
+  </> },
+  { path: "/accessibility", title: "Accessibility", summary: "Our commitment to an inclusive OnePMS experience.", body: () => <>
+    <p>OnePMS is designed for keyboard navigation, screen readers, zoom, mobile screens, visible focus, sufficient contrast, and reduced motion. Form controls have labels, images have alternatives, and status is not communicated by color alone.</p><h2>Need help?</h2><p>If anything prevents you from using OnePMS, tell us through <A to="/contact">Contact us</A>. Include the page, device, browser, assistive technology, and what you were trying to do. We will respond and offer an accessible alternative where possible.</p>
+  </> },
+];
+
+export function LegalPage({ page }: { page: LegalPageDef }) {
+  const site = useSite();
+  return <main id="main" className="doc" tabIndex={-1}><div className="wrap doc-grid"><nav className="doc-nav" aria-label="Policies">{LEGAL_PAGES.map((p) => <A key={p.path} to={p.path} aria-current={p.path === page.path ? "page" : undefined}>{p.title}</A>)}</nav><article className="doc-body"><h1>{page.title}</h1><p className="doc-meta">Effective {site.policyDate}</p><p>{page.summary}</p>{page.body(site)}<h2>Updates</h2><p>We will update the effective date when this policy changes materially. Contact {contact(site.contactEmail)} with questions.</p></article></div></main>;
+}

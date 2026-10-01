@@ -3,8 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
-  // Two pages: the OnePMS app, and the public hotel page / booking engine (/h/<slug>).
-  build: { rollupOptions: { input: { main: "index.html", book: "book.html" } } },
+  // Three pages: the OnePMS app, the public hotel page / booking engine (/h/<slug>), and the OnePMS website (landing + legal).
+  build: { rollupOptions: { input: { main: "index.html", book: "book.html", site: "site.html" } } },
   server: {
     port: 5173,
     // Allow VS Code port-forwarding / tunnel hostnames.

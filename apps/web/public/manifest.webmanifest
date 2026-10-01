@@ -2,7 +2,7 @@
   "name": "OnePMS",
   "short_name": "OnePMS",
   "description": "Hotel property management",
-  "start_url": "/",
+  "start_url": "/login",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0b1220",

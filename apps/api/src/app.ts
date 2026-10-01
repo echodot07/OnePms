@@ -4,7 +4,7 @@ import fastifyStatic from "@fastify/static";
 import { existsSync } from "node:fs";
 import { ZodError } from "zod";
 import type { Db } from "@onepms/db";
-import { HttpError, loadAuth } from "./auth.js";
+import { HttpError, loadAuth, SESSION_COOKIE } from "./auth.js";
 import { authRoutes } from "./routes/auth.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { roomRoutes } from "./routes/rooms.js";
@@ -38,6 +38,7 @@ import { shift4SandboxRoutes } from "./routes/shift4Sandbox.js";
 import { platformRoutes } from "./routes/platform.js";
 import { billingRoutes } from "./routes/billing.js";
 import { supportRoutes } from "./routes/support.js";
+import { publicSiteRoutes, SITE_PATHS } from "./routes/publicSite.js";
 import { groupRoutes } from "./routes/groups.js";
 import { websiteRoutes } from "./routes/website.js";
 import { revenueRoutes } from "./routes/revenue.js";
@@ -91,7 +92,9 @@ export async function buildApp(opts: AppOptions) {
     // The public booking page (/h/…) also loads Shift4.js, which draws the card fields in Shift4's own frames.
     const shift4 = req.url.startsWith("/h/") ? " https://js.dev.shift4.com" : "";
     const shift4Api = req.url.startsWith("/h/") ? " https://api.shift4.com https://js.dev.shift4.com" : "";
-    reply.header("content-security-policy", `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'${shift4}; frame-src 'self'${shift4}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; connect-src 'self'${shift4Api}; font-src 'self' https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'`);
+    reply.header("content-security-policy", `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'${shift4}; frame-src 'self'${shift4}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'${shift4Api}; font-src 'self'; worker-src 'self'; manifest-src 'self'`);
+    // HTTPS only from now on (production, behind Cloudflare's certificate). Not on the hotel-Wi-Fi copy, which uses its own certificate.
+    if (opts.secureCookies) reply.header("strict-transport-security", "max-age=31536000; includeSubDomains");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
     reply.header("permissions-policy", "camera=(self), microphone=(), geolocation=(), payment=(), usb=()");
@@ -159,6 +162,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(platformRoutes(ctx), { prefix: "/api" });
   await app.register(billingRoutes(ctx), { prefix: "/api" });
   await app.register(supportRoutes(ctx), { prefix: "/api" });
+  await app.register(publicSiteRoutes(ctx), { prefix: "/api" });
   await app.register(groupRoutes(ctx), { prefix: "/api" });
   await app.register(websiteRoutes(ctx, opts.shift4SandboxTransport), { prefix: "/api" });
   await app.register(revenueRoutes(ctx, opts.marketFetch), { prefix: "/api" });
@@ -210,9 +214,16 @@ export async function buildApp(opts: AppOptions) {
   });
 
   if (opts.webDist && existsSync(opts.webDist)) {
-    await app.register(fastifyStatic, { root: opts.webDist });
+    // index: false so "/" is decided below, not by the static file server.
+    await app.register(fastifyStatic, { root: opts.webDist, index: false });
+    const page = (url: string) => url.split("?")[0]!.replace(/\/+$/, "") || "/";
+    // "/": the public website for visitors; the app for anyone with a sign-in cookie (staff bookmarks and the installed app keep working).
+    app.get("/", (req, reply) => reply.sendFile(req.cookies[SESSION_COOKIE] ? "index.html" : "site.html"));
     app.setNotFoundHandler((req, reply) =>
-      req.url.startsWith("/api/") ? reply.status(404).send({ error: "Not found" }) : req.url.startsWith("/h/") ? reply.sendFile("book.html") : reply.sendFile("index.html"),
+      req.url.startsWith("/api/") ? reply.status(404).send({ error: "Not found" })
+        : req.url.startsWith("/h/") ? reply.sendFile("book.html")
+          : SITE_PATHS.includes(page(req.url)) ? reply.sendFile("site.html")
+            : reply.sendFile("index.html"),
     );
   }
 

@@ -120,3 +120,35 @@ export const supportMessages = pgTable("support_messages", {
   body: text("body").notNull(),
   createdAt: createdAt(),
 }, (t) => [index("support_messages_request_idx").on(t.requestId, t.createdAt)]);
+
+/**
+ * Messages from the public website (no sign-in): "Contact us" and privacy
+ * requests (see / download / correct / delete my data, stop marketing email).
+ * The Super Admin answers them in Super Admin → Website. Privacy requests
+ * have a legal answer deadline, so the due date is stored.
+ */
+export const publicRequests = pgTable("public_requests", {
+  id: id(),
+  /** contact | privacy */
+  kind: text("kind").notNull(),
+  /** contact: sales | support | billing | legal | other. privacy: access | export | correct | delete | opt_out | other */
+  topic: text("topic").notNull(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  hotelName: text("hotel_name"),
+  message: text("message").notNull(),
+  /** open | in_progress | done | rejected */
+  status: text("status").notNull().default("open"),
+  adminNote: text("admin_note"),
+  /** Privacy requests: answer by this date (45 days, the strictest common US deadline). */
+  dueAt: tstz("due_at"),
+  handledBy: uuid("handled_by").references(() => users.id),
+  handledAt: tstz("handled_at"),
+  ipAddress: text("ip_address"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("public_requests_status_idx").on(t.status, t.createdAt),
+  check("public_requests_kind_ck", sql`${t.kind} in ('contact','privacy')`),
+  check("public_requests_status_ck", sql`${t.status} in ('open','in_progress','done','rejected')`),
+]);

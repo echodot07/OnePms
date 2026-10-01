@@ -5,6 +5,7 @@
  */
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import "../fonts.css";
 import "./book.css";
 
 declare global { interface Window { Shift4?: (key: string) => any } }
