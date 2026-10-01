@@ -8,6 +8,7 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import { sha256 } from "./auth.js";
 import type { MailMessage, MailSender, SmtpConfig } from "./integrations/email.js";
+import { renderEmail } from "./emailTheme.js";
 
 export const CODE_MINUTES = 10;
 const codes = new Map<string, { hash: string; sentAt: number; sends: number; expires: number }>();
@@ -77,10 +78,17 @@ export async function sendLoginCode(challenge: string, to: string, name: string,
     m.log(`\n  [dev] OnePMS sign-in code for ${to}: ${code}  (no RESEND_API_KEY set, so it's printed here instead of emailed)\n`);
     return;
   }
+  const body = renderEmail({
+    preheader: `Your code is ${code}. It expires in ${CODE_MINUTES} minutes.`,
+    badge: { text: "Sign-in code", tone: "blue" },
+    title: "Your one-time sign-in code",
+    html: [`Hi ${escape(name)}, enter this code on the OnePMS sign-in screen to finish signing in.`],
+    hero: { label: "Your code", value: code, sub: `Expires in ${CODE_MINUTES} minutes · works once`, code: true },
+    note: "<b>Didn't try to sign in?</b> Someone may know your password. Change it in OnePMS → My password and tell your manager. OnePMS will never ask you for this code by phone or email.",
+    footer: "OnePMS · Sign-in security",
+  });
   await m.mailer.send({
-    to: [to], subject: `${code} is your OnePMS sign-in code`,
-    text: `Hi ${name},\n\nYour OnePMS sign-in code is ${code}. It expires in ${CODE_MINUTES} minutes.\n\nIf you didn't try to sign in, change your password and tell your manager.`,
-    html: `<p>Hi ${escape(name)},</p><p>Your OnePMS sign-in code is</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>It expires in ${CODE_MINUTES} minutes.</p><p style="color:#666">If you didn't try to sign in, change your password and tell your manager.</p>`,
+    to: [to], subject: `${code} is your OnePMS sign-in code`, ...body,
   }, `login-${sha256(challenge).slice(0, 32)}-${(prev?.sends ?? 0) + 1}`);
 }
 

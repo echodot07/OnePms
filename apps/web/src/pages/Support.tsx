@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { ImagePlus, LifeBuoy, Send, X } from "lucide-react";
 import { api } from "../api";
-import { Field, Loading, PageHead, useLoad, useMe, useToast } from "../ui";
+import { Field, Loading, PageHead, Sheet, useLoad, useMe, useToast } from "../ui";
 import { SmartTable } from "../smartTable";
 
 const TOPICS: [string, string][] = [["question", "A question"], ["problem", "Something isn't working"], ["billing", "Billing / subscription"], ["feature", "An idea for OnePMS"], ["other", "Something else"]];
@@ -74,6 +74,7 @@ export function Support() {
   const [busy, setBusy] = useState(false);
   const [sentOk, setSentOk] = useState(false);
   const [missing, setMissing] = useState<string[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setSentOk(false); };
 
   /** Says exactly what's still needed instead of a greyed-out button. */
@@ -135,7 +136,7 @@ export function Support() {
           {!mine.data ? <Loading error={mine.error} /> : !mine.data.length ? <div className="empty-note">Nothing sent yet.</div> : (
             <SmartTable id="support-mine" placeholder="Search my requests">
               <table className="data-table compact">
-                <thead><tr><th>Sent</th><th>Topic</th><th>Message</th><th>Status</th></tr></thead>
+                <thead><tr><th>Sent</th><th>Topic</th><th>Message</th><th>Status</th><th data-nosort /></tr></thead>
                 <tbody>{mine.data.map((r) => (
                   <tr key={r.id}>
                     <td data-sort={r.createdAt}>{new Date(r.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td>
@@ -143,7 +144,8 @@ export function Support() {
                     <td className="cell-wrap">{r.reason.length > 140 ? `${r.reason.slice(0, 140)}…` : r.reason}
                       {r.hasScreenshot && <a className="muted" style={{ display: "block" }} href={`/api/support/${r.id}/screenshot`} target="_blank" rel="noreferrer">View screenshot</a>}
                       {r.adminNote && <small style={{ display: "block", marginTop: 4 }}><b>OnePMS:</b> {r.adminNote}</small>}</td>
-                    <td><span className={`pill ${STATUS[r.status]?.[1] ?? ""}`}>{STATUS[r.status]?.[0] ?? r.status}</span></td>
+                    <td><span className={`pill ${STATUS[r.status]?.[1] ?? ""}`}>{STATUS[r.status]?.[0] ?? r.status}</span>{r.replies > 0 && <small className="muted" style={{ display: "block" }}>{r.replies} repl{r.replies === 1 ? "y" : "ies"}</small>}</td>
+                    <td className="num"><button className="btn sm" onClick={() => setOpenId(r.id)}>Open</button></td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -151,6 +153,90 @@ export function Support() {
           )}
         </div>
       </div>
+      <Sheet open={!!openId} onClose={() => setOpenId(null)} wide>{openId && <SupportThread id={openId} onChanged={mine.reload} />}</Sheet>
     </>
+  );
+}
+
+const when = (d: string) => new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+
+/**
+ * One request in full: the whole message, the screenshot, and the
+ * conversation with a reply box. `admin` = seen from Super Admin.
+ */
+export function SupportThread({ id, admin, onChanged }: { id: string; admin?: boolean; onChanged?: () => void }) {
+  const { data, error, reload } = useLoad<any>(`/support/${id}`, [id]);
+  const toast = useToast();
+  const [reply, setReply] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!data) return <Loading error={error} />;
+  const send = async () => {
+    if (!reply.trim()) return toast("Write a reply first", "error");
+    setBusy(true);
+    try {
+      await api("POST", `/support/${id}/messages`, { body: reply.trim() });
+      setReply("");
+      toast(admin ? "Reply sent. They also get it by email." : "Reply sent");
+      reload();
+      onChanged?.();
+    } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  const setStatus = async (status: string) => {
+    try {
+      await api("PATCH", `/platform/support/${id}`, { status });
+      toast(status === "closed" ? "Closed" : status === "open" ? "Reopened" : "Marked answered");
+      reload();
+      onChanged?.();
+    } catch (e: any) { toast(e.message, "error"); }
+  };
+  const closed = data.status === "closed";
+  return (
+    <div className="sheet-form support-thread">
+      <div className="sheet-title-row">
+        <h2>{TOPIC[data.topic] ?? data.topic}</h2>
+        <span className={`pill ${STATUS[data.status]?.[1] ?? ""}`}>{STATUS[data.status]?.[0] ?? data.status}</span>
+      </div>
+      <div className="st-meta">
+        <span><b>{data.firstName} {data.lastName}</b> · <a href={`mailto:${data.email}`}>{data.email}</a>{data.phone && <> · {data.phone}</>}</span>
+        {admin && <span>{data.hotel ?? "—"}{data.hotelCode && ` (${data.hotelCode})`}</span>}
+        <span className="muted">Sent {when(data.createdAt)}</span>
+      </div>
+
+      <div className="msg msg-them"><div className="msg-who">{admin ? `${data.firstName} ${data.lastName}` : "You"}</div><div className="msg-body">{data.reason}</div></div>
+      {data.hasScreenshot && (
+        <a className="thread-shot" href={`/api/support/${id}/screenshot`} target="_blank" rel="noreferrer" title="Open full size">
+          <img src={`/api/support/${id}/screenshot`} alt="Screenshot sent with the request" />
+          <span>Open full size</span>
+        </a>
+      )}
+      {data.adminNote && <div className="msg msg-support"><div className="msg-who">OnePMS note</div><div className="msg-body">{data.adminNote}</div></div>}
+      {data.messages.map((m: any) => {
+        const mine = admin ? m.fromSupport : !m.fromSupport;
+        return (
+          <div key={m.id} className={`msg ${m.fromSupport ? "msg-support" : "msg-them"} ${mine ? "msg-mine" : ""}`}>
+            <div className="msg-who">{mine ? "You" : m.authorName} · <span className="muted">{when(m.createdAt)}</span></div>
+            <div className="msg-body">{m.body}</div>
+          </div>
+        );
+      })}
+
+      {closed && !admin ? <div className="info-box">This request is closed. If you still need help, send a new one from the Support page.</div> : (
+        <form className="thread-reply" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <textarea rows={4} value={reply} onChange={(e) => setReply(e.target.value)} maxLength={4000}
+            placeholder={admin ? `Reply to ${data.firstName}… (also sent by email)` : "Write a reply…"}
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } }} />
+          <div className="action-row">
+            <button className="btn primary" disabled={busy}><Send size={16} /> {busy ? "Sending…" : "Send reply"}</button>
+            <small className="muted">Ctrl+Enter to send</small>
+          </div>
+        </form>
+      )}
+      {admin && (
+        <div className="action-row" style={{ marginTop: 4 }}>
+          {data.status !== "answered" && !closed && <button className="btn sm" onClick={() => setStatus("answered")}>Mark answered</button>}
+          {closed ? <button className="btn sm" onClick={() => setStatus("open")}>Reopen</button> : <button className="btn sm" onClick={() => setStatus("closed")}>Close request</button>}
+        </div>
+      )}
+    </div>
   );
 }

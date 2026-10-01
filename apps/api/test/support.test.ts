@@ -73,3 +73,32 @@ describe("Payment screenshot", () => {
     assert.ok(sent.some((m) => m.subject.startsWith("Payment reported") && /screenshot/i.test(m.html)));
   });
 });
+
+describe("Support conversation", () => {
+  it("Super Admin opens the full request and replies; the hotel sees it, gets an email, and can answer back", async () => {
+    const full = (await call("GET", `/api/support/${reqId}`, undefined, admin)).body;
+    assert.equal(full.reason, "The room rack won't load on the lobby PC.");
+    assert.equal(full.hotelCode, "WELHAZ");
+    const before = sent.length;
+    const r = await call("POST", `/api/support/${reqId}/messages`, { body: "Please restart the lobby PC and try again." }, admin);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(sent.slice(before).some((m) => m.to.includes("jane@hotel.test") && /restart the lobby PC/.test(m.html)), "hotel emailed");
+    const mine = (await call("GET", `/api/support/${reqId}`, undefined, owner)).body;
+    assert.equal(mine.status, "answered");
+    assert.deepEqual(mine.messages.map((m: any) => [m.fromSupport, m.authorName]), [[true, "OnePMS support"]]);
+    assert.equal((await call("POST", `/api/support/${reqId}/messages`, { body: "Restarted, works now. Thanks!" }, owner)).status, 200);
+    const list = (await call("GET", "/api/platform/support?status=open", undefined, admin)).body;
+    const row = list.rows.find((x: any) => x.id === reqId);
+    assert.equal(row.status, "open", "a hotel reply reopens it");
+    assert.equal(row.replies, 2);
+    assert.ok(sent.some((m) => m.subject.startsWith("Support reply from Jane Doe")), "Super Admin emailed");
+  });
+
+  it("only the sender and Super Admins can read or reply; closed requests can't be reopened by a reply", async () => {
+    const other = await call("GET", `/api/support/00000000-0000-4000-8000-000000000000`, undefined, admin);
+    assert.equal(other.status, 404);
+    assert.equal((await call("POST", `/api/support/${reqId}/messages`, { body: "" }, owner)).status, 400);
+    await call("PATCH", `/api/platform/support/${reqId}`, { status: "closed" }, admin);
+    assert.equal((await call("POST", `/api/support/${reqId}/messages`, { body: "one more thing" }, owner)).status, 409);
+  });
+});

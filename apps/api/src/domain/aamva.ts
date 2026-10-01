@@ -50,6 +50,38 @@ function aamvaDate(v: string | undefined, canada: boolean): string | null {
   return Number.isNaN(Date.parse(iso)) ? null : iso;
 }
 
+/** Element codes a license barcode can carry (AAMVA 2000–2020). */
+const CODES = ("DCA DCB DCD DBA DCS DAC DAD DBD DBB DBC DAY DAU DAG DAH DAI DAJ DAK DAQ DCF DCG DDE DDF DDG DAZ DCI DCJ DCK DBN DBG DBS DCU DCE " +
+  "DCL DDA DDB DDC DDD DAW DAX DDH DDI DDJ DDK DDL DAA DAB DAE DAF DAL DAM DAN DAO DAP DAR DAS DAT DAV DBE DBF DBH DBI DBJ DBK DBL DBM DBO " +
+  "DBP DBQ DBR DCH DCM DCN DCO DCP DCQ DCR DCT DCV").split(" ");
+
+/**
+ * The barcode text with no line breaks ("...DLDAQX123DCSDOEDACJANE..."):
+ * each known element code starts a new field. A code counts only the first
+ * time it appears, so a value like "DAQUINO" after DAQ isn't split again.
+ */
+function splitRunTogether(text: string): Record<string, string> {
+  const body = text.replace(/[\n\x1d\x1e]/g, "");
+  const start = body.search(/(?:DL|ID)(?=D[A-Z]{2})/);
+  const s = start >= 0 ? body.slice(start + 2) : body;
+  const re = new RegExp(`(${CODES.join("|")})`, "g");
+  const seen = new Set<string>();
+  const marks: { code: string; at: number }[] = [];
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    if (seen.has(m[1]!)) continue;
+    // Never split inside a fixed 8-digit date.
+    const prev = marks.at(-1);
+    if (prev && /^(DBA|DBB|DBD|DDB|DDC|DDH|DDI|DDJ)$/.test(prev.code) && m.index - (prev.at + 3) < 8) continue;
+    seen.add(m[1]!);
+    marks.push({ code: m[1]!, at: m.index });
+  }
+  const out: Record<string, string> = {};
+  marks.forEach((k, i) => { out[k.code] = s.slice(k.at + 3, marks[i + 1]?.at ?? s.length); });
+  // Some scanners append the jurisdiction's own subfile ("ZMZMA...") to the last field.
+  for (const k of Object.keys(out)) out[k] = out[k]!.replace(/Z[A-Z]Z[A-Z][A-Z].*$/, "");
+  return out;
+}
+
 /** True when the text looks like an AAMVA barcode. */
 export const looksLikeAamva = (raw: string) => /ANSI ?\d{6}/.test(raw) || /(^|[\n\r\x1e])DAQ/.test(raw) || /\bDCS/.test(raw);
 
@@ -64,6 +96,8 @@ export function parseAamva(raw: string): IdFields {
     const m = line.match(/^(D[A-Z]{2}|Z[A-Z]{2})(.*)$/);
     if (m && !(m[1]! in el)) el[m[1]!] = m[2]!;
   }
+  // Scanner set to drop line breaks: everything arrived as one long line. Split on the element codes instead.
+  if (Object.keys(el).length < 4 || /D(CS|AC|BB|BA|AG)/.test(el.DAQ ?? "")) Object.assign(el, splitRunTogether(text));
   const canada = el.DCG?.trim() === "CAN";
   const f = emptyFields();
 

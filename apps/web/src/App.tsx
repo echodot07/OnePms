@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
   Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, SlidersHorizontal, Sparkles, Sun, Upload, Users, UsersRound, Wrench, TrendingUp,
-  LifeBuoy, PanelLeftClose, PanelLeftOpen, Wallet,
+  LifeBuoy, Lock, PanelLeftClose, PanelLeftOpen, Wallet,
 } from "lucide-react";
 import { api, dollars, longDate, type Me } from "./api";
 import { Field, MeCtx, useLoad, useMe, useToast } from "./ui";
@@ -250,20 +250,44 @@ const groupOf = (items: NavItem[], n: NavItem) => {
 function MenuCustomize({ items, hidden, onClose, onSave }: { items: NavItem[]; hidden: Set<string>; onClose: () => void; onSave: (navHidden: string[]) => void }) {
   const [off, setOff] = useState(() => new Set(hidden));
   const flip = (id: string) => setOff((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  // Same sections as the side menu.
+  const sections = items.reduce<{ group: string; list: NavItem[] }[]>((out, n) => {
+    const g = groupOf(items, n) ?? "Pages";
+    const last = out.at(-1);
+    if (last?.group === g) last.list.push(n); else out.push({ group: g, list: [n] });
+    return out;
+  }, []);
+  const shown = items.filter((n) => LOCKED.has(n.id) || !off.has(n.id)).length;
   return (
     <div className="dlg-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="dlg" role="dialog" aria-modal="true" aria-labelledby="menu-cust" onSubmit={(e) => { e.preventDefault(); onSave([...off].filter((id) => items.some((n) => n.id === id))); }}>
-        <h2 id="menu-cust">Customize your menu</h2>
-        <div className="dlg-msg">Tick the pages you want in your side menu. This is only for you; everyone else keeps their own.</div>
-        <div className="menu-picks">
-          {items.map((n) => (
-            <label key={n.id} className="check">
-              <input type="checkbox" checked={LOCKED.has(n.id) || !off.has(n.id)} disabled={LOCKED.has(n.id)} onChange={() => flip(n.id)} />
-              <n.ico size={16} strokeWidth={1.8} /> {n.label}{LOCKED.has(n.id) && <small className="muted">always shown</small>}
-            </label>
+      <form className="dlg menu-dlg" role="dialog" aria-modal="true" aria-labelledby="menu-cust" onSubmit={(e) => { e.preventDefault(); onSave([...off].filter((id) => items.some((n) => n.id === id))); }}>
+        <div className="menu-dlg-head">
+          <span className="menu-dlg-ico"><SlidersHorizontal size={18} /></span>
+          <div><h2 id="menu-cust">Customize your menu</h2><div className="dlg-msg">Pick the pages for your side menu. Only you see this; everyone keeps their own.</div></div>
+        </div>
+        <div className="menu-sections">
+          {sections.map((sec) => (
+            <section key={sec.group}>
+              <h3>{sec.group}</h3>
+              <div className="menu-tiles">
+                {sec.list.map((n) => {
+                  const locked = LOCKED.has(n.id);
+                  const on = locked || !off.has(n.id);
+                  return (
+                    <label key={n.id} className={`menu-tile ${on ? "on" : ""} ${locked ? "locked" : ""}`} title={locked ? "Always in the menu" : undefined}>
+                      <input type="checkbox" checked={on} disabled={locked} onChange={() => flip(n.id)} />
+                      <span className="mt-ico"><n.ico size={17} strokeWidth={1.8} /></span>
+                      <span className="mt-label">{n.label}</span>
+                      {locked && <Lock size={13} className="mt-lock" aria-label="Always shown" />}
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
           ))}
         </div>
         <div className="dlg-actions">
+          <span className="menu-count">{shown} of {items.length} shown</span>
           <button type="button" className="btn" style={{ marginRight: "auto" }} onClick={() => setOff(new Set())}>Show all</button>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn primary">Save</button>

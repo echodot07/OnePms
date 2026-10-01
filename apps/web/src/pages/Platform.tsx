@@ -12,6 +12,7 @@ import { api, dollars, type Me } from "../api";
 import { Field, Loading, Sheet, useDialog, useLoad, useToast } from "../ui";
 import { METHOD, PAY_STATUS } from "./Billing";
 import { SmartTable } from "../smartTable";
+import { SupportThread } from "./Support";
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const day = (d: string | null | undefined) => (d ? new Date(d.length === 10 ? d + "T12:00:00" : d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
@@ -397,6 +398,7 @@ const SUPPORT_STATUS: Record<string, [string, string]> = { open: ["Open", "orang
 /** Requests from hotel staff: read, reply by email, then mark answered or closed. */
 function SupportAdmin({ onChanged }: { onChanged: () => void }) {
   const [status, setStatus] = useState("open");
+  const [openId, setOpenId] = useState<string | null>(null);
   const { data, error, reload } = useLoad<{ open: number; rows: any[] }>(`/platform/support?status=${status}`);
   const toast = useToast();
   const dialog = useDialog();
@@ -422,13 +424,16 @@ function SupportAdmin({ onChanged }: { onChanged: () => void }) {
                 <td><b>{r.firstName} {r.lastName}</b><a style={{ display: "block" }} href={`mailto:${r.email}?subject=${encodeURIComponent("OnePMS support")}`}>{r.email}</a>{r.phone && <small className="muted" style={{ display: "block" }}>{r.phone}</small>}</td>
                 <td>{r.hotel ?? "—"}{r.hotelCode && <small className="muted" style={{ display: "block" }}>{r.hotelCode}</small>}</td>
                 <td>{TOPIC_LABEL[r.topic] ?? r.topic}</td>
-                <td className="cell-wrap" style={{ maxWidth: 420 }}>{r.reason}
+                <td className="cell-wrap" style={{ maxWidth: 420 }}>
+                  <button type="button" className="msg-preview" onClick={() => setOpenId(r.id)} title="Open the full message">{r.reason.length > 180 ? `${r.reason.slice(0, 180)}…` : r.reason}</button>
+                  {r.replies > 0 && <small className="muted" style={{ display: "block" }}>{r.replies} repl{r.replies === 1 ? "y" : "ies"}</small>}
                   {r.hasScreenshot && <a className="proof-link" href={`/api/support/${r.id}/screenshot`} target="_blank" rel="noreferrer"><img src={`/api/support/${r.id}/screenshot`} alt="Screenshot" loading="lazy" />Open screenshot</a>}
                   {r.adminNote && <small className="muted" style={{ display: "block", marginTop: 4 }}>Your note: {r.adminNote}</small>}</td>
                 <td><span className={`pill ${SUPPORT_STATUS[r.status]?.[1] ?? ""}`}>{SUPPORT_STATUS[r.status]?.[0] ?? r.status}</span></td>
                 <td className="num"><span className="row-actions">
+                  <button className="btn sm primary" onClick={() => setOpenId(r.id)}>Open & reply</button>
                   <button className="btn sm" onClick={() => note(r)}>Note</button>
-                  {r.status === "open" && <button className="btn sm primary" onClick={() => update(r, { status: "answered" }, "Marked answered")}><Check size={14} /> Answered</button>}
+                  {r.status === "open" && <button className="btn sm" onClick={() => update(r, { status: "answered" }, "Marked answered")}><Check size={14} /> Answered</button>}
                   {r.status !== "closed" ? <button className="btn sm" onClick={() => update(r, { status: "closed" }, "Closed")}>Close</button>
                     : <button className="btn sm" onClick={() => update(r, { status: "open" }, "Reopened")}>Reopen</button>}
                 </span></td>
@@ -437,6 +442,7 @@ function SupportAdmin({ onChanged }: { onChanged: () => void }) {
           </table>
         </SmartTable>
       )}
+      <Sheet open={!!openId} onClose={() => setOpenId(null)} wide>{openId && <SupportThread id={openId} admin onChanged={() => { reload(); onChanged(); }} />}</Sheet>
     </div>
   );
 }

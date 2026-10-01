@@ -2,7 +2,7 @@
  * OnePMS platform (Super Admin): access codes that let a new hotel sign up.
  * The code itself is shown once when created; only its SHA-256 is stored.
  */
-import { bigint, check, customType, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createdAt, id, tstz } from "./common.js";
 import { organizations, properties, users } from "./org.js";
@@ -108,3 +108,15 @@ export const supportRequests = pgTable("support_requests", {
   check("support_requests_status_ck", sql`${t.status} in ('open','answered','closed')`),
   check("support_requests_topic_ck", sql`${t.topic} in ('question','problem','billing','feature','other')`),
 ]);
+
+/** The conversation on a support request: replies from the OnePMS team and from the hotel. */
+export const supportMessages = pgTable("support_messages", {
+  id: id(),
+  requestId: uuid("request_id").notNull().references(() => supportRequests.id),
+  /** True = written by the OnePMS team (Super Admin). */
+  fromSupport: boolean("from_support").notNull(),
+  userId: uuid("user_id").references(() => users.id),
+  authorName: text("author_name").notNull(),
+  body: text("body").notNull(),
+  createdAt: createdAt(),
+}, (t) => [index("support_messages_request_idx").on(t.requestId, t.createdAt)]);

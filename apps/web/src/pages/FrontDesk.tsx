@@ -268,25 +268,53 @@ function ScanId({ reservationId, guestId, mode, onApproved }: { reservationId: s
   );
 }
 
-/** A 2D scanner in keyboard mode types the barcode text; we read it when typing stops. */
+/**
+ * A 2D scanner in keyboard mode types the barcode text. We read it on our own
+ * as soon as the typing stops: no button to press. The box keeps the focus so
+ * a scan is never lost.
+ */
 function KeyboardScan({ onRead, busy, scannerName }: { onRead: (raw: string) => void; busy: boolean; scannerName: string }) {
   const [raw, setRaw] = useState("");
+  const [tooShort, setTooShort] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { ref.current?.focus(); }, []);
+  // Ready again after each read (the box is locked while reading).
+  useEffect(() => { if (!busy) ref.current?.focus(); }, [busy]);
   // Scanners "type" the barcode, including line breaks, so Enter can't mean "done". Read once typing stops.
   const change = (v: string) => {
     setRaw(v);
     window.clearTimeout(timer.current);
-    if (/ANSI ?\d|AAMVA|@/.test(v)) timer.current = window.setTimeout(() => { onRead(v); setRaw(""); }, 400);
+    setTooShort(null);
+    // A license barcode is long. A short scan is usually the small striped barcode that holds only the ID number.
+    timer.current = window.setTimeout(() => {
+      if (v.trim().length >= 20) { onRead(v); setRaw(""); } else if (v.trim()) { setTooShort(/^\d+$/.test(v.trim()) ? `only ${v.trim().length} digits` : `only ${v.trim().length} characters`); setRaw(""); }
+    }, 350);
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  // Clicked somewhere else in the window? Take the focus back so the next scan lands here.
+  const keepFocus = () => window.setTimeout(() => {
+    const a = document.activeElement as HTMLElement | null;
+    if (a && a !== document.body && a !== ref.current && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
+    ref.current?.focus();
+  }, 50);
   return (
     <div>
-      <p>Scan the barcode on the <b>back</b> of the ID with {scannerName}. The box below is ready; keep it selected.</p>
-      <textarea ref={ref} className="scan-box" rows={4} value={raw} onChange={(e) => change(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }} placeholder="Waiting for scan…" />
-      <div className="action-row"><button className="btn" disabled={busy || !raw.trim()} onClick={() => onRead(raw)}>Read</button><button className="btn" onClick={() => setRaw("")}>Clear</button></div>
+      <div className={`scan-ready ${busy ? "busy" : ""}`}>
+        <span className="scan-dot" aria-hidden="true" />
+        <span>{busy ? "Reading the ID…" : <>Ready: scan the barcode on the <b>back</b> of the ID with {scannerName}. The details fill in by themselves.</>}</span>
+      </div>
+      <textarea ref={ref} className="scan-box" rows={3} value={raw} onChange={(e) => change(e.target.value)} onBlur={keepFocus} disabled={busy}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.stopPropagation();
+          // Scanners send a barcode's hidden control codes as Ctrl+letter (Ctrl+J = new line…). Keep them out of Chrome's shortcuts.
+          if (e.ctrlKey && !e.altKey && !e.metaKey && /^[a-z]$/i.test(e.key) && !/^[acvxz]$/i.test(e.key)) {
+            e.preventDefault();
+            change(raw + String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64));
+          }
+          if (e.key === "Tab") { e.preventDefault(); change(`${raw}\t`); }
+        }} placeholder="Waiting for scan…" aria-label="Scanner input" />
+      {tooShort && <div className="form-error" role="alert">The scanner sent {tooShort}, so it read the <b>small striped barcode</b>, not the license data. Scan the <b>large square barcode</b> (PDF417). If it still sends a short number, PDF417 is switched off on the scanner, or it can only read striped barcodes. See its manual for "Enable PDF417".</div>}
+      <div className="action-row"><button type="button" className="btn sm" onClick={() => { setRaw(""); setTooShort(null); ref.current?.focus(); }} disabled={!raw}>Clear</button></div>
       <p className="hint">OnePMS can't see keyboard-mode scanners, so it only knows the scanner works when a scan arrives.</p>
     </div>
   );

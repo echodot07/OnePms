@@ -9,6 +9,7 @@
  *   guest's browser turns the card into a token with Shift4.js, so the card
  *   number never reaches OnePMS.
  */
+import { escHtml, renderEmail } from "../emailTheme.js";
 import type { FastifyPluginAsync } from "fastify";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -266,14 +267,27 @@ export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPlu
     await db.insert(s.notifications).values({ propertyId: prop.id, audiencePermission: "reservation.view", severity: "info", title: `New web booking ${res.confirmationNumber}`,
       body: `${b.guest.firstName} ${b.guest.lastName}, ${b.arrival} → ${b.departure}, ${room.code}`, linkPath: `#/reservations/${res.id}` });
     if (ctx.platformMailer) {
-      const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
       const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
-      const lines = [`Hi ${b.guest.firstName}, your booking at ${prop.name} is confirmed.`, `Confirmation number: ${res.confirmationNumber}`,
-        `Check-in ${b.arrival} (from ${prop.checkInTime ?? "3:00 PM"}) · Check-out ${b.departure} (by ${prop.checkOutTime ?? "11:00 AM"})`,
-        `${room.name} · ${q.nights} night${q.nights === 1 ? "" : "s"} · ${usd(room.roomCents)} + ${usd(room.taxCents)} tax = ${usd(room.totalCents)}`,
-        site.phone ? `Questions? Call ${site.phone}.` : ""].filter(Boolean);
-      await ctx.platformMailer.send({ to: [b.guest.email], subject: `Booking confirmed: ${prop.name} #${res.confirmationNumber}`, text: lines.join("\n"),
-        html: `<div style="font-family:Arial,sans-serif;font-size:15px">${lines.map((l) => `<p>${esc(l)}</p>`).join("")}</div>` }, `web-booking-${res.id}`).catch((e) => req.log.warn(e, "booking email failed"));
+      const nights = `${q.nights} night${q.nights === 1 ? "" : "s"}`;
+      const body = renderEmail({
+        preheader: `Confirmation ${res.confirmationNumber} · ${b.arrival} to ${b.departure}`,
+        badge: { text: "Booking confirmed", tone: "green" },
+        title: `See you soon at ${prop.name}`,
+        html: [`Hi ${escHtml(b.guest.firstName)}, your booking is confirmed. Show this email or your confirmation number at check-in.`],
+        hero: { label: "Confirmation number", value: res.confirmationNumber, sub: `${room.name} · ${nights}` },
+        rowsTitle: "Your stay",
+        rows: [
+          ["Check-in", `${b.arrival} · from ${prop.checkInTime ?? "3:00 PM"}`],
+          ["Check-out", `${b.departure} · by ${prop.checkOutTime ?? "11:00 AM"}`],
+          ["Room", room.name],
+          [`Room (${nights})`, usd(room.roomCents)],
+          ["Tax", usd(room.taxCents)],
+          ["Total", usd(room.totalCents)],
+        ],
+        note: site.phone ? `Questions or changes? Call the hotel at <b>${escHtml(site.phone)}</b>.` : "Questions or changes? Contact the hotel directly.",
+        footer: prop.name,
+      });
+      await ctx.platformMailer.send({ to: [b.guest.email], subject: `Booking confirmed: ${prop.name} #${res.confirmationNumber}`, ...body }, `web-booking-${res.id}`).catch((e) => req.log.warn(e, "booking email failed"));
     }
     return { confirmationNumber: res.confirmationNumber, hotel: prop.name, arrival: b.arrival, departure: b.departure, room: room.name, totalCents: room.totalCents, cardSaved: !!saved?.ok };
   });

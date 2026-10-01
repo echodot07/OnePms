@@ -4,7 +4,7 @@
  * and see every request in Super Admin → Support, where they answer or close it.
  */
 import type { FastifyPluginAsync } from "fastify";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "@onepms/db";
 import type { Ctx } from "../app.js";
@@ -23,6 +23,7 @@ const cols = {
   phone: s.supportRequests.phone, topic: s.supportRequests.topic, reason: s.supportRequests.reason, page: s.supportRequests.page,
   status: s.supportRequests.status, adminNote: s.supportRequests.adminNote, handledAt: s.supportRequests.handledAt, createdAt: s.supportRequests.createdAt,
   hasScreenshot: sql<boolean>`${s.supportRequests.screenshot} is not null`,
+  replies: sql<number>`(select count(*)::int from support_messages m where m.request_id = "support_requests"."id")`,
 };
 
 export const supportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
@@ -77,6 +78,49 @@ export const supportRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const [r] = await db.select({ img: s.supportRequests.screenshot, type: s.supportRequests.screenshotContentType, userId: s.supportRequests.userId }).from(s.supportRequests).where(eq(s.supportRequests.id, id));
     if (!r || (!u.superAdmin && r.userId !== u.user.id) || !r.img || !r.type) throw new HttpError(404, "No screenshot");
     return reply.headers(imageHeaders(r.type)).send(r.img);
+  });
+
+  // ---------------------------------------------------------------- One request and its conversation
+  /** The sender (hotel side) or a Super Admin. */
+  const load = async (u: ReturnType<typeof requireUser>, id: string) => {
+    const [r] = await db.select({ ...cols, userId: s.supportRequests.userId, propertyId: s.supportRequests.propertyId, hotel: s.properties.name, hotelCode: s.properties.code })
+      .from(s.supportRequests).leftJoin(s.properties, eq(s.properties.id, s.supportRequests.propertyId)).where(eq(s.supportRequests.id, id));
+    if (!r || (!u.superAdmin && r.userId !== u.user.id)) throw new HttpError(404, "Request not found");
+    return r;
+  };
+
+  app.get("/support/:id", async (req) => {
+    const u = requireUser(req);
+    const { id } = Id.parse(req.params);
+    const { userId: _u, propertyId: _p, ...r } = await load(u, id);
+    const messages = await db.select({ id: s.supportMessages.id, fromSupport: s.supportMessages.fromSupport, authorName: s.supportMessages.authorName, body: s.supportMessages.body, createdAt: s.supportMessages.createdAt })
+      .from(s.supportMessages).where(eq(s.supportMessages.requestId, id)).orderBy(asc(s.supportMessages.createdAt));
+    return { ...r, messages };
+  });
+
+  /** A reply. From the OnePMS team: marked answered and emailed to the hotel. From the hotel: reopened and emailed to the team. */
+  app.post("/support/:id/messages", async (req) => {
+    const u = requireUser(req);
+    const { id } = Id.parse(req.params);
+    const { body } = z.object({ body: z.string().trim().min(1, "Write a reply first").max(4000) }).parse(req.body);
+    const r = await load(u, id);
+    const fromSupport = !!u.superAdmin;
+    if (!fromSupport && r.status === "closed") throw new HttpError(409, "This request is closed. Send a new one from the Support page.");
+    const status = fromSupport ? "answered" : "open";
+    await db.transaction(async (tx) => {
+      await tx.insert(s.supportMessages).values({ requestId: id, fromSupport, userId: u.user.id, authorName: fromSupport ? "OnePMS support" : u.user.displayName, body });
+      await tx.update(s.supportRequests).set({ status, ...(fromSupport ? { handledBy: u.user.id, handledAt: new Date() } : {}) }).where(eq(s.supportRequests.id, id));
+      await writeAudit(tx, { propertyId: r.propertyId, actorUserId: u.user.id, action: fromSupport ? "support.replied" : "support.user_replied", subjectType: "support_request", subjectId: id, after: { status }, ipAddress: req.ip });
+    });
+    const text = esc(body).replace(/\n/g, "<br>");
+    if (fromSupport) {
+      await send(ctx.platformMailer, req.log, [r.email], "OnePMS support replied to your request",
+        mail("OnePMS support replied", [`Hi ${esc(r.firstName)},`, text, `Your request: “${esc(r.reason.slice(0, 200))}${r.reason.length > 200 ? "…" : ""}”`, "Open OnePMS → Support to read it or reply."], [], "OnePMS support"), `support-reply-${id}-${Date.now()}`);
+    } else {
+      await send(ctx.platformMailer, req.log, await superAdminEmails(db), `Support reply from ${r.firstName} ${r.lastName} (${r.hotel ?? "a hotel"})`,
+        mail("A hotel replied to a support request", [`<b>${esc(r.firstName)} ${esc(r.lastName)}</b> at <b>${esc(r.hotel ?? "")}</b>:`, text, "Open Super Admin → Support to answer."], [], "OnePMS support"), `support-userreply-${id}-${Date.now()}`);
+    }
+    return { ok: true, status };
   });
 
   // ---------------------------------------------------------------- Super Admin

@@ -145,3 +145,37 @@ describe("AAMVA checks", () => {
     assert.equal(getCardOrientation(500, 500), "UNKNOWN");
   });
 });
+
+describe("AAMVA: scanner set to drop line breaks", () => {
+  it("reads every field when the whole barcode arrives as one line", () => {
+    const oneLine = sampleAamva(0).replace(/[\n\x1e]/g, "");
+    const f = parseAamva(oneLine);
+    assert.equal(f.idNumber, "R123456789");
+    assert.equal(f.firstName, "Maria");
+    assert.equal(f.middleName, "Elena");
+    assert.equal(f.lastName, "Rivera");
+    assert.equal(f.dateOfBirth, "1988-04-12");
+    assert.equal(f.expiresOn, "2029-04-12");
+    assert.equal(f.address, "1420 Elm St");
+    assert.equal(f.city, "Florissant");
+    assert.equal(f.region, "MO");
+    assert.equal(f.postalCode, "63031");
+    assert.ok(validateAamva(oneLine).ok);
+  });
+
+  it("doesn't split a name that contains an element code (DAQUINO)", () => {
+    const raw = "@ANSI 636030090002DL00410278ZM03190008DLDAQD1234567DCSDAQUINODACJOSEDBB05061985DBA05062030DAG12 MAIN STDAICLAYTONDAJMODAK631050000DCGUSA";
+    const f = parseAamva(raw);
+    assert.equal(f.idNumber, "D1234567");
+    assert.equal(f.lastName, "Daquino");
+    assert.equal(f.firstName, "Jose");
+    assert.equal(f.dateOfBirth, "1985-05-06");
+    assert.equal(f.city, "Clayton");
+    assert.equal(f.postalCode, "63105");
+  });
+
+  it("line-by-line barcodes still read the same way", () => {
+    assert.equal(parseAamva(sampleAamva(1)).lastName, "Carter");
+    assert.equal(parseAamva(sampleAamva(1)).address, "88 Pine Ave Apt 4");
+  });
+});

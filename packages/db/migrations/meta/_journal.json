@@ -211,6 +211,13 @@
       "when": 1790580165309,
       "tag": "0029_support_and_payment_proof",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1790830380589,
+      "tag": "0030_support_messages",
+      "breakpoints": true
     }
   ]
 }

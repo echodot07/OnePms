@@ -15,6 +15,7 @@ import type { Db } from "@onepms/db";
 import type { PlatformMailer } from "../loginCode.js";
 import { HttpError } from "../auth.js";
 import { writeAudit } from "../audit.js";
+import { renderEmail, type EmailParts } from "../emailTheme.js";
 
 export const PAY_METHODS = ["cash", "cash_app", "venmo", "zelle", "other"] as const;
 export type PayMethod = (typeof PAY_METHODS)[number];
@@ -91,13 +92,15 @@ const usd = (c: number | null | undefined) => (c == null ? "—" : `$${(c / 100)
 const nice = (d: string | null) => (d ? toUtc(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }) : "—");
 const APP_URL = () => (process.env.ONEPMS_PUBLIC_URL ?? "https://pms.onedashboard.info").replace(/\/$/, "");
 
-/** A plain email: heading, lines, optional "how to pay" list. */
-export function mail(title: string, lines: string[], pay: ReturnType<typeof howToPay> = [], footer = "OnePMS billing") {
-  const payHtml = pay.length ? `<p style="margin:16px 0 6px"><b>How to pay</b></p><ul style="margin:0;padding-left:18px">${pay.map((p) => `<li>${esc(p.label)}: <b>${esc(p.to)}</b></li>`).join("")}</ul><p style="color:#64748b;font-size:13px">After paying, open OnePMS → Settings → Billing → Report a payment.</p>` : "";
-  const html = `<div style="font-family:Inter,Arial,sans-serif;font-size:15px;color:#0f172a;max-width:560px"><h2 style="font-size:18px">${esc(title)}</h2>${lines.map((l) => `<p style="margin:6px 0">${l}</p>`).join("")}${payHtml}<p style="margin-top:20px"><a href="${APP_URL()}">Open OnePMS</a></p><p style="color:#94a3b8;font-size:12px">${esc(footer)}</p></div>`;
-  const strip = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-  const text = [title, "", ...lines.map(strip), ...(pay.length ? ["", "How to pay:", ...pay.map((p) => `- ${p.label}: ${p.to}`), "After paying, open OnePMS > Settings > Billing > Report a payment."] : []), "", APP_URL()].join("\n");
-  return { html, text };
+/** An email in the OnePMS look: heading, lines, optional "how to pay" list, and any extra parts (badge, highlight, details). */
+export function mail(title: string, lines: string[], pay: ReturnType<typeof howToPay> = [], footer = "OnePMS billing", extra: Partial<EmailParts> = {}) {
+  const payRows = pay.map((x) => [x.label, x.to] as [string, string]);
+  return renderEmail({
+    title, html: lines, footer,
+    button: { label: "Open OnePMS", url: APP_URL() },
+    ...(payRows.length ? { rows: payRows, rowsTitle: "How to pay", note: "After paying, open OnePMS → Administration → OnePMS subscription → Report your payment, and attach a screenshot." } : {}),
+    ...extra,
+  });
 }
 
 type Mailer = PlatformMailer | null;
@@ -145,9 +148,23 @@ export async function confirmPayment(db: Db, paymentId: string, by: { userId: st
   const owners = await hotelOwnerEmails(db, org.id);
   await send(opts.mailer, opts.log, owners, `Payment received: ${org.name} is paid through ${nice(to)}`,
     mail("Thank you, your payment is confirmed", [
-      `We received <b>${usd(p.amountCents)}</b> by ${esc(METHOD_LABEL[p.method as PayMethod])} for <b>${esc(org.name)}</b>.`,
-      `Your OnePMS subscription is now paid through <b>${nice(to)}</b>.`,
-    ]), `pay-confirmed-${paymentId}`);
+      `Hi ${esc(org.name)} team, we received your payment. Your OnePMS subscription is active and paid through <b>${nice(to)}</b>.`,
+    ], [], "OnePMS billing", {
+      preheader: `${usd(p.amountCents)} received · paid through ${nice(to)}`,
+      badge: { text: reactivate ? "Payment confirmed · account reactivated" : "Payment confirmed", tone: "green" },
+      hero: { label: "Amount received", value: usd(p.amountCents), sub: `Paid through ${nice(to)}` },
+      rowsTitle: "Receipt",
+      rows: [
+        ["Hotel", org.name],
+        ["Paid with", METHOD_LABEL[p.method as PayMethod]],
+        ...(p.reference ? [["Reference", p.reference] as [string, string]] : []),
+        ["Months", `${p.months} month${p.months === 1 ? "" : "s"}`],
+        ["Covers", `${nice(from)} – ${nice(to)}`],
+        ["Confirmed", nice(todayIn(tz, opts.now))],
+      ],
+      button: { label: "View billing in OnePMS", url: `${APP_URL()}/#/settings/billing` },
+      note: "Keep this email as your receipt. Questions about billing? Reply from OnePMS → Support.",
+    }), `pay-confirmed-${paymentId}`);
   return { periodFrom: from, periodTo: to, reactivated: reactivate };
 }
 
