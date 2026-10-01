@@ -37,6 +37,7 @@ function ShownOnce({ title, value, note }: { title: string; value: string; note:
 export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const [tab, setTab] = useState<"hotels" | "billing" | "support" | "codes" | "activity">("hotels");
   const open = useLoad<{ open: number }>("/platform/support?status=open");
+  const pendingPay = useLoad<any[]>("/platform/payments?status=pending");
   return (
     <div style={{ minHeight: "100vh", background: "var(--background)" }}>
       <header className="topbar" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -45,7 +46,7 @@ export function PlatformConsole({ me, onSignOut }: { me: Me; onSignOut: () => vo
       </header>
       <main style={{ maxWidth: 1280, margin: "0 auto", padding: "24px 16px" }}>
         <nav className="subnav" aria-label="Super Admin">
-          {([["hotels", "Hotels"], ["billing", "Billing"], ["support", "Support"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}{id === "support" && !!open.data?.open && <span className="count-badge">{open.data.open}</span>}</a>)}
+          {([["hotels", "Hotels"], ["billing", "Billing"], ["support", "Support"], ["codes", "Access codes"], ["activity", "Activity"]] as const).map(([id, l]) => <a key={id} href="#/" className={`subnav-link ${tab === id ? "active" : ""}`} onClick={(e) => { e.preventDefault(); setTab(id); }}>{l}{id === "support" && !!open.data?.open && <span className="count-badge">{open.data.open}</span>}{id === "billing" && !!pendingPay.data?.length && <span className="count-badge" title="Payments waiting for you to confirm">{pendingPay.data.length}</span>}</a>)}
         </nav>
         {tab === "hotels" && <Hotels />}
         {tab === "billing" && <BillingAdmin />}
