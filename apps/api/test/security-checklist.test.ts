@@ -17,10 +17,18 @@ const codeFrom = (subject: string) => subject.match(/^(\d{6}) is your OnePMS pas
 
 describe("Security checklist", () => {
   it("security.txt tells researchers how to report a problem", async () => {
-    const r = await app.inject({ method: "GET", url: "/.well-known/security.txt" });
-    assert.equal(r.statusCode, 200);
-    assert.match(r.body, /^Contact: .*\/contact$/m);
-    assert.match(r.body, /^Expires: \d{4}-/m);
+    // URLs are built from the configured public URL, never a reflected Host header.
+    const prev = process.env.ONEPMS_PUBLIC_URL;
+    process.env.ONEPMS_PUBLIC_URL = "https://pms.example";
+    try {
+      const r = await app.inject({ method: "GET", url: "/.well-known/security.txt", headers: { host: "evil.attacker.test" } });
+      assert.equal(r.statusCode, 200);
+      assert.match(r.body, /^Contact: https:\/\/pms\.example\/contact$/m);
+      assert.doesNotMatch(r.body, /evil\.attacker\.test/);
+      assert.match(r.body, /^Expires: \d{4}-/m);
+    } finally {
+      if (prev === undefined) delete process.env.ONEPMS_PUBLIC_URL; else process.env.ONEPMS_PUBLIC_URL = prev;
+    }
   });
 
   it("headers: CSP, no framing, no sniffing; no outside font host any more", async () => {
@@ -134,5 +142,46 @@ describe("Sign-up asks for the Terms", () => {
     const r = await call("POST", "/api/signup", { accessCode: "AAAA-BBBB-CCCC-DDDD", hotelName: "X Inn", timezone: "America/Chicago", displayName: "X", email: "x@inn.test", password: "a long enough password" });
     assert.equal(r.status, 400);
     assert.match(r.body.error, /Terms/);
+  });
+});
+
+describe("Server-side checks on every route", () => {
+  it("nothing works without signing in, except the pages meant to be public", async () => {
+    const { appRoutes } = await import("../src/app.js");
+    const PUBLIC = [
+      "GET /api/health", "GET /api/setup/status", "GET /api/public/site", "GET /api/public/captcha", "GET /.well-known/security.txt",
+      "POST /api/auth/logout", "GET /api/integrations/shr/htng", "POST /api/integrations/shr/htng",
+    ];
+    const ID = "00000000-0000-4000-8000-000000000000";
+    const open: string[] = [];
+    const list = appRoutes(app).filter((r) => r.url.startsWith("/api/") || r.url.startsWith("/.well-known"));
+    assert.ok(list.length > 300, "all routes were found");
+    for (const r of list) {
+      const url = r.url.replace(/:[A-Za-z_]+/g, (m) => (/token|slug|key/i.test(m) ? "x".repeat(43) : ID));
+      const res = await app.inject({ method: r.method as any, url, ...(r.method === "GET" || r.method === "DELETE" ? {} : { headers: { "content-type": "application/json" }, payload: "{}" }) });
+      if (res.statusCode < 300 && !PUBLIC.includes(`${r.method} ${r.url}`)) open.push(`${r.method} ${r.url}`);
+    }
+    assert.deepEqual(open, [], "routes that answered without signing in");
+  });
+
+  it("hotel staff can't use Super Admin routes", async () => {
+    const me = (await call("POST", "/api/auth/login", { email: OWNER, password: "a brand new long password" })).cookie!;
+    for (const url of ["/api/platform/hotels", "/api/platform/requests", "/api/platform/errors", "/api/platform/site", "/api/platform/access-codes"]) {
+      assert.equal((await call("GET", url, undefined, me)).status, 403, url);
+    }
+  });
+});
+
+describe("Password rules", () => {
+  it("12+ characters, not the email, not one repeated character, not a leaked password", async () => {
+    const { LEAKED_PW } = await import("./helpers.js");
+    const me = (await call("POST", "/api/auth/login", { email: OWNER, password: "a brand new long password" })).cookie!;
+    const change = (next: string) => call("POST", "/api/auth/password", { current: "a brand new long password", next }, me);
+    assert.match((await change("short")).body.error, /12 characters/);
+    assert.match((await change("aaaaaaaaaaaaaaa")).body.error, /repeated/);
+    assert.match((await change("owner@example.com")).body.error, /email/);
+    assert.match((await change("mine is owner@example.com")).body.error, /email/, "contains the whole email");
+    assert.match((await change(LEAKED_PW)).body.error, /data leak/);
+    assert.equal((await change("blue harbor lantern 7")).status, 200);
   });
 });

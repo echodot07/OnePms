@@ -91,6 +91,10 @@ export async function buildApp(opts: AppOptions) {
   const plain = () => Fastify(base);
   const app = (opts.https ? Fastify({ ...base, https: opts.https }) : plain()) as unknown as ReturnType<typeof plain>;
   await app.register(cookie);
+  // Every route, so a test can prove none of them works without signing in unless it is meant to be public.
+  const routes: { method: string; url: string }[] = [];
+  routeLists.set(app, routes);
+  app.addHook("onRoute", (r) => { for (const m of [r.method].flat()) if (m !== "HEAD") routes.push({ method: m, url: r.url }); });
 
   // Defense in depth behind Cloudflare. HSTS is deliberately set at the edge
   // only after the staging hostname and certificate have been validated.
@@ -207,23 +211,29 @@ export async function buildApp(opts: AppOptions) {
   app.get("/api/health", async () => ({ ok: true }));
   await app.register(monitoringRoutes(ctx), { prefix: "/api" });
 
+  // Addresses the app is also opened from (public URL, a tunnel that forwards as "localhost"): ONEPMS_PUBLIC_URL, ONEPMS_ALLOWED_ORIGINS (comma-separated).
+  const trustedHosts = new Set([process.env.ONEPMS_PUBLIC_URL, ...(process.env.ONEPMS_ALLOWED_ORIGINS ?? "").split(",")]
+    .map((u) => { try { return u?.trim() ? new URL(u.trim()).host.toLowerCase() : ""; } catch { return ""; } }).filter(Boolean));
+
   /** How security researchers report a problem (RFC 9116). */
   app.get("/.well-known/security.txt", async (req, reply) => {
     const site = await siteSettings(opts.db);
-    const base = (process.env.ONEPMS_PUBLIC_URL ?? "").replace(/\/+$/, "") || `${req.protocol}://${req.hostname}`;
+    // Only build URLs from our configured public URL or a Host we actually trust —
+    // never reflect an arbitrary Host header into this publicly cached file.
+    const reqHost = [req.headers["x-forwarded-host"], req.headers.host].flatMap((h) => String(h ?? "").split(","))
+      .map((h) => h.trim().toLowerCase()).find((h) => trustedHosts.has(h));
+    const base = (process.env.ONEPMS_PUBLIC_URL ?? "").replace(/\/+$/, "") || (reqHost ? `${req.protocol}://${reqHost}` : "");
     const expires = new Date(Date.now() + 365 * 86_400_000).toISOString();
     reply.type("text/plain; charset=utf-8").header("cache-control", "public, max-age=86400");
     return [
       ...(site.contactEmail ? [`Contact: mailto:${site.contactEmail}`] : []),
-      `Contact: ${base}/contact`, `Expires: ${expires}`, "Preferred-Languages: en", `Policy: ${base}/security`, `Canonical: ${base}/.well-known/security.txt`, "",
+      ...(base ? [`Contact: ${base}/contact`, `Policy: ${base}/security`, `Canonical: ${base}/.well-known/security.txt`] : []),
+      `Expires: ${expires}`, "Preferred-Languages: en", "",
     ].join("\n");
   });
 
   // Authenticated browser writes are same-origin only. Machine integrations
   // have no session cookie and use their own webhook/WS-Security controls.
-  // Addresses the app is also opened from (public URL, a tunnel that forwards as "localhost"): ONEPMS_PUBLIC_URL, ONEPMS_ALLOWED_ORIGINS (comma-separated).
-  const trustedHosts = new Set([process.env.ONEPMS_PUBLIC_URL, ...(process.env.ONEPMS_ALLOWED_ORIGINS ?? "").split(",")]
-    .map((u) => { try { return u?.trim() ? new URL(u.trim()).host.toLowerCase() : ""; } catch { return ""; } }).filter(Boolean));
   app.addHook("preHandler", async (req) => {
     if (!req.auth || ["GET", "HEAD", "OPTIONS"].includes(req.method)) return;
     const origin = req.headers.origin;
@@ -253,6 +263,10 @@ export async function buildApp(opts: AppOptions) {
 
   return app;
 }
+
+const routeLists = new WeakMap<object, { method: string; url: string }[]>();
+/** All routes the app registered (tests). */
+export const appRoutes = (app: object) => routeLists.get(app) ?? [];
 
 /** The app's own context (database, mail sender, card processor, secrets), so background jobs use exactly the same services. */
 const contexts = new WeakMap<object, Ctx>();

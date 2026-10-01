@@ -1,6 +1,11 @@
 process.env.LOG_LEVEL ??= "warn";
 import { connectPglite, seed, type Db } from "@onepms/db";
 import { buildApp } from "../src/app.js";
+import { setLeakCheck } from "../src/auth.js";
+
+// Tests never call the real leaked-password service: only this one password counts as leaked.
+export const LEAKED_PW = "password1234567";
+setLeakCheck(async (pw) => pw === LEAKED_PW);
 import type { MailSender } from "../src/integrations/email.js";
 import type { PlatformMailer } from "../src/loginCode.js";
 import type { Transport } from "../src/integrations/shift4/client.js";

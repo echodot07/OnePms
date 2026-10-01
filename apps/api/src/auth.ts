@@ -30,8 +30,38 @@ export async function verifyPassword(password: string, stored: string | null) {
 
 export const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
 
-export function passwordProblem(pw: string) {
+/**
+ * Leaked-password check (Have I Been Pwned, k-anonymity): only the first 5
+ * characters of the password's SHA-1 leave the server, and the answer lists
+ * every leaked password starting with them; the match is done here. If the
+ * service can't be reached the password is allowed (never blocks sign-up).
+ * Tests swap in their own checker with setLeakCheck.
+ */
+export type LeakCheck = (password: string) => Promise<boolean>;
+export const pwnedPasswordsCheck: LeakCheck = async (pw) => {
+  const sha1 = createHash("sha1").update(pw, "utf8").digest("hex").toUpperCase();
+  try {
+    const res = await fetch(`https://api.pwnedpasswords.com/range/${sha1.slice(0, 5)}`, { headers: { "Add-Padding": "true", "user-agent": "OnePMS" }, signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return false;
+    const rest = sha1.slice(5);
+    return (await res.text()).split(/\r?\n/).some((line) => { const [h, n] = line.split(":"); return h === rest && Number(n) > 0; });
+  } catch {
+    return false;
+  }
+};
+let leakCheck: LeakCheck = pwnedPasswordsCheck;
+export const setLeakCheck = (c: LeakCheck) => { leakCheck = c; };
+
+/** Rules for a new password: 12–200 characters, not the email, not one repeated character, and not in a known data leak. */
+export async function passwordProblem(pw: string, email?: string | null) {
   if (pw.length < 12) return "Password must be at least 12 characters";
+  if (pw.length > 200) return "Password must be 200 characters or fewer";
+  if (/^(.)\1+$/.test(pw)) return "Password can't be one character repeated";
+  const local = (email ?? "").split("@")[0]!.toLowerCase();
+  const low = pw.toLowerCase();
+  // The whole email, just the name before @, or a long name (6+ letters) inside the password.
+  if (email && (low.includes(email.toLowerCase()) || low === local || (local.length >= 6 && low.includes(local)))) return "Password can't contain your email address";
+  if (await leakCheck(pw)) return "That password has appeared in a known data leak, so attackers try it first. Choose a different one (a short sentence works well).";
   return null;
 }
 

@@ -42,7 +42,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const a = Buffer.from(sha256(body.code.trim().toUpperCase()));
     const b = Buffer.from(sha256(ctx.setupCode ?? "\0"));
     if (!ctx.setupCode || !timingSafeEqual(a, b)) throw new HttpError(403, "Setup code is wrong. Check the server log.");
-    const problem = passwordProblem(body.password);
+    const problem = await passwordProblem(body.password, body.email);
     if (problem) throw new HttpError(400, problem);
     const [taken] = await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, body.email));
     if (taken) throw new HttpError(409, "That email already has a hotel account. Use a different email for the Super Admin.");
@@ -57,6 +57,28 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
    * One hotel per account; the person signing up becomes its Owner.
    */
   const signupHits = new Map<string, number[]>();
+  /** The code that proves the new Owner owns the email (sign-up step 1). Tied to email + access code. */
+  const signupCodeMisses = new Map<string, number>();
+  const signupChallenge = (email: string, accessCode: string) => `signup:${sha256(`${email}|${normalizeAccessCode(accessCode)}`)}`;
+  app.post("/signup/email-code", async (req) => {
+    const now = Date.now();
+    const hits = (signupHits.get(req.ip) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (hits.length >= 10) throw new HttpError(429, "Too many tries. Wait 10 minutes.");
+    hits.push(now); signupHits.set(req.ip, hits);
+    const b = z.object({ accessCode: z.string().trim().min(8).max(40), email: Email, displayName: z.string().trim().min(1).max(80), captchaToken: z.string().max(4096).optional() }).parse(req.body);
+    await requireCaptcha(ctx.captcha, b.captchaToken, req.ip);
+    // Only someone with a valid access code can make OnePMS send email (no spamming strangers).
+    const [code] = await db.select().from(s.accessCodes).where(eq(s.accessCodes.codeHash, sha256(normalizeAccessCode(b.accessCode))));
+    if (!code || code.status !== "active" || (code.expiresAt && code.expiresAt < new Date())) throw new HttpError(403, "That access code isn't valid. Ask OnePMS for a new one.");
+    if (code.email && code.email.toLowerCase() !== b.email) throw new HttpError(403, "That access code was issued for a different email address.");
+    const [taken] = await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, b.email));
+    if (taken) throw new HttpError(409, "That email already has an account. Each account is one hotel; use a different email.");
+    try { await sendLoginCode(signupChallenge(b.email, b.accessCode), b.email, b.displayName, { mailer: ctx.platformMailer, devPrint: ctx.devPrintCodes, log: (m) => req.log.warn(m) }, "signup"); }
+    catch (e: any) { throw new HttpError(e?.status ?? 502, e?.message ?? "Couldn't send the email. Try again."); }
+    signupCodeMisses.delete(signupChallenge(b.email, b.accessCode));
+    return { ok: true, sentTo: maskEmail(b.email) };
+  });
+
   app.post("/signup", async (req) => {
     const now = Date.now();
     const hits = (signupHits.get(req.ip) ?? []).filter((t) => now - t < 10 * 60_000);
@@ -68,10 +90,11 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       displayName: z.string().trim().min(1).max(80), email: Email, password: z.string(),
       captchaToken: z.string().max(4096).optional(),
       acceptTerms: z.literal(true, "Please agree to the Terms of service and Privacy policy"),
+      emailCode: z.string().trim().optional(),
     }).parse(req.body);
     await requireCaptcha(ctx.captcha, b.captchaToken, req.ip);
     try { new Intl.DateTimeFormat("en-US", { timeZone: b.timezone }); } catch { throw new HttpError(400, "Pick a valid time zone."); }
-    const problem = passwordProblem(b.password);
+    const problem = await passwordProblem(b.password, b.email);
     if (problem) throw new HttpError(400, problem);
     const [code] = await db.select().from(s.accessCodes).where(eq(s.accessCodes.codeHash, sha256(normalizeAccessCode(b.accessCode))));
     const bad = () => new HttpError(403, "That access code isn't valid. Ask OnePMS for a new one.");
@@ -83,6 +106,18 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     if (code.email && code.email.toLowerCase() !== b.email) throw new HttpError(403, "That access code was issued for a different email address.");
     const [taken] = await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, b.email));
     if (taken) throw new HttpError(409, "That email already has an account. Each account is one hotel; use a different email.");
+    // Step 2: the 6-digit code emailed in step 1 proves the email is theirs (tests may switch emailed codes off).
+    if (ctx.emailLoginCode) {
+      const ch = signupChallenge(b.email, b.accessCode);
+      if (!checkLoginCode(ch, b.emailCode ?? "")) {
+        // 5 wrong codes and it stops working: guessing 1 in a million needs a new email each time.
+        const n = (signupCodeMisses.get(ch) ?? 0) + 1;
+        signupCodeMisses.set(ch, n);
+        if (n >= 5) { dropLoginCode(ch); signupCodeMisses.delete(ch); }
+        throw new HttpError(400, "Enter the 6-digit code we emailed you (it expires in 10 minutes). Press Send code to get a new one.");
+      }
+      signupCodeMisses.delete(ch);
+    }
     // Claim the code first so two sign-ups can't use it at the same time.
     const [claimed] = await db.update(s.accessCodes).set({ status: "used", usedAt: new Date() }).where(and(eq(s.accessCodes.id, code.id), eq(s.accessCodes.status, "active"))).returning();
     if (!claimed) throw bad();
@@ -109,7 +144,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const a = Buffer.from(sha256(body.code.trim().toUpperCase()));
     const b = Buffer.from(sha256(ctx.setupCode ?? "\0"));
     if (!ctx.setupCode || !timingSafeEqual(a, b)) throw new HttpError(403, "Setup code is wrong. Check the server log.");
-    const problem = passwordProblem(body.password);
+    const problem = await passwordProblem(body.password, body.email);
     if (problem) throw new HttpError(400, problem);
 
     const [property] = await db.select().from(s.properties).where(eq(s.properties.code, "WELHAZ"));
@@ -275,7 +310,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
     const auth = requireUser(req);
     const body = z.object({ current: z.string(), next: z.string() }).parse(req.body);
     if (!(await verifyPassword(body.current, auth.user.passwordHash))) throw new HttpError(400, "Current password is wrong.");
-    const problem = passwordProblem(body.next);
+    const problem = await passwordProblem(body.next, auth.user.email);
     if (problem) throw new HttpError(400, problem);
     await db.transaction(async (tx) => {
       if (await verifyPassword(body.next, auth.user.passwordHash)) throw new HttpError(400, "Choose a password different from the current one.");
@@ -338,7 +373,7 @@ export const authRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   /** Step 2: code + new password. Signs out every device; the next sign-in still needs the emailed sign-in code. */
   app.post("/auth/password-reset/confirm", async (req) => {
     const b = z.object({ email: Email, code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code"), password: z.string() }).parse(req.body);
-    const problem = passwordProblem(b.password);
+    const problem = await passwordProblem(b.password, b.email);
     if (problem) throw new HttpError(400, problem);
     const bad = new HttpError(400, "That code is wrong or has expired. Ask for a new one.");
     const [user] = await db.select().from(s.users).where(eq(s.users.email, b.email));

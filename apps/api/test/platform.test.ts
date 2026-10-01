@@ -27,7 +27,7 @@ async function signIn(email: string, password: string) {
   return v.cookie!;
 }
 
-const ADMIN = { email: "admin@onedashboard.info", password: "super admin long password" };
+const ADMIN = { email: "admin@onedashboard.info", password: "platform operator passphrase" };
 let admin: string;
 let code: string;
 let codeId: string;
@@ -108,7 +108,14 @@ describe("OnePMS platform", () => {
   it("sign-up needs a valid code; the code works once; one hotel per account", async () => {
     const form = { acceptTerms: true, hotelName: "Budget Inn Dallas", timezone: "America/Chicago", city: "Dallas", region: "TX", displayName: "Pat Owner", email: "pat@budgetinn.example", password: "budget inn long password" };
     assert.equal((await call("POST", "/api/signup", { ...form, accessCode: "AAAA-BBBB-CCCC-DDDD" })).status, 403);
-    const r = await call("POST", "/api/signup", { ...form, accessCode: code.toLowerCase().replace(/-/g, " ") });
+    const accessCode = code.toLowerCase().replace(/-/g, " ");
+    assert.equal((await call("POST", "/api/signup", { ...form, accessCode })).status, 400, "needs the emailed code");
+    const sentCode = await call("POST", "/api/signup/email-code", { accessCode, email: form.email, displayName: form.displayName });
+    assert.equal(sentCode.status, 200, JSON.stringify(sentCode.body));
+    assert.match(sent.at(-1)!.subject, /confirms your email for OnePMS$/);
+    assert.equal((await call("POST", "/api/signup", { ...form, accessCode, emailCode: "000000" === lastCode(form.email) ? "111111" : "000000" })).status, 400, "wrong code");
+    assert.equal((await call("POST", "/api/signup/email-code", { accessCode: "AAAA-BBBB-CCCC-DDDD", email: "stranger@example.com", displayName: "X" })).status, 403, "no email without a valid access code");
+    const r = await call("POST", "/api/signup", { ...form, accessCode, emailCode: lastCode(form.email) });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal((await call("POST", "/api/signup", { ...form, email: "second@budgetinn.example", accessCode: code })).status, 403, "used once");
     const [org] = (await pg.query("select o.id, o.plan_price_cents, o.billing_status from organizations o join properties p on p.organization_id = o.id where p.name = 'Budget Inn Dallas'")).rows;

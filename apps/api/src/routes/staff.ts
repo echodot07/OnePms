@@ -84,7 +84,7 @@ export const staffRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       roleId: z.uuid(),
       password: z.string(),
     }).parse(req.body);
-    const problem = passwordProblem(body.password);
+    const problem = await passwordProblem(body.password, body.email);
     if (problem) throw new HttpError(400, problem);
     const [role] = await db.select().from(s.roles).where(and(eq(s.roles.id, body.roleId), eq(s.roles.organizationId, await orgId(auth.propertyId))));
     if (!role) throw new HttpError(400, "Unknown role");
@@ -111,7 +111,7 @@ export const staffRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
       throw new HttpError(400, "You can't deactivate yourself or change your own role.");
     }
     if (body.password) {
-      const problem = passwordProblem(body.password);
+      const problem = await passwordProblem(body.password);
       if (problem) throw new HttpError(400, problem);
     }
     return db.transaction(async (tx) => {

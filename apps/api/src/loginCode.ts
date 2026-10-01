@@ -66,7 +66,9 @@ export const maskEmail = (e: string) => e.replace(/^(.)(.*)(@.*)$/, (_, a: strin
 export type CodeMail = { mailer: PlatformMailer | null; devPrint: boolean; log: (msg: string) => void };
 
 /** Creates (or replaces) the code for a challenge and emails it. */
-export async function sendLoginCode(challenge: string, to: string, name: string, m: CodeMail) {
+/** purpose "signup": the code confirms a new hotel account's email before it is created. */
+export async function sendLoginCode(challenge: string, to: string, name: string, m: CodeMail, purpose: "signin" | "signup" = "signin") {
+  const signup = purpose === "signup";
   const prev = codes.get(challenge);
   if (prev && Date.now() - prev.sentAt < 30_000) throw Object.assign(new Error("Wait 30 seconds before asking for another code."), { status: 429 });
   if (prev && prev.sends >= 4) throw Object.assign(new Error("Too many codes sent. Start again."), { status: 429 });
@@ -75,20 +77,20 @@ export async function sendLoginCode(challenge: string, to: string, name: string,
   for (const [k, v] of codes) if (v.expires < Date.now()) codes.delete(k);
   if (!m.mailer) {
     if (!m.devPrint) throw Object.assign(new Error("Sign-in email isn't set up on this server yet (RESEND_API_KEY). Contact OnePMS support."), { status: 503 });
-    m.log(`\n  [dev] OnePMS sign-in code for ${to}: ${code}  (no RESEND_API_KEY set, so it's printed here instead of emailed)\n`);
+    m.log(`\n  [dev] OnePMS ${signup ? "sign-up email" : "sign-in"} code for ${to}: ${code}  (no RESEND_API_KEY set, so it's printed here instead of emailed)\n`);
     return;
   }
   const body = renderEmail({
     preheader: `Your code is ${code}. It expires in ${CODE_MINUTES} minutes.`,
-    badge: { text: "Sign-in code", tone: "blue" },
-    title: "Your one-time sign-in code",
-    html: [`Hi ${escape(name)}, enter this code on the OnePMS sign-in screen to finish signing in.`],
+    badge: { text: signup ? "Confirm your email" : "Sign-in code", tone: "blue" },
+    title: signup ? "Confirm your email for OnePMS" : "Your one-time sign-in code",
+    html: [signup ? `Hi ${escape(name)}, enter this code on the OnePMS sign-up screen to confirm this is your email and create your hotel account.` : `Hi ${escape(name)}, enter this code on the OnePMS sign-in screen to finish signing in.`],
     hero: { label: "Your code", value: code, sub: `Expires in ${CODE_MINUTES} minutes · works once`, code: true },
-    note: "<b>Didn't try to sign in?</b> Someone may know your password. Change it in OnePMS → My password and tell your manager. OnePMS will never ask you for this code by phone or email.",
+    note: signup ? "<b>Didn't sign up for OnePMS?</b> Ignore this email; no account is created without this code." : "<b>Didn't try to sign in?</b> Someone may know your password. Change it in OnePMS → My password and tell your manager. OnePMS will never ask you for this code by phone or email.",
     footer: "OnePMS · Sign-in security",
   });
   await m.mailer.send({
-    to: [to], subject: `${code} is your OnePMS sign-in code`, ...body,
+    to: [to], subject: signup ? `${code} confirms your email for OnePMS` : `${code} is your OnePMS sign-in code`, ...body,
   }, `login-${sha256(challenge).slice(0, 32)}-${(prev?.sends ?? 0) + 1}`);
 }
 

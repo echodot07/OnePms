@@ -172,20 +172,29 @@ export function Signup({ onBack }: { onBack: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [terms, setTerms] = useState(false);
+  /** Step 2: the email the code went to (masked), and the code typed. */
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [emailCode, setEmailCode] = useState("");
   const [captchaBox, captchaToken, captchaOn, resetCaptcha] = useCaptcha();
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setF({ ...f, [k]: e.target.value }); if (k === "email" || k === "accessCode") { setSentTo(null); setEmailCode(""); } };
+  const sendCode = async () => {
+    const r = await api<{ sentTo: string }>("POST", "/signup/email-code", { accessCode: f.accessCode, email: f.email, displayName: f.displayName, captchaToken });
+    setSentTo(r.sentTo); setEmailCode("");
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (f.password !== f.confirm) return setError("Passwords don't match.");
     setBusy(true); setError(null);
     try {
+      // Step 1: email a code to prove the address is theirs. Step 2: create the account with it.
+      if (!sentTo) { await sendCode(); return; }
       const { confirm: _c, ...body } = f;
-      await api("POST", "/signup", { ...body, city: body.city || undefined, region: body.region || undefined, acceptTerms: terms, captchaToken });
+      await api("POST", "/signup", { ...body, city: body.city || undefined, region: body.region || undefined, acceptTerms: terms, emailCode, captchaToken });
       setDone(f.email);
-    } catch (err: any) { setError(err.message); resetCaptcha(); } finally { setBusy(false); }
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); resetCaptcha(); }
   };
   if (done) return (
-    <AuthCard title="✅ Your hotel account is ready" sub={`Sign in with ${done}. We'll email you a code each time you sign in.`}>
+    <AuthCard title="Your hotel account is ready" sub={`Sign in with ${done}. We'll email you a code each time you sign in.`}>
       <button className="btn primary block" onClick={onBack}>Go to sign in</button>
     </AuthCard>
   );
@@ -203,9 +212,14 @@ export function Signup({ onBack }: { onBack: () => void }) {
         <Field label="Confirm password"><input type="password" value={f.confirm} onChange={set("confirm")} required autoComplete="new-password" /></Field>
         <label className="check" style={{ alignItems: "flex-start" }}><input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} required />
           <span>I'm 18 or older, I'm allowed to sign up for this hotel, and I agree to the <a href="/terms" target="_blank" rel="noreferrer">Terms of service</a>, <a href="/refunds" target="_blank" rel="noreferrer">Refund policy</a> and <a href="/privacy" target="_blank" rel="noreferrer">Privacy policy</a>.</span></label>
+        {sentTo && <Field label={`6-digit code we emailed to ${sentTo}`} hint="Not there? Check spam or junk. It expires in 10 minutes.">
+          <input className="code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={emailCode} onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, ""))} placeholder="123456" required autoFocus />
+        </Field>}
         {captchaBox}
         {error && <div className="form-error" role="alert">{error}</div>}
-        <button className="btn primary block" disabled={busy || !terms || (captchaOn && !captchaToken)}>{busy ? "Creating…" : "Create hotel account"}</button>
+        <button className="btn primary block" disabled={busy || !terms || (captchaOn && !captchaToken) || (!!sentTo && emailCode.length !== 6)}>
+          {busy ? (sentTo ? "Creating…" : "Sending code…") : sentTo ? "Create hotel account" : "Email me a code to confirm"}</button>
+        {sentTo && <button type="button" className="btn sm block" disabled={busy || (captchaOn && !captchaToken)} onClick={async () => { setBusy(true); setError(null); try { await sendCode(); } catch (err: any) { setError(err.message); } finally { setBusy(false); resetCaptcha(); } }}>Send code again</button>}
       </form>
       <p className="muted" style={{ marginTop: 16, textAlign: "center" }}><a href="#/" onClick={(e) => { e.preventDefault(); onBack(); }}>Back to sign in</a></p>
     </AuthCard>
