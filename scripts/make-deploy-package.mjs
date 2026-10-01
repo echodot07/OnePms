@@ -14,7 +14,9 @@ run("node", ["scripts/security-secret-scan.mjs"]);
 const out = join(tmpdir(), "onepms.tgz");
 run("git", ["archive", "--format=tar.gz", "-o", out, "HEAD"]);
 
-const files = run("tar", ["--force-local", "-tzf", out]).split(/\r?\n/).filter(Boolean);
+// Windows ships bsdtar, which treats drive-letter paths as local and does not
+// implement GNU tar's --force-local option.
+const files = run("tar", ["-tzf", out]).split(/\r?\n/).filter(Boolean);
 const blocked = /(^|\/)(\.env(\..*)?|data\/.*|backups?\/.*|.*\.(pem|key|p12|pfx|dump|sqlite|db|log)|id_(rsa|ed25519).*)$/i;
 const bad = files.filter((f) => blocked.test(f) && !f.endsWith(".env.example"));
 if (bad.length) { console.error("STOP: sensitive files in package:\n" + bad.join("\n")); process.exit(1); }
