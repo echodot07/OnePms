@@ -3,6 +3,7 @@
 // Only files saved in git go in (never .env, data/, keys or backups), and it stops if
 // the secret scan finds anything or a sensitive file slips in.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,9 +15,9 @@ run("node", ["scripts/security-secret-scan.mjs"]);
 const out = join(tmpdir(), "onepms.tgz");
 run("git", ["archive", "--format=tar.gz", "-o", out, "HEAD"]);
 
-// Windows ships bsdtar, which treats drive-letter paths as local and does not
-// implement GNU tar's --force-local option.
-const files = run("tar", ["-tzf", out]).split(/\r?\n/).filter(Boolean);
+// The package goes to tar on stdin, so no file path is involved: works with Windows'
+// bsdtar and with Git Bash's GNU tar (which mistakes "C:\..." for a remote host).
+const files = execFileSync("tar", ["-tzf", "-"], { input: readFileSync(out), encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
 const blocked = /(^|\/)(\.env(\..*)?|data\/.*|backups?\/.*|.*\.(pem|key|p12|pfx|dump|sqlite|db|log)|id_(rsa|ed25519).*)$/i;
 const bad = files.filter((f) => blocked.test(f) && !f.endsWith(".env.example"));
 if (bad.length) { console.error("STOP: sensitive files in package:\n" + bad.join("\n")); process.exit(1); }
