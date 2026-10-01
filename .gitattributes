@@ -3,3 +3,9 @@
 *.jpg binary
 *.sh text eol=lf
 deploy/* text eol=lf
+# Left out of the deploy package (git archive): notes and tool settings the server does not need
+CLAUDE_HANDOFF.md export-ignore
+TODO-LATER.md export-ignore
+.openai export-ignore
+.claude export-ignore
+docs export-ignore

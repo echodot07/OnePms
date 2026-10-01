@@ -16,9 +16,13 @@ What you need:
 Open **PowerShell** in `G:\PMSs`:
 
 ```powershell
-tar --exclude=node_modules --exclude=./data --exclude=./apps/web/dist --exclude=./.git -czf onepms.tgz .
-scp onepms.tgz ubuntu@YOUR_VPS_IP:/tmp/
+node scripts/make-deploy-package.mjs
+scp "$env:TEMP\onepms.tgz" ubuntu@YOUR_VPS_IP:/tmp/
 ```
+
+The package holds only code saved in git: no `.env`, `data/`, keys or backups. It stops if the secret scan finds anything. Commit first, because changes that aren't committed are left out.
+
+⚠️ Never upload `.env`: OnePMS reads it at start-up, so this PC's test settings would end up on the live server. The live settings live in `/etc/onepms.env`.
 
 ## 2. Unpack it on the server
 
