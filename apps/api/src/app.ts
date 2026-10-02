@@ -34,7 +34,9 @@ import type { PaymentProcessor } from "./integrations/shift4.js";
 import { Shift4Processor } from "./integrations/shift4/processor.js";
 import type { Transport } from "./integrations/shift4/client.js";
 import { shift4Routes } from "./routes/shift4.js";
-import { shift4SandboxRoutes } from "./routes/shift4Sandbox.js";
+import { taskRoutes } from "./routes/tasks.js";
+import { automationRoutes } from "./routes/automations.js";
+import { emergencyRoutes } from "./routes/emergency.js";
 import { platformRoutes } from "./routes/platform.js";
 import { billingRoutes } from "./routes/billing.js";
 import { supportRoutes } from "./routes/support.js";
@@ -62,8 +64,6 @@ export interface AppOptions {
   processor?: PaymentProcessor;
   /** Tests only: stands in for HTTPS to Shift4's certification/production hosts (the host allowlist still applies). */
   shift4Transport?: Transport;
-  /** Tests only: stands in for HTTPS to the Shift4 Developer Sandbox (api.shift4.com). */
-  shift4SandboxTransport?: Transport;
   /** Bot check (Cloudflare Turnstile). Default: on when TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY are set. Tests pass their own. */
   captcha?: { enabled: boolean; verify: CaptchaVerify };
   /** Nearby hotel prices (SerpApi); tests pass a fake. */
@@ -99,12 +99,9 @@ export async function buildApp(opts: AppOptions) {
   // Defense in depth behind Cloudflare. HSTS is deliberately set at the edge
   // only after the staging hostname and certificate have been validated.
   app.addHook("onSend", async (req, reply, payload) => {
-    // The public booking page (/h/…) also loads Shift4.js, which draws the card fields in Shift4's own frames.
-    const shift4 = req.url.startsWith("/h/") ? " https://js.dev.shift4.com" : "";
-    const shift4Api = req.url.startsWith("/h/") ? " https://api.shift4.com https://js.dev.shift4.com" : "";
     // Cloudflare Turnstile (bot check) draws itself from challenges.cloudflare.com when it's switched on.
     const bot = captcha.enabled ? ` ${TURNSTILE_HOST}` : "";
-    reply.header("content-security-policy", `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'${shift4}${bot}; frame-src 'self'${shift4}${bot}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'${shift4Api}; font-src 'self'; worker-src 'self'; manifest-src 'self'`);
+    reply.header("content-security-policy", `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'${bot}; frame-src 'self'${bot}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'`);
     // HTTPS only from now on (production, behind Cloudflare's certificate). Not on the hotel-Wi-Fi copy, which uses its own certificate.
     if (opts.secureCookies) reply.header("strict-transport-security", "max-age=31536000; includeSubDomains");
     reply.header("x-content-type-options", "nosniff");
@@ -178,7 +175,7 @@ export async function buildApp(opts: AppOptions) {
   await app.register(supportRoutes(ctx), { prefix: "/api" });
   await app.register(publicSiteRoutes(ctx), { prefix: "/api" });
   await app.register(groupRoutes(ctx), { prefix: "/api" });
-  await app.register(websiteRoutes(ctx, opts.shift4SandboxTransport), { prefix: "/api" });
+  await app.register(websiteRoutes(ctx), { prefix: "/api" });
   await app.register(revenueRoutes(ctx, opts.marketFetch), { prefix: "/api" });
   await app.register(otaDirectRoutes(ctx), { prefix: "/api" });
   await app.register(settingsRoutes(ctx), { prefix: "/api" });
@@ -193,6 +190,9 @@ export async function buildApp(opts: AppOptions) {
   await app.register(reportRoutes(ctx), { prefix: "/api" });
   await app.register(calendarRoutes(ctx), { prefix: "/api" });
   await app.register(notificationRoutes(ctx), { prefix: "/api" });
+  await app.register(taskRoutes(ctx), { prefix: "/api" });
+  await app.register(automationRoutes(ctx), { prefix: "/api" });
+  await app.register(emergencyRoutes(ctx), { prefix: "/api" });
   await app.register(importRoutes(ctx), { prefix: "/api" });
   await app.register(dashboardRoutes(ctx), { prefix: "/api" });
   await app.register(reservationSearchRoutes(ctx), { prefix: "/api" });
@@ -201,7 +201,6 @@ export async function buildApp(opts: AppOptions) {
   await app.register(captureRoutes(ctx), { prefix: "/api" });
   await app.register(stayGuestRoutes(ctx), { prefix: "/api" });
   await app.register(shift4Routes(ctx, opts.shift4Transport), { prefix: "/api" });
-  await app.register(shift4SandboxRoutes(ctx, opts.shift4SandboxTransport), { prefix: "/api" });
   await app.register(documentRoutes(ctx), { prefix: "/api" });
   await app.register(settlementRoutes(ctx), { prefix: "/api" });
   await app.register(adminRoutes(ctx), { prefix: "/api" });

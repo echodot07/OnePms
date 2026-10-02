@@ -8,6 +8,7 @@ import type { Ctx } from "../app.js";
 import { HttpError, can, requireAuth, stationOf, type AuthContext } from "../auth.js";
 import { writeAudit } from "../audit.js";
 import { assertNoDnr } from "../domain/dnr.js";
+import { runAutomations } from "../domain/automations.js";
 import { adminSetting } from "../domain/adminSettings.js";
 import { businessDate } from "./auth.js";
 import { interfaceConfig } from "../domain/interfaces.js";
@@ -228,7 +229,12 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
   app.post("/reservations", { preHandler: can("reservation.create") }, async (req) => {
     const auth = requireAuth(req);
     const b = CreateBody.parse(req.body);
-    return createReservation(db, auth, await today(auth), b, req);
+    const res = await createReservation(db, auth, await today(auth), b, req);
+    await runAutomations(ctx, auth.propertyId, "reservation.created", {
+      guest: [b.guest?.firstName, b.guest?.lastName].filter(Boolean).join(" ") || null,
+      confirmation: res.confirmationNumber ?? null, reservationId: res.id ?? null,
+    });
+    return res;
   });
 
   // ---------------------------------------------------------------- Edit details (guest + reservation fields)
@@ -409,7 +415,7 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
         (tx, amountCents, method) => writeAudit(tx, audit(auth, req, "deposit.returned", id, { amountCents, method, at: "checkout" })));
     }
 
-    return db.transaction(async (tx) => {
+    const done = await db.transaction(async (tx) => {
       const { res, room } = await lockRes(tx, auth, id);
       if (res.status !== "checked_in") throw new HttpError(409, "Only checked-in guests can be checked out");
       if ((await folioBalance(tx, prep.folio.id)) !== 0) throw new HttpError(409, "The balance changed. Refresh and try again.");
@@ -427,8 +433,10 @@ export const reservationRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) =
       if (room.roomId) await setRoomDirty(tx, auth, room.roomId, `Checkout ${res.confirmationNumber}`);
       await event(tx, id, auth, "checked_out", "checked_in", "checked_out", { businessDate: bd, ...(newDeparture < res.departureDate ? { earlyFrom: res.departureDate, to: newDeparture } : {}) });
       await writeAudit(tx, audit(auth, req, "reservation.checked_out", id, { confirmationNumber: res.confirmationNumber }));
-      return { ok: true };
+      return { ok: true, confirmationNumber: res.confirmationNumber, roomId: room.roomId };
     });
+    await runAutomations(ctx, auth.propertyId, "reservation.checked_out", { confirmation: done.confirmationNumber, reservationId: id, roomId: done.roomId ?? null });
+    return { ok: true };
   });
 
   app.post("/reservations/:id/cancel", { preHandler: can("reservation.cancel") }, async (req) => {

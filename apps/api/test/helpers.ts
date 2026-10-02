@@ -15,10 +15,10 @@ import type { CaptchaVerify } from "../src/captcha.js";
 export const OWNER_PW = "correct horse battery";
 
 /** Fresh in-memory hotel with an owner signed in. */
-export async function testHotel(businessDate?: string, opts: { mail?: MailSender; checkInPaymentRule?: boolean; shift4Transport?: Transport; shift4SandboxTransport?: Transport; emailLoginCode?: boolean; platformMailer?: PlatformMailer; marketFetch?: MarketFetch; captcha?: { enabled: boolean; verify: CaptchaVerify } } = {}) {
+export async function testHotel(businessDate?: string, opts: { mail?: MailSender; checkInPaymentRule?: boolean; shift4Transport?: Transport; emailLoginCode?: boolean; platformMailer?: PlatformMailer; marketFetch?: MarketFetch; captcha?: { enabled: boolean; verify: CaptchaVerify } } = {}) {
   const db = (await connectPglite()) as unknown as Db;
   await seed(db);
-  const app = await buildApp({ db, setupCode: "SETUP123", emailLoginCode: !!opts.emailLoginCode, captcha: opts.captcha ?? { enabled: false, verify: async () => false }, platformMailer: opts.platformMailer ?? null, ...(opts.mail ? { mail: opts.mail } : {}), ...(opts.marketFetch ? { marketFetch: opts.marketFetch } : {}), ...(opts.shift4Transport ? { shift4Transport: opts.shift4Transport } : {}), ...(opts.shift4SandboxTransport ? { shift4SandboxTransport: opts.shift4SandboxTransport } : {}) });
+  const app = await buildApp({ db, setupCode: "SETUP123", emailLoginCode: !!opts.emailLoginCode, captcha: opts.captcha ?? { enabled: false, verify: async () => false }, platformMailer: opts.platformMailer ?? null, ...(opts.mail ? { mail: opts.mail } : {}), ...(opts.marketFetch ? { marketFetch: opts.marketFetch } : {}), ...(opts.shift4Transport ? { shift4Transport: opts.shift4Transport } : {}) });
   const pg = (db as any).$client;
   // Most tests check guests in without paying first; the payment rule has its own tests.
   if (!opts.checkInPaymentRule) {

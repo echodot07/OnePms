@@ -293,9 +293,8 @@ export const shift4Routes = (ctx: Ctx, real: Transport = httpsTransport): Fastif
     return db.select({
       id: e.id, createdAt: e.createdAt, kind: e.kind, message: e.message, operation: e.operation, retryable: e.retryable, isTest: e.isTest, resolvedAt: e.resolvedAt, resolution: e.resolution,
       correlationId: e.correlationId, transactionId: e.transactionId, invoice: s.shift4Transactions.invoice, amountCents: s.shift4Transactions.amountCents, status: s.shift4Transactions.status,
-      needsReconciliation: s.shift4Transactions.needsReconciliation, environment: e.environment, sandboxTransactionId: e.sandboxTransactionId,
-      sandboxAmountCents: s.shift4SandboxTransactions.amountCents, sandboxNeedsReconciliation: s.shift4SandboxTransactions.needsReconciliation,
-    }).from(e).leftJoin(s.shift4Transactions, eq(s.shift4Transactions.id, e.transactionId)).leftJoin(s.shift4SandboxTransactions, eq(s.shift4SandboxTransactions.id, e.sandboxTransactionId))
+      needsReconciliation: s.shift4Transactions.needsReconciliation, environment: e.environment,
+    }).from(e).leftJoin(s.shift4Transactions, eq(s.shift4Transactions.id, e.transactionId))
       .where(and(eq(e.propertyId, auth.propertyId), q.show === "open" ? isNull(e.resolvedAt) : undefined, q.tests === "1" ? undefined : eq(e.isTest, false)))
       .orderBy(desc(e.createdAt)).limit(300);
   });

@@ -41,6 +41,9 @@ export const PERMISSIONS: [code: string, description: string, requiresApproval?:
   ["maintenance.update", "Create and update work orders"],
   ["room.block", "Put rooms out of order"],
   ["night_audit.run", "Run night audit"],
+  ["task.view", "View the Task Center"],
+  ["task.manage", "Create, assign and edit tasks"],
+  ["automation.manage", "Set up automations (when X happens, do Y)"],
   ["report.view", "View reports"],
   ["report.financial", "View financial reports"],
   ["channel.view", "View Channel Manager"],
@@ -98,9 +101,10 @@ export const ROLES: Record<string, string[]> = {
     "guest.id_scan",
     "key.issue",
     "document.sign",
+    ...pick("task"),
   ],
-  Housekeeping: pick("housekeeping").concat("maintenance.view", "maintenance.update"),
-  Maintenance: pick("maintenance").concat("housekeeping.view", "room.block"),
+  Housekeeping: pick("housekeeping").concat("maintenance.view", "maintenance.update", "task.view", "task.manage"),
+  Maintenance: pick("maintenance").concat("housekeeping.view", "room.block", "task.view", "task.manage"),
   "Night Auditor": [
     "dashboard.view",
     ...pick("reservation"),
@@ -118,6 +122,8 @@ export const ROLES: Record<string, string[]> = {
     "document.sign",
     "settlement.view",
     "settlement.batch",
+    "task.view",
+    "task.manage",
   ],
 };
 

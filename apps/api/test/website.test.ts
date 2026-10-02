@@ -1,26 +1,18 @@
 /**
  * Hotel website + booking engine: page hidden until published, live prices
- * with tax, booking with and without a card (Shift4 sandbox token from the
- * browser; the card number never reaches OnePMS), price-change guard,
+ * with tax, booking without a card (online card capture is off until the
+ * official Shift4 PMS tokenization is certified), price-change guard,
  * confirmation email, staff notification, photos.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { testHotel } from "./helpers.js";
 import type { MailMessage } from "../src/integrations/email.js";
-import { FAKE_SECRET_KEY, fakeSandbox } from "../src/integrations/shift4/sandbox/fake.js";
 
 const sent: MailMessage[] = [];
-const transport = fakeSandbox();
-const { call, owner, pg } = await testHotel("2026-10-01", { platformMailer: { label: "test", send: async (m) => { sent.push(m); } }, shift4SandboxTransport: transport });
+const { call, owner, pg } = await testHotel("2026-10-01", { platformMailer: { label: "test", send: async (m) => { sent.push(m); } } });
 let slug: string;
 const pub = (path: string, body?: object) => call(body ? "POST" : "GET", `/api/public/hotels/${slug}${path}`, body);
-/** What Shift4.js does in the guest's browser: card → token (test card only). */
-async function browserToken() {
-  const r = await transport({ method: "POST", url: "https://api.shift4.com/tokens", headers: { authorization: `Basic ${Buffer.from(`${FAKE_SECRET_KEY}:`).toString("base64")}`, "content-type": "application/json" },
-    body: JSON.stringify({ number: "4242424242424242", expMonth: "12", expYear: "2030", cvc: "123" }), timeoutMs: 5000 });
-  return JSON.parse(r.body).id as string;
-}
 const guest = { firstName: "Web", lastName: "Guest", email: "web.guest@example.com", phone: "+1 555 010 2000" };
 
 describe("Website & booking engine", () => {
@@ -64,26 +56,20 @@ describe("Website & booking engine", () => {
     assert.deepEqual(sent.at(-1)!.to, [guest.email]);
   });
 
-  it("card required: off until the Shift4 public key is set; then the browser token is saved as a Shift4 customer", async () => {
+  it("card required: online card capture is off; booking still works without a card", async () => {
     await call("PUT", "/api/website", { cardRequired: true }, owner);
-    let page = (await pub("")).body;
-    assert.equal(page.booking.enabled, false);
-    assert.match(page.booking.unavailableReason, /call the hotel/);
-    assert.equal((await call("PUT", "/api/shift4/sandbox/keys", { secretKey: FAKE_SECRET_KEY, publicKey: "pk_test_BOOKINGENGINE0001" }, owner)).status, 200);
-    page = (await pub("")).body;
+    const page = (await pub("")).body;
+    // Booking stays open; card capture is unavailable (official Shift4 PMS tokenization not yet certified).
     assert.equal(page.booking.enabled, true);
-    assert.equal(page.booking.shift4PublicKey, "pk_test_BOOKINGENGINE0001", "only the public key is shared");
-    assert.ok(!JSON.stringify(page).includes(FAKE_SECRET_KEY), "never the secret key");
+    assert.equal(page.booking.cardCaptureAvailable, false);
+    assert.equal(page.booking.shift4PublicKey, undefined, "no browser card key is exposed");
     const r = (await pub("/availability?arrival=2026-10-25&departure=2026-10-26&adults=1")).body.rooms[0];
     const base = { arrival: "2026-10-25", departure: "2026-10-26", roomTypeId: r.roomTypeId, ratePlanId: r.ratePlanId, adults: 1, guest, expectedTotalCents: r.totalCents, acceptPolicies: true };
-    assert.equal((await pub("/book", base)).status, 400, "card needed");
-    const ok = await pub("/book", { ...base, cardToken: await browserToken() });
+    const ok = await pub("/book", base);
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    assert.equal(ok.body.cardSaved, true);
-    const [txn] = (await pg.query(`select t.status, t.card_last4, r.guarantee_type from shift4_sandbox_transactions t join reservations r on r.id = t.reservation_id where r.confirmation_number = $1`, [ok.body.confirmationNumber])).rows;
-    assert.deepEqual([txn.status, txn.card_last4, txn.guarantee_type], ["created", "4242", "CC"]);
-    const badCard = await pub("/book", { ...base, cardToken: "tok_doesnotexist123" });
-    assert.equal(badCard.status, 402);
+    assert.equal(ok.body.cardSaved, false);
+    const [res] = (await pg.query(`select guarantee_type from reservations where confirmation_number = $1`, [ok.body.confirmationNumber])).rows;
+    assert.equal(res.guarantee_type, null);
   });
 
   it("photos: real images only; shown on the page", async () => {

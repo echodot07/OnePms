@@ -14,6 +14,7 @@ import { purgeExpiredIdImages } from "./domain/idScan.js";
 import { runBillingReminders } from "./domain/billing.js";
 import { releaseCutoffGroups } from "./domain/groups.js";
 import { reconcileAllCrs } from "./domain/crsSync.js";
+import { runScheduledAutomations } from "./domain/automations.js";
 import { processOutbound } from "./integrations/shr/queue.js";
 import { notifyHealth } from "./integrations/shr/health.js";
 import { businessDate } from "./routes/auth.js";
@@ -109,6 +110,8 @@ export async function runScheduledJobs(ctx: Ctx, log: { error: (o: unknown, m?: 
     }
     // Night audit report emails: new ones, and retries of failed ones.
     try { await deliverPending(ctx); } catch (e) { log.error(e, "report email failed"); }
+    // Every 15 minutes: run each hotel's "daily" automations (once per local day).
+    if (ticks % 15 === 4) { try { await runScheduledAutomations(ctx); } catch (e) { log.error(e, "daily automations failed"); } }
 }
 
 export function startScheduler(ctx: Ctx, log: { error: (o: unknown, m?: string) => void }) {

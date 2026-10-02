@@ -147,12 +147,6 @@ describe("OnePMS platform", () => {
     assert.ok(!JSON.stringify(guests).includes("InHotelA"));
   });
 
-  it("Shift4 sandbox keys are per hotel", async () => {
-    assert.equal((await call("PUT", "/api/shift4/sandbox/keys", { secretKey: "sk_test_HOTELAKEY00000001" }, owner)).status, 200);
-    assert.equal((await call("GET", "/api/shift4/sandbox", undefined, owner)).body.secretKey.configured, true);
-    assert.equal((await call("GET", "/api/shift4/sandbox", undefined, hotelB)).body.secretKey.configured, false);
-  });
-
   it("Super Admin sees the hotel, edits billing, and can suspend it (all sessions end)", async () => {
     const list = (await call("GET", "/api/platform/hotels", undefined, admin)).body;
     const b = list.hotels.find((h: any) => h.name === "Budget Inn Dallas");

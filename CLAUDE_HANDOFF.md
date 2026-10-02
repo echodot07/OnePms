@@ -247,8 +247,8 @@ Build only after Shift4 onboarding. Keep card data outside the application, veri
 6. Business date and automated night audit
 7. Reports and reconciliation
 8. SHR sandbox connector and certification
-9. Shift4 sandbox connector and certification
-10. Jonas data migration, parallel operation, and controlled cutover
+9. Shift4 Payment Platform PMS/lodging interface and certification
+10. Previous-PMS data migration, parallel operation, and controlled cutover
 
 ## Local testing
 

@@ -151,3 +151,71 @@ export const notifications = pgTable(
   },
   (t) => [index("notifications_user_idx").on(t.propertyId, t.userId, t.readAt)],
 );
+
+/**
+ * Task Center: assignable to-dos for the team. A task goes to one person
+ * (assignedUserId) or to everyone holding a permission (audiencePermission),
+ * mirroring how notifications are addressed. `source` is "manual" or "automation"
+ * so the Automation Engine can open tasks without a person creating them.
+ */
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: id(),
+    propertyId: uuid("property_id").notNull().references(() => properties.id),
+    title: text("title").notNull(),
+    detail: text("detail"),
+    /** front_desk | housekeeping | maintenance | manager | general */
+    category: text("category").notNull().default("general"),
+    /** low | normal | high | urgent */
+    priority: text("priority").notNull().default("normal"),
+    status: taskStatus("status").notNull().default("open"),
+    assignedUserId: uuid("assigned_user_id").references(() => users.id),
+    /** When not assigned to one person, the role (permission) whose holders see it. */
+    audiencePermission: text("audience_permission"),
+    dueAt: tstz("due_at"),
+    reservationId: uuid("reservation_id").references(() => reservations.id),
+    roomId: uuid("room_id").references(() => rooms.id),
+    /** manual | automation */
+    source: text("source").notNull().default("manual"),
+    createdBy: uuid("created_by").references(() => users.id),
+    completedBy: uuid("completed_by").references(() => users.id),
+    completedAt: tstz("completed_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("tasks_property_idx").on(t.propertyId, t.status, t.dueAt),
+    index("tasks_assignee_idx").on(t.assignedUserId, t.status),
+  ],
+);
+
+/**
+ * Automation Engine: "when X happens, do Y" rules a hotel turns on.
+ * `trigger` is an event (reservation.created, reservation.checked_out) or the
+ * scheduled "daily" pass. `action` is create_task or notify, and `config` holds
+ * that action's settings (title/category/priority/audience…), with {{guest}},
+ * {{room}} and {{confirmation}} filled in from the event.
+ */
+export const automations = pgTable(
+  "automations",
+  {
+    id: id(),
+    propertyId: uuid("property_id").notNull().references(() => properties.id),
+    name: text("name").notNull(),
+    /** reservation.created | reservation.checked_out | daily */
+    trigger: text("trigger").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    /** create_task | notify */
+    action: text("action").notNull(),
+    config: jsonb("config").notNull().default({}),
+    lastRunAt: tstz("last_run_at"),
+    /** For the daily trigger: the hotel-local date it last ran, so it runs once a day. */
+    lastRunDate: text("last_run_date"),
+    runCount: integer("run_count").notNull().default(0),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("automations_trigger_idx").on(t.propertyId, t.trigger, t.enabled)],
+);

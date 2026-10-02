@@ -98,7 +98,7 @@ const errText = (e: any) => [e?.shortText, e?.longText].filter(Boolean).join(": 
 const blank = (invoice: string | null): Omit<Outcome, "status" | "responseCode" | "responseText" | "errorKind"> =>
   ({ invoice, approvedCents: null, authCode: null, httpStatus: null, token: null, cardBrand: null, cardLast4: null, needsReconciliation: false });
 
-/** Shift4 PMS certification interface (Client GUID / Auth Token / Access Token). Not the Developer Sandbox. */
+/** Shift4 Payment Platform PMS/lodging interface (Client GUID / Auth Token / Access Token). */
 export class Shift4PmsCertificationClient {
   readonly correlationId: string;
   constructor(

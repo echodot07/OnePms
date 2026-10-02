@@ -5,9 +5,8 @@
  *   content, photos, room descriptions, booking rules, publish.
  * Public side (no sign-in), at /h/<slug> with /api/public/hotels/<slug>/…:
  *   hotel info, photos, live availability with prices and taxes, and booking.
- *   A card is saved with Shift4 (sandbox) when the hotel requires it: the
- *   guest's browser turns the card into a token with Shift4.js, so the card
- *   number never reaches OnePMS.
+ *   Online card capture is temporarily off until the official Shift4 PMS
+ *   card-not-present tokenization is certified; bookings are held without a card.
  */
 import { escHtml, renderEmail } from "../emailTheme.js";
 import type { FastifyPluginAsync } from "fastify";
@@ -21,10 +20,9 @@ import { writeAudit } from "../audit.js";
 import { businessDate } from "./auth.js";
 import { addDays, nightsBetween } from "../domain/dates.js";
 import { availability, nightlyRates, restrictionProblems, withTax } from "../domain/stay.js";
+import { runAutomations } from "../domain/automations.js";
 import { createReservation } from "./reservations.js";
 import type { AuthContext } from "../auth.js";
-import { saveCardFromToken, sandboxPublicKey } from "../integrations/shift4/sandbox/service.js";
-import type { Transport } from "../integrations/shift4/client.js";
 
 const IMG_MAX = 3 * 1024 * 1024;
 const IMG_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
@@ -63,7 +61,7 @@ export async function websiteFor(db: Db, propertyId: string) {
   return again!;
 }
 
-export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPluginAsync => async (app) => {
+export const websiteRoutes = (ctx: Ctx): FastifyPluginAsync => async (app) => {
   const { db } = ctx;
 
   // ================================================================ Hotel side
@@ -75,8 +73,8 @@ export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPlu
     const types = await db.select({ id: s.roomTypes.id, code: s.roomTypes.code, name: s.roomTypes.name, maxOccupancy: s.roomTypes.maxOccupancy }).from(s.roomTypes)
       .where(and(eq(s.roomTypes.propertyId, auth.propertyId), eq(s.roomTypes.isActive, true))).orderBy(asc(s.roomTypes.sortOrder));
     const plans = await db.select({ id: s.ratePlans.id, code: s.ratePlans.code, name: s.ratePlans.name }).from(s.ratePlans).where(and(eq(s.ratePlans.propertyId, auth.propertyId), eq(s.ratePlans.isActive, true))).orderBy(asc(s.ratePlans.code));
-    const pk = await sandboxPublicKey(db, ctx.secrets, auth.propertyId);
-    return { site, images, roomTypes: types, ratePlans: plans, cardReady: !!pk, url: `/h/${site.slug}` };
+    // Online card capture is temporarily off (official Shift4 PMS tokenization not yet certified).
+    return { site, images, roomTypes: types, ratePlans: plans, cardReady: false, url: `/h/${site.slug}` };
   });
 
   app.put("/website", { preHandler: can("settings.property") }, async (req) => {
@@ -157,7 +155,6 @@ export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPlu
     const rt = site.roomTypes as Record<string, { description?: string | null; imageId?: string | null; hidden?: boolean }>;
     const gallery = await db.select({ id: s.websiteImages.id, caption: s.websiteImages.caption }).from(s.websiteImages)
       .where(and(eq(s.websiteImages.propertyId, prop.id), eq(s.websiteImages.inGallery, true))).orderBy(asc(s.websiteImages.sortOrder), asc(s.websiteImages.createdAt));
-    const pk = site.cardRequired ? await sandboxPublicKey(db, ctx.secrets, prop.id) : null;
     const bd = await businessDate(ctx, prop.id, prop.timezone);
     return {
       name: prop.name, city: prop.city, region: prop.region, timezone: prop.timezone, checkInTime: prop.checkInTime, checkOutTime: prop.checkOutTime,
@@ -165,9 +162,10 @@ export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPlu
       accentColor: site.accentColor, hero: imgUrl(site.slug, site.heroImageId), gallery: gallery.map((g) => ({ url: imgUrl(site.slug, g.id), caption: g.caption })),
       roomTypes: types.filter((t) => !rt[t.id]?.hidden).map((t) => ({ ...t, description: rt[t.id]?.description ?? null, image: imgUrl(site.slug, rt[t.id]?.imageId) })),
       booking: {
-        enabled: site.bookingEnabled && (!site.cardRequired || !!pk), cardRequired: site.cardRequired, shift4PublicKey: pk,
+        // Card capture is temporarily unavailable; cardRequired only drives a "no card needed yet" notice.
+        enabled: site.bookingEnabled, cardRequired: site.cardRequired, cardCaptureAvailable: false,
         firstArrival: addDays(bd, site.minLeadDays), maxNights: site.maxNights, maxAdults: site.maxAdults,
-        unavailableReason: !site.bookingEnabled ? "Online booking is off. Please call the hotel." : site.cardRequired && !pk ? "Online booking isn't set up yet. Please call the hotel." : null,
+        unavailableReason: !site.bookingEnabled ? "Online booking is off. Please call the hotel." : null,
       },
     };
   });
@@ -227,8 +225,6 @@ export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPlu
       adults: z.number().int().min(1).max(12), children: z.number().int().min(0).max(12).default(0),
       guest: z.object({ firstName: z.string().trim().min(1).max(60), lastName: z.string().trim().min(1).max(60), email: z.email().max(200), phone: z.string().trim().min(7).max(30) }),
       specialRequests: z.string().trim().max(1000).optional(),
-      /** Shift4.js token id from the guest's browser. */
-      cardToken: z.string().trim().regex(/^[A-Za-z0-9_]{6,120}$/).optional(),
       /** Total the guest saw; booking stops if the price changed. */
       expectedTotalCents: z.number().int().min(0),
       acceptPolicies: z.literal(true),
@@ -236,34 +232,28 @@ export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPlu
     limit(`b:${req.ip}`, 8, 10 * 60_000);
     const { site, prop } = await publicSite(slug);
     if (!site.bookingEnabled) throw new HttpError(409, "Online booking is off. Please call the hotel.");
-    if (site.cardRequired && !b.cardToken) throw new HttpError(400, "Enter a card to guarantee the booking.");
-    // Price and room checked again right now; the guest must see any change before paying.
+    // Online card capture is temporarily off; bookings are held without a card.
+    // Price and room checked again right now; the guest must see any change before booking.
     const q = await quote(site, prop, b.arrival, b.departure, b.adults, b.children);
     const room = q.rooms.find((r) => r.roomTypeId === b.roomTypeId);
     if (!room) throw new HttpError(409, "Sorry, that room was just booked. Please pick another.");
     if (room.ratePlanId !== b.ratePlanId || room.totalCents !== b.expectedTotalCents) throw new HttpError(409, "The price changed. Please check the new price and book again.");
 
     const actor = await webActor(db, prop.id);
-    let saved: Awaited<ReturnType<typeof saveCardFromToken>> | null = null;
-    if (site.cardRequired) {
-      saved = await saveCardFromToken({ db, secrets: ctx.secrets, propertyId: prop.id, userId: null, fake: false, ...(shift4Transport ? { transport: shift4Transport } : {}), system: "Booking engine" },
-        { tokenId: b.cardToken!, email: b.guest.email, requestKey: `web-${b.cardToken}` });
-      if (!saved.ok) throw new HttpError(402, "The card couldn't be saved. Check the card details or use another card.");
-    }
     const bd = await businessDate(ctx, prop.id, prop.timezone);
     // Staff-only reasons (e.g. a do-not-rent match) are never shown to the public.
     const res = await createReservation(db, actor, bd, {
       guest: { firstName: b.guest.firstName, lastName: b.guest.lastName, email: b.guest.email, phone: b.guest.phone },
       arrivalDate: b.arrival, departureDate: b.departure, roomTypeId: b.roomTypeId, ratePlanId: b.ratePlanId,
       adults: b.adults, children: b.children, childrenUnder: 0, channel: "direct", sourceCode: "WEB",
-      guaranteeType: saved?.ok ? "CC" : null, specialRequests: b.specialRequests || null,
-      comments: saved?.ok ? `Booked online. Card saved with Shift4 (sandbox) ${saved.txn.cardBrand ?? "card"} ••••${saved.txn.cardLast4 ?? ""}.` : "Booked online.",
+      guaranteeType: null, specialRequests: b.specialRequests || null,
+      comments: "Booked online.",
     } as any, { ip: req.ip }).catch((e: any) => {
       req.log.warn({ err: e?.message, slug }, "web booking refused");
       if (e instanceof HttpError && /Sold out/.test(e.message)) throw new HttpError(409, "Sorry, that room was just booked. Please pick another.");
       throw new HttpError(409, "We couldn't complete this booking online. Please call the hotel.");
     });
-    if (saved?.ok) await db.update(s.shift4SandboxTransactions).set({ reservationId: res.id }).where(eq(s.shift4SandboxTransactions.id, saved.txn.id));
+    await runAutomations(ctx, prop.id, "reservation.created", { guest: `${b.guest.firstName} ${b.guest.lastName}`, confirmation: res.confirmationNumber, reservationId: res.id });
     await db.insert(s.notifications).values({ propertyId: prop.id, audiencePermission: "reservation.view", severity: "info", title: `New web booking ${res.confirmationNumber}`,
       body: `${b.guest.firstName} ${b.guest.lastName}, ${b.arrival} → ${b.departure}, ${room.code}`, linkPath: `#/reservations/${res.id}` });
     if (ctx.platformMailer) {
@@ -289,7 +279,7 @@ export const websiteRoutes = (ctx: Ctx, shift4Transport?: Transport): FastifyPlu
       });
       await ctx.platformMailer.send({ to: [b.guest.email], subject: `Booking confirmed: ${prop.name} #${res.confirmationNumber}`, ...body }, `web-booking-${res.id}`).catch((e) => req.log.warn(e, "booking email failed"));
     }
-    return { confirmationNumber: res.confirmationNumber, hotel: prop.name, arrival: b.arrival, departure: b.departure, room: room.name, totalCents: room.totalCents, cardSaved: !!saved?.ok };
+    return { confirmationNumber: res.confirmationNumber, hotel: prop.name, arrival: b.arrival, departure: b.departure, room: room.name, totalCents: room.totalCents, cardSaved: false };
   });
 };
 

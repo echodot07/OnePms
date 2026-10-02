@@ -17,7 +17,7 @@ export const TEST_STAY = { nights: 3, nightlyCents: 7900, roomCents: 23700, secu
 const ENV = "shift4_test";
 
 /** A new TEST reservation + folio for one test run. */
-export async function createTestStay(db: Db, propertyId: string, userId: string | null, lastName: "SHIFT4 TEST GUEST" | "SHIFT4 SANDBOX GUEST") {
+export async function createTestStay(db: Db, propertyId: string, userId: string | null, lastName: "SHIFT4 TEST GUEST") {
   const [bd] = await db.select().from(s.businessDates).where(eq(s.businessDates.propertyId, propertyId));
   const today = bd?.currentDate ?? new Date().toISOString().slice(0, 10);
   const arrival = addDays(today, 30);

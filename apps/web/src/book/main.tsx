@@ -1,14 +1,13 @@
 /**
  * Public hotel page + booking engine, at /h/<slug>. No sign-in.
- * Search dates → pick a room → guest details + card (Shift4.js) → confirmed.
- * The card is turned into a token by Shift4.js in the browser; OnePMS only gets the token.
+ * Search dates → pick a room → guest details → confirmed.
+ * Online card capture is temporarily off until the official Shift4 PMS
+ * card-not-present tokenization is certified; bookings are held without a card.
  */
-import { StrictMode, useEffect, useRef, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../fonts.css";
 import "./book.css";
-
-declare global { interface Window { Shift4?: (key: string) => any } }
 
 const slug = decodeURIComponent(location.pathname.split("/")[2] ?? "");
 const API = `/api/public/hotels/${encodeURIComponent(slug)}`;
@@ -22,16 +21,6 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error ?? "Something went wrong. Please try again.");
   return body as T;
-}
-
-function loadShift4(): Promise<void> {
-  if (window.Shift4) return Promise.resolve();
-  return new Promise((ok, fail) => {
-    const s = document.createElement("script");
-    s.src = "https://js.dev.shift4.com/shift4.js"; // Shift4 says: always load from here, never bundle
-    s.onload = () => ok(); s.onerror = () => fail(new Error("The card form couldn't load. Check your connection."));
-    document.head.appendChild(s);
-  });
 }
 
 function Page() {
@@ -142,21 +131,8 @@ function Checkout({ hotel, search, pick, nights, onDone, onRepick }: { hotel: an
   const [g, setG] = useState({ firstName: "", lastName: "", email: "", phone: "", requests: "", agree: false });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const [cardReady, setCardReady] = useState(false);
-  const shift4 = useRef<any>(null), group = useRef<any>(null);
-  const needCard = hotel.booking.cardRequired;
-
-  useEffect(() => {
-    if (!needCard || !hotel.booking.shift4PublicKey) return;
-    let alive = true;
-    loadShift4().then(() => {
-      if (!alive || !window.Shift4) return;
-      shift4.current = window.Shift4(hotel.booking.shift4PublicKey);
-      group.current = shift4.current.createComponentGroup().automount("#card-fields");
-      setCardReady(true);
-    }).catch((e) => setMsg(e.message));
-    return () => { alive = false; };
-  }, [needCard, hotel.booking.shift4PublicKey]);
+  // Online card capture is temporarily unavailable; the booking is held without a card.
+  const cardNotice = hotel.booking.cardRequired;
 
   const book = async () => {
     setMsg(null);
@@ -166,17 +142,10 @@ function Checkout({ hotel, search, pick, nights, onDone, onRepick }: { hotel: an
     if (!g.agree) return setMsg("Please agree to the hotel's policies.");
     setBusy(true);
     try {
-      let cardToken: string | undefined;
-      if (needCard) {
-        if (!shift4.current || !group.current) throw new Error("The card form isn't ready yet.");
-        const token = await shift4.current.createToken(group.current).catch((e: any) => { throw new Error(e?.message ?? "Check the card details."); });
-        cardToken = token?.id;
-        if (!cardToken) throw new Error("Check the card details.");
-      }
       const r = await call<any>("/book", { method: "POST", body: JSON.stringify({
         arrival: search.arrival, departure: search.departure, roomTypeId: pick.roomTypeId, ratePlanId: pick.ratePlanId, adults: search.adults, children: search.children,
         guest: { firstName: g.firstName, lastName: g.lastName, email: g.email, phone: g.phone }, specialRequests: g.requests || undefined,
-        cardToken, expectedTotalCents: pick.totalCents, acceptPolicies: true,
+        expectedTotalCents: pick.totalCents, acceptPolicies: true,
       }) });
       onDone(r); window.scrollTo({ top: 0 });
     } catch (e: any) {
@@ -201,20 +170,14 @@ function Checkout({ hotel, search, pick, nights, onDone, onRepick }: { hotel: an
         <label>Phone<input type="tel" autoComplete="tel" value={g.phone} onChange={(e) => setG({ ...g, phone: e.target.value })} /></label>
         <label className="wide">Special requests (optional)<textarea rows={2} value={g.requests} onChange={(e) => setG({ ...g, requests: e.target.value })} /></label>
       </div>
-      {needCard && (
+      {cardNotice && (
         <div className="bk-cardbox">
-          <p><b>Card to guarantee your booking</b><br /><span className="bk-muted">Nothing is charged now unless the hotel's policy says so. Your card is saved securely by Shift4; the hotel never sees the full number.</span></p>
-          <div id="card-fields" className="bk-card-fields">
-            <div className="bk-cf wide"><span>Card number</span><div data-shift4="number" /></div>
-            <div className="bk-cf"><span>Expiry</span><div data-shift4="expiry" /></div>
-            <div className="bk-cf"><span>CVC</span><div data-shift4="cvc" /></div>
-          </div>
-          {!cardReady && <p className="bk-muted">Loading secure card form…</p>}
+          <p><b>No card needed right now</b><br /><span className="bk-muted">Online card payments are coming soon. Your reservation is held without a card; the hotel may contact you about its payment and guarantee policy.</span></p>
         </div>
       )}
       <label className="bk-agree"><input type="checkbox" checked={g.agree} onChange={(e) => setG({ ...g, agree: e.target.checked })} /> I agree to the hotel's policies{hotel.policies ? " (below)" : ""}.</label>
       {msg && <div className="bk-alert">{msg}</div>}
-      <button className="bk-btn big" disabled={busy || (needCard && !cardReady)} onClick={book}>{busy ? "Booking…" : `Book now · ${usd(pick.totalCents)}`}</button>
+      <button className="bk-btn big" disabled={busy} onClick={book}>{busy ? "Booking…" : `Book now · ${usd(pick.totalCents)}`}</button>
     </section>
   );
 }

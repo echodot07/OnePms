@@ -139,8 +139,6 @@ export const shift4ActivityLogs = pgTable("shift4_activity_logs", {
   result: text("result").notNull(),
   durationMs: integer("duration_ms"),
   retryCount: integer("retry_count").notNull().default(0),
-  /** Developer Sandbox webhook event this entry belongs to. */
-  webhookEventId: text("webhook_event_id"),
   correlationId: text("correlation_id").notNull(),
   requestSanitized: jsonb("request_sanitized"),
   responseSanitized: jsonb("response_sanitized"),
@@ -152,9 +150,8 @@ export const shift4Errors = pgTable("shift4_errors", {
   id: id(),
   propertyId: uuid("property_id").notNull().references(() => properties.id),
   transactionId: uuid("transaction_id").references(() => shift4Transactions.id),
-  /** null = PMS interface (mock / certification / production); "sandbox" = Developer Sandbox. */
+  /** PMS interface environment: mock / certification / production (null for older rows). */
   environment: text("environment"),
-  sandboxTransactionId: uuid("sandbox_transaction_id"),
   correlationId: text("correlation_id"),
   /** auth_failure | token_revoked | declined | invalid_request | timeout | device_unavailable | communication | http_4xx | http_5xx | unknown_result | duplicate_prevented | refund_failed | capture_failed | incremental_failed | partial_approval | tls */
   kind: text("kind").notNull(),

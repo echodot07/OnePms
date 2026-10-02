@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type ComponentType } from "react";
 import {
   BadgeDollarSign, BedDouble, CalendarDays, CalendarRange, ChartColumn, LayoutDashboard, Menu, Moon, MoonStar, Receipt,
   Landmark, RefreshCcw, ScrollText, Settings as SettingsIcon, SlidersHorizontal, Sparkles, Sun, Upload, Users, UsersRound, Wrench, TrendingUp,
-  LifeBuoy, Lock, PanelLeftClose, PanelLeftOpen, Wallet,
+  LifeBuoy, Lock, PanelLeftClose, PanelLeftOpen, Wallet, ListChecks, Zap, Siren,
 } from "lucide-react";
 import { api, dollars, longDate, SIGNED_OUT_EVENT, type Me } from "./api";
 import { Field, MeCtx, useLoad, useMe, useToast } from "./ui";
@@ -32,6 +32,9 @@ import { Settlement } from "./pages/Settlement";
 import { PhoneCapture } from "./pages/PhoneCapture";
 import { StationPicker } from "./pages/FrontDesk";
 import { Support } from "./pages/Support";
+import { Tasks } from "./pages/Tasks";
+import { Automations } from "./pages/Automations";
+import { Emergency } from "./pages/Emergency";
 
 type NavItem = { id: string; label: string; ico: ComponentType<{ size?: number; strokeWidth?: number }>; perm?: string; ready?: boolean; group?: string };
 
@@ -46,10 +49,13 @@ const NAV: NavItem[] = [
   { id: "channels", label: "Channel Manager", ico: RefreshCcw, ready: true, perm: "rate.view", group: "Sales" },
   { id: "revenue", label: "Revenue", ico: TrendingUp, ready: true, perm: "rate.view" },
   { id: "groups", label: "Groups & Companies", ico: UsersRound, ready: true, perm: "reservation.view" },
-  { id: "housekeeping", label: "Housekeeping", ico: Sparkles, group: "Operations", ready: true, perm: "housekeeping.view" },
+  { id: "tasks", label: "Task Center", ico: ListChecks, group: "Operations", ready: true, perm: "task.view" },
+  { id: "emergency", label: "Emergency", ico: Siren, ready: true },
+  { id: "housekeeping", label: "Housekeeping", ico: Sparkles, ready: true, perm: "housekeeping.view" },
   { id: "maintenance", label: "Maintenance", ico: Wrench, ready: true, perm: "maintenance.view" },
   { id: "audit", label: "Night Audit", ico: MoonStar, ready: true, perm: "night_audit.run" },
   { id: "reports", label: "Reports", ico: ChartColumn, group: "Management", ready: true, perm: "report.view" },
+  { id: "automations", label: "Automations", ico: Zap, ready: true, perm: "automation.manage" },
   { id: "settlement", label: "Settlement", ico: Landmark, ready: true, perm: "settlement.view" },
   { id: "import", label: "PMS Import", ico: Upload, ready: true, perm: "data.import" },
   { id: "settings", label: "Administration", ico: SettingsIcon, ready: true },
@@ -223,6 +229,9 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           {section === "reservations" && can("reservation.view") && <Reservations sub={sub} />}
           {section === "audit" && can("night_audit.run") && <NightAudit />}
           {section === "folios" && can("folio.view") && <Payments />}
+          {section === "tasks" && can("task.view") && <Tasks />}
+          {section === "emergency" && <Emergency />}
+          {section === "automations" && can("automation.manage") && <Automations />}
           {section === "housekeeping" && can("housekeeping.view") && <Housekeeping />}
           {section === "maintenance" && can("maintenance.view") && <Maintenance />}
           {section === "reports" && can("report.view") && <Reports tab={sub} />}

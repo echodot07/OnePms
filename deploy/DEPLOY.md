@@ -83,7 +83,7 @@ Enter that code on the screen with your name, email and password. Then sign in: 
 1. As Super Admin, go to **Access codes → Create access code** (hotel name and monthly price) and copy the code.
 2. Send it to the hotel. They open https://pms.onedashboard.info and choose **Create your hotel account**.
 3. They set up rooms, rates and staff in their own Administration.
-4. Shift4: each hotel enters its own sandbox keys. The webhook address becomes `https://pms.onedashboard.info/api/integrations/shift4/sandbox/webhooks/…`, from their Webhooks tab.
+4. Shift4: card payments use the official Shift4 Payment Platform PMS/lodging interface (Client GUID + Auth Token → Access Token, against api.shift4test.com for certification and api.shift4api.net for production). Each hotel completes the connection and terminal setup under Administration → Integrations → Shift4 once Shift4 provides the credentials; nothing goes live until Shift4 certifies the interface.
 
 ---
 
