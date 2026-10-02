@@ -1,6 +1,6 @@
 // OnePMS installable app. Keeps the app's own files so it opens fast.
 // Hotel data (/api) is never stored on the device and always comes live from the server.
-const CACHE = "onepms-shell-v3";
+const CACHE = "onepms-shell-v4";
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => {
