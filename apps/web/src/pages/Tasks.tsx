@@ -39,10 +39,10 @@ export function Tasks() {
     <>
       <PageHead eyebrow="Operations" title="Task Center" sub="Shared to-dos for the team. Assign work, set due dates, and track what's done."
         actions={manage && <button className="btn primary" onClick={() => setEdit({})}><Plus size={16} /> New task</button>} />
-      <div className="subnav" style={{ gap: 16, flexWrap: "wrap" }}>
-        <span>{(["all", "mine"] as const).map((v) => <button key={v} className={scope === v ? "active" : ""} onClick={() => setScope(v)}>{v === "all" ? "All tasks" : "Assigned to me"}</button>)}</span>
-        <span>{(["open", "done", "all"] as const).map((v) => <button key={v} className={status === v ? "active" : ""} onClick={() => setStatus(v)}>{v === "open" ? "Open" : v === "done" ? "Finished" : "All"}</button>)}</span>
-        <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Category"><option value="">All categories</option>{CATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      <div className="subnav" style={{ alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ display: "inline-flex", gap: 20 }}>{(["all", "mine"] as const).map((v) => <button key={v} className={scope === v ? "active" : ""} onClick={() => setScope(v)}>{v === "all" ? "All tasks" : "Assigned to me"}</button>)}</span>
+        <span style={{ display: "inline-flex", gap: 20, paddingLeft: 24, borderLeft: "1px solid var(--border)" }}>{(["open", "done", "all"] as const).map((v) => <button key={v} className={status === v ? "active" : ""} onClick={() => setStatus(v)}>{v === "open" ? "Open" : v === "done" ? "Finished" : "All"}</button>)}</span>
+        <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Category" style={{ marginLeft: "auto" }}><option value="">All categories</option>{CATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       </div>
       <div className="panel">
         {!data ? <Loading error={error} /> : !data.length ? <div className="empty-note">No tasks here.</div> : (
